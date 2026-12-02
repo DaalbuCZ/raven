@@ -313,7 +313,26 @@ static ULONG WINAPI args_release(IActivatedEventArgs *iface)
 	}
 	return refs;
 }
-static HRESULT WINAPI args_iids(IActivatedEventArgs *iface, ULONG *count, IID **iids) { return no_iids(count, iids); }
+static HRESULT launch_args_iids(ActivationKind kind, ULONG *count, IID **iids)
+{
+	if (!count || !iids) return E_POINTER;
+	*count = 0;
+	*iids = NULL;
+	IID supported[3] = { IID_IActivatedEventArgs, launch_iid, prelaunch_iid };
+	ULONG size = 3;
+	if (kind == ActivationKind_Protocol) {
+		supported[1] = protocol_iid;
+		size = 2;
+	}
+	IID *copy = (IID *)CoTaskMemAlloc(size * sizeof *copy);
+	if (!copy) return E_OUTOFMEMORY;
+	memcpy(copy, supported, size * sizeof *copy);
+	*count = size;
+	*iids = copy;
+	return S_OK;
+}
+static HRESULT WINAPI args_iids(IActivatedEventArgs *iface, ULONG *count, IID **iids)
+{ return launch_args_iids(((struct launch_args *)iface)->kind, count, iids); }
 static HRESULT WINAPI args_class(IActivatedEventArgs *iface, HSTRING *out)
 { return class_string(((struct launch_args *)iface)->kind == ActivationKind_Protocol ? protocol_name : launch_name, out); }
 static HRESULT WINAPI args_trust(IActivatedEventArgs *iface, TrustLevel *out) { return base_trust(out); }
@@ -347,7 +366,7 @@ static ULONG WINAPI protocol_addref(struct protocol_interface *iface)
 static ULONG WINAPI protocol_release(struct protocol_interface *iface)
 { return args_release(&protocol_owner(iface)->iface); }
 static HRESULT WINAPI protocol_iids(struct protocol_interface *iface, ULONG *count, IID **iids)
-{ return no_iids(count, iids); }
+{ return launch_args_iids(protocol_owner(iface)->kind, count, iids); }
 static HRESULT WINAPI protocol_class(struct protocol_interface *iface, HSTRING *out)
 { return class_string(protocol_name, out); }
 static HRESULT WINAPI protocol_trust(struct protocol_interface *iface, TrustLevel *out)
@@ -367,7 +386,7 @@ static struct launch_args *launch_owner(struct launch_interface *iface) { return
 static HRESULT WINAPI launch_query(struct launch_interface *iface, REFIID iid, void **out) { return args_query(&launch_owner(iface)->iface, iid, out); }
 static ULONG WINAPI launch_addref(struct launch_interface *iface) { return args_addref(&launch_owner(iface)->iface); }
 static ULONG WINAPI launch_release(struct launch_interface *iface) { return args_release(&launch_owner(iface)->iface); }
-static HRESULT WINAPI launch_iids(struct launch_interface *iface, ULONG *count, IID **iids) { return no_iids(count, iids); }
+static HRESULT WINAPI launch_iids(struct launch_interface *iface, ULONG *count, IID **iids) { return launch_args_iids(ActivationKind_Launch, count, iids); }
 static HRESULT WINAPI launch_class(struct launch_interface *iface, HSTRING *out) { return class_string(launch_name, out); }
 static HRESULT WINAPI launch_trust(struct launch_interface *iface, TrustLevel *out) { return base_trust(out); }
 static HRESULT WINAPI launch_arguments(struct launch_interface *iface, HSTRING *out)
@@ -388,7 +407,7 @@ static HRESULT WINAPI prelaunch_query(struct prelaunch_interface *iface, REFIID 
 { return args_query(&prelaunch_owner(iface)->iface, iid, out); }
 static ULONG WINAPI prelaunch_addref(struct prelaunch_interface *iface) { return args_addref(&prelaunch_owner(iface)->iface); }
 static ULONG WINAPI prelaunch_release(struct prelaunch_interface *iface) { return args_release(&prelaunch_owner(iface)->iface); }
-static HRESULT WINAPI prelaunch_iids(struct prelaunch_interface *iface, ULONG *count, IID **iids) { return no_iids(count, iids); }
+static HRESULT WINAPI prelaunch_iids(struct prelaunch_interface *iface, ULONG *count, IID **iids) { return launch_args_iids(ActivationKind_Launch, count, iids); }
 static HRESULT WINAPI prelaunch_class(struct prelaunch_interface *iface, HSTRING *out) { return class_string(launch_name, out); }
 static HRESULT WINAPI prelaunch_trust(struct prelaunch_interface *iface, TrustLevel *out) { return base_trust(out); }
 static HRESULT WINAPI prelaunch_get(struct prelaunch_interface *iface, boolean *out)
