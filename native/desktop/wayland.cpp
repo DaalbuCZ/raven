@@ -602,7 +602,13 @@ struct WaylandPresentation::State {
 			for (auto &[id,output] : state.outputs) { (void)id; state.watch_output(*output); }
 		}
 		else if (!std::strcmp(interface,"wl_seat")) {
-			if (state.seat) { state.input_failed=true; return; }
+			// A Wayland compositor may advertise more than one seat. This backend currently
+			// routes input through one seat, so keep the first instead of treating a later
+			// seat as a fatal native-input failure.
+			if (state.seat) {
+				if (std::getenv("RAVEN_TRACE_WAYLAND")) fprintf(stderr,"ignoring additional native Wayland seat global %u\n",name);
+				return;
+			}
 			state.seat=static_cast<wl_seat *>(wl_registry_bind(registry,name,&wl_seat_interface,1));
 			static const wl_seat_listener listener{capabilities,nullptr};
 			wl_seat_add_listener(state.seat,&listener,&state);
