@@ -462,6 +462,20 @@ CRT wint_t btowc(int c)
 	return MultiByteToWideChar(CP_ACP, 0, &byte, 1, &wide, 1) == 1 ? wide : 0xffff;
 }
 
+CRT int wctob(wint_t c)
+{
+	if (c == 0xffff)
+		return -1;
+	if ((unsigned)c < 0x80)
+		return (int)c;
+	const wchar_t wide = (wchar_t)c;
+	char byte;
+	BOOL lost = FALSE;
+	if (WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, &wide, 1, &byte, 1, NULL, &lost) != 1 || lost)
+		return -1;
+	return (unsigned char)byte;
+}
+
 /* The character classes of the C locale for bytes, with one entry before them for EOF. */
 CRT const unsigned short *__pctype_func(void)
 {

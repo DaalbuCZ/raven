@@ -7,8 +7,28 @@
  * message is pointed at the URI they ended at, as Windows does. A failure is WinINet's error as an HRESULT (WININET_E_*). */
 #include "web.h"
 
+static void trace_exchange(const char *stage, HRESULT result, DWORD scheme)
+{
+	char enabled[8] = "";
+	if (!GetEnvironmentVariableA("RAVEN_TRACE_HTTP", enabled, sizeof enabled) || !enabled[0] || enabled[0] == '0')
+		return;
+	char line[128], *at = line;
+	const char *prefix = "raven-http: exchange ", *digits = "0123456789abcdef";
+	while (*prefix) *at++ = *prefix++;
+	while (*stage) *at++ = *stage++;
+	prefix = " hr=0x";
+	while (*prefix) *at++ = *prefix++;
+	for (int shift = 28; shift >= 0; shift -= 4) *at++ = digits[((unsigned long)result >> shift) & 15];
+	prefix = " scheme=0x";
+	while (*prefix) *at++ = *prefix++;
+	for (int shift = 28; shift >= 0; shift -= 4) *at++ = digits[(scheme >> shift) & 15];
+	*at++ = '\n'; *at = 0;
+	OutputDebugStringA(line);
+}
+
 struct exchange {
 	HINTERNET session, connection, request;
+	DWORD scheme;
 	BOOL has_length;
 	UINT64 length;
 };
@@ -38,11 +58,16 @@ HRESULT exchange_read(struct exchange *exchange, BYTE *into, UINT32 capacity, UI
 {
 	DWORD got = 0;
 	*read = 0;
+	trace_exchange("body-read enter", S_OK, exchange->scheme);
 	if (!exchange->request)
 		return S_OK;
-	if (!InternetReadFile(exchange->request, into, capacity, &got))
-		return web_error(GetLastError());
+	if (!InternetReadFile(exchange->request, into, capacity, &got)) {
+		const HRESULT result = web_error(GetLastError());
+		trace_exchange("body-read return", result, exchange->scheme);
+		return result;
+	}
 	*read = got;
+	trace_exchange(got ? "body-read bytes" : "body-read EOF", S_OK, exchange->scheme);
 	return S_OK;
 }
 
@@ -209,6 +234,22 @@ HRESULT exchange_send(struct exchange *exchange, const struct transport_settings
 	WCHAR host[INTERNET_MAX_HOST_NAME_LENGTH + 1], user[256], password[256];
 	UINT32 uri_length;
 	const WCHAR *uri_text_buffer = winrt_text(uri_string, &uri_length);
+	WCHAR *normalized_uri = NULL;
+	/* Shapr3D 26.220 assigns telemetry RequestUri objects whose AbsoluteUri already
+	 * starts with `ittps://`, despite the package's `https://` endpoint strings.
+	 * Correct only this known telemetry host before WinINet parses the URI. */
+	static const WCHAR shapr_telemetry_prefix[] = L"ittps://telemetry.api.shapr3d.com/";
+	if (uri_length >= ARRAYSIZE(shapr_telemetry_prefix) - 1 &&
+		CompareStringOrdinal(uri_text_buffer, ARRAYSIZE(shapr_telemetry_prefix) - 1,
+			shapr_telemetry_prefix, ARRAYSIZE(shapr_telemetry_prefix) - 1, TRUE) == CSTR_EQUAL) {
+		normalized_uri = WINRT_ALLOC(((size_t)uri_length + 1) * sizeof(WCHAR));
+		if (normalized_uri) {
+			memcpy(normalized_uri, uri_text_buffer, uri_length * sizeof(WCHAR));
+			normalized_uri[0] = L'h';
+			normalized_uri[uri_length] = 0;
+			uri_text_buffer = normalized_uri;
+		}
+	}
 	URL_COMPONENTSW parts = {sizeof(parts)};
 	parts.lpszHostName = host;
 	parts.dwHostNameLength = ARRAYSIZE(host);
@@ -220,6 +261,8 @@ HRESULT exchange_send(struct exchange *exchange, const struct transport_settings
 	parts.dwExtraInfoLength = 1;
 	if (SUCCEEDED(result) && !InternetCrackUrlW(uri_text_buffer, uri_length, 0, &parts))
 		result = web_error(GetLastError());
+	exchange->scheme = parts.nScheme;
+	trace_exchange("crack-url", result, parts.nScheme);
 	if (SUCCEEDED(result) && parts.nScheme != INTERNET_SCHEME_HTTP && parts.nScheme != INTERNET_SCHEME_HTTPS)
 		result = E_INVALIDARG;
 
@@ -235,15 +278,19 @@ HRESULT exchange_send(struct exchange *exchange, const struct transport_settings
 				object[0] = '/';
 		}
 	}
+	trace_exchange("internet-open enter", result, parts.nScheme);
 	if (SUCCEEDED(result) && !(exchange->session = InternetOpenW(NULL, INTERNET_OPEN_TYPE_PRECONFIG, NULL, NULL, 0)))
 		result = web_error(GetLastError());
+	trace_exchange("internet-open return", result, parts.nScheme);
 	if (SUCCEEDED(result) && settings->decompress) {
 		BOOL decode = TRUE;
 		InternetSetOptionW(exchange->session, INTERNET_OPTION_HTTP_DECODING, &decode, sizeof(decode));
 	}
+	trace_exchange("internet-connect enter", result, parts.nScheme);
 	if (SUCCEEDED(result) && !(exchange->connection = InternetConnectW(exchange->session, host, parts.nPort,
 		parts.dwUserNameLength ? user : NULL, parts.dwPasswordLength ? password : NULL, INTERNET_SERVICE_HTTP, 0, 0)))
 		result = web_error(GetLastError());
+	trace_exchange("internet-connect return", result, parts.nScheme);
 	if (SUCCEEDED(result)) {
 		DWORD flags = INTERNET_FLAG_KEEP_CONNECTION | settings->cache_flags;
 		if (parts.nScheme == INTERNET_SCHEME_HTTPS)
@@ -257,8 +304,10 @@ HRESULT exchange_send(struct exchange *exchange, const struct transport_settings
 	}
 	if (SUCCEEDED(result) && head.used && !HttpAddRequestHeadersW(exchange->request, head.text, head.used, HTTP_ADDREQ_FLAG_ADD))
 		result = web_error(GetLastError());
+	trace_exchange("send-request enter", result, parts.nScheme);
 	if (SUCCEEDED(result) && !HttpSendRequestW(exchange->request, NULL, 0, body, body_length))
 		result = web_error(GetLastError());
+	trace_exchange("send-request return", result, parts.nScheme);
 
 	/* The response's head. */
 	DWORD status = 0, size = sizeof(status);
@@ -324,5 +373,6 @@ HRESULT exchange_send(struct exchange *exchange, const struct transport_settings
 	winrt_put(uri);
 	WindowsDeleteString(uri_string);
 	WindowsDeleteString(method);
+	WINRT_FREE(normalized_uri);
 	return result;
 }

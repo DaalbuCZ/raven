@@ -59,6 +59,11 @@ NativeThreads::NativeThreads(NativeProcess &process, NativeEnvironment &environm
 	main->main = true;
 	threads.push_back(main);
 	running = main.get();
+	memory.set_write_watch_pause([this] {
+		for (const auto &thread : threads)
+			if (thread.get() != running && thread->state != GuestThread::State::done)
+				this->process.pause_thread(thread->snapshot);
+	});
 	// A thread that computes or spins without calling the runtime must not keep the others from running: after a few milliseconds the
 	// guest is interrupted and the next thread gets the processor.
 	// RAVEN_SLICE_MS sets the length of a time slice in milliseconds; zero turns time slicing off.
@@ -116,6 +121,7 @@ NativeThreads::NativeThreads(NativeProcess &process, NativeEnvironment &environm
 
 NativeThreads::~NativeThreads()
 {
+	memory.set_write_watch_pause(nullptr);
 	if (std::getenv("RAVEN_TRACE_WAITS"))
 		std::fprintf(stderr,
 			"waits: conditions looked at %llu times\nwaits: processor times read %llu times\nwaits: stops seen late %llu times\n",
@@ -808,6 +814,28 @@ bool NativeThreads::block(std::function<bool()> ready, std::optional<std::chrono
 	me.waiting_in = api;
 	me.waiting_since = began;
 	me.waits.fetch_add(1, std::memory_order_release);
+	// A thread can enter a wait while the scheduler is already in the process of
+	// switching between guest contexts, so the service-loop dump above may not
+	// run again. Check the same trigger here to capture the full wait set at the
+	// point the next guest thread blocks.
+	if (const char *trigger = std::getenv("RAVEN_DUMP_THREADS_ON")) {
+		static timespec dumped{};
+		struct stat touched{};
+		if (::stat(trigger, &touched) == 0 && (touched.st_mtim.tv_sec != dumped.tv_sec || touched.st_mtim.tv_nsec != dumped.tv_nsec)) {
+			dumped = touched.st_mtim;
+			static constexpr const char *states[] = {"ready", "running", "waiting", "done"};
+			for (const auto &thread : threads) {
+				std::fprintf(stderr, "raven: wait-dump thread %u %s", thread->id, states[size_t(thread->state)]);
+				if (thread->waiting_in)
+					std::fprintf(stderr, " in %s for %lld ms", thread->waiting_in,
+						(long long)std::chrono::duration_cast<std::chrono::milliseconds>(began - thread->waiting_since).count());
+				if (thread->suspend_count)
+					std::fprintf(stderr, " suspended %d", thread->suspend_count);
+				std::fprintf(stderr, " rip %llx rsp %llx start %llx\n", (unsigned long long)thread->snapshot.context.registers.rip,
+					(unsigned long long)thread->snapshot.context.registers.rsp, (unsigned long long)thread->start);
+			}
+		}
+	}
 	moved();
 	const bool outer_polled = std::exchange(me.polled, polled);
 	me.seen_signals = 0;
@@ -848,9 +876,25 @@ void NativeThreads::serve()
 	if (::stat(trigger, &touched) != 0 || (touched.st_mtim.tv_sec == dumped.tv_sec && touched.st_mtim.tv_nsec == dumped.tv_nsec))
 		return;
 	dumped = touched.st_mtim;
+	if (std::getenv("RAVEN_DUMP_HEAP_LOCK")) {
+		try {
+			const auto lock = process.read_memory(0x200000008ULL, sizeof(uint64_t));
+			uint64_t value = 0;
+			std::memcpy(&value, lock.data(), sizeof(value));
+			std::fprintf(stderr, "raven: process heap lock=%llx\n", (unsigned long long)value);
+		} catch (...) {}
+	}
 	static constexpr const char *states[] = {"ready", "running", "waiting", "done"};
 	for (const auto &thread : threads) {
 		std::fprintf(stderr, "raven: thread %u %s", thread->id, states[size_t(thread->state)]);
+		if (std::getenv("RAVEN_DUMP_HEAP_LOCK") && thread->teb) {
+			try {
+				const auto id = process.read_memory(thread->teb + 0x48, sizeof(uint64_t));
+				uint64_t value = 0;
+				std::memcpy(&value, id.data(), sizeof(value));
+				std::fprintf(stderr, " guest-id %llx", (unsigned long long)value);
+			} catch (...) {}
+		}
 		if (thread->state == GuestThread::State::waiting && thread->waiting_in)
 			std::fprintf(stderr, " in %s for %lld ms", thread->waiting_in,
 				(long long)std::chrono::duration_cast<std::chrono::milliseconds>(checked - thread->waiting_since).count());
@@ -861,6 +905,51 @@ void NativeThreads::serve()
 			std::fprintf(stderr, " suspended %d", thread->suspend_count);
 		std::fprintf(stderr, " rip %llx rsp %llx start %llx\n", (unsigned long long)thread->snapshot.context.registers.rip,
 			(unsigned long long)thread->snapshot.context.registers.rsp, (unsigned long long)thread->start);
+		if (std::getenv("RAVEN_DUMP_HEAP_LOCK") && thread->state == GuestThread::State::waiting &&
+			thread->waiting_in && std::strcmp(thread->waiting_in, "RtlWaitOnAddress") == 0) {
+			try {
+				const auto &registers = thread->snapshot.context.registers;
+				const auto bytes = process.read_memory(registers.rcx, sizeof(uint64_t));
+				uint64_t value = 0;
+				std::memcpy(&value, bytes.data(), sizeof(value));
+				std::fprintf(stderr, "raven: thread %u waits rcx=%llx value=%llx rdx=%llx r10=%llx\n", thread->id,
+					(unsigned long long)registers.rcx, (unsigned long long)value, (unsigned long long)registers.rdx,
+					(unsigned long long)registers.r10);
+			} catch (...) {}
+		}
+		if (std::getenv("RAVEN_DUMP_THREAD_STACKS")) {
+			const auto &r = thread->snapshot.context.registers;
+			std::fprintf(stderr, "raven: thread-regs %u rax=%llx rbx=%llx rcx=%llx rdx=%llx rsi=%llx rdi=%llx rbp=%llx r8=%llx r9=%llx r10=%llx r11=%llx r12=%llx r13=%llx r14=%llx r15=%llx\n",
+				thread->id, (unsigned long long)r.rax, (unsigned long long)r.rbx, (unsigned long long)r.rcx, (unsigned long long)r.rdx,
+				(unsigned long long)r.rsi, (unsigned long long)r.rdi, (unsigned long long)r.rbp, (unsigned long long)r.r8,
+				(unsigned long long)r.r9, (unsigned long long)r.r10, (unsigned long long)r.r11, (unsigned long long)r.r12,
+				(unsigned long long)r.r13, (unsigned long long)r.r14, (unsigned long long)r.r15);
+		}
+		if (std::getenv("RAVEN_DUMP_THREAD_STACKS") && thread->snapshot.context.registers.rsp) {
+			try {
+				const auto stack = process.read_memory(thread->snapshot.context.registers.rsp, 24 * sizeof(uint64_t));
+				std::fprintf(stderr, "raven: thread-stack %u", thread->id);
+				for (size_t at = 0; at + sizeof(uint64_t) <= stack.size(); at += sizeof(uint64_t)) {
+					uint64_t value;
+					std::memcpy(&value, stack.data() + at, sizeof(value));
+					std::fprintf(stderr, " %llx", (unsigned long long)value);
+				}
+				std::fprintf(stderr, "\n");
+			} catch (...) {}
+			const auto rbp = thread->snapshot.context.registers.rbp;
+			if (rbp >= 0x100) {
+				try {
+					const auto frame = process.read_memory(rbp - 0x100, 0x300);
+					std::fprintf(stderr, "raven: thread-frame %u base=%llx", thread->id, (unsigned long long)(rbp - 0x100));
+					for (size_t at = 0; at + sizeof(uint64_t) <= frame.size(); at += sizeof(uint64_t)) {
+						uint64_t value;
+						std::memcpy(&value, frame.data() + at, sizeof(value));
+						std::fprintf(stderr, " %llx", (unsigned long long)value);
+					}
+					std::fprintf(stderr, "\n");
+				} catch (...) {}
+			}
+		}
 	}
 }
 
@@ -1084,8 +1173,7 @@ void NativeThreads::exit_current(uint32_t code)
 	throw ThreadExit{code, true};
 }
 
-// A thread that ends by returning or by ExitThread runs the destructors of its fiber-local values, then tells the libraries, as Windows
-// does: the .NET runtime learns that a thread is gone from its fiber-local destructor and stops tracking it there.
+// A thread that ends by returning or by ExitThread runs its fiber-local callbacks before telling attached libraries it is detaching.
 void NativeThreads::detach_current()
 {
 	if (exit_hook)
@@ -2066,6 +2154,66 @@ uint32_t NativeThreads::wait_outside(const std::function<uint32_t(std::optional<
 	me.waiting_in = api_in_progress;
 	me.waiting_since = std::chrono::steady_clock::now();
 	me.waits.fetch_add(1, std::memory_order_release);
+	if (std::getenv("RAVEN_DUMP_THREADS_ON")) {
+		static std::atomic<bool> dumped{};
+		if (!dumped.exchange(true)) {
+			static constexpr const char *states[] = {"ready", "running", "waiting", "done"};
+			for (const auto &thread : threads) {
+				const auto &registers = thread->snapshot.context.registers;
+				std::fprintf(stderr, "raven: outside-wait thread %u %s", thread->id, states[size_t(thread->state)]);
+				if (thread->waiting_in)
+					std::fprintf(stderr, " in %s", thread->waiting_in);
+				std::fprintf(stderr, " rip %llx rsp %llx r10 %llx start %llx\n",
+					(unsigned long long)registers.rip, (unsigned long long)registers.rsp,
+					(unsigned long long)registers.r10, (unsigned long long)thread->start);
+				if (registers.r10) {
+					try {
+						const auto block = process.read_memory(registers.r10, 128);
+						std::fprintf(stderr, "raven: outside-wait block %u", thread->id);
+						for (size_t at = 0; at + sizeof(uint64_t) <= block.size(); at += sizeof(uint64_t)) {
+							uint64_t value;
+							std::memcpy(&value, block.data() + at, sizeof(value));
+							std::fprintf(stderr, " %llx", (unsigned long long)value);
+						}
+						std::fprintf(stderr, "\n");
+						try {
+							const auto request = process.read_memory(registers.r10 + 300 * sizeof(uint64_t), 24 * sizeof(uint64_t));
+							std::fprintf(stderr, "raven: outside-wait request %u", thread->id);
+							for (size_t at = 0; at + sizeof(uint64_t) <= request.size(); at += sizeof(uint64_t)) {
+								uint64_t value;
+								std::memcpy(&value, request.data() + at, sizeof(value));
+								std::fprintf(stderr, " %llx", (unsigned long long)value);
+							}
+							std::fprintf(stderr, "\n");
+						} catch (...) {}
+					} catch (...) {}
+				}
+				if (registers.rsp) {
+					try {
+						const auto stack = process.read_memory(registers.rsp, 64);
+						std::fprintf(stderr, "raven: outside-wait stack %u", thread->id);
+						for (size_t at = 0; at + sizeof(uint64_t) <= stack.size(); at += sizeof(uint64_t)) {
+							uint64_t value;
+							std::memcpy(&value, stack.data() + at, sizeof(value));
+							std::fprintf(stderr, " %llx", (unsigned long long)value);
+						}
+						std::fprintf(stderr, "\n");
+					} catch (...) {
+					}
+				}
+				if (registers.rip >= 16) {
+					try {
+						const auto code = process.read_memory(registers.rip - 16, 64);
+						std::fprintf(stderr, "raven: outside-wait code %u", thread->id);
+						for (const auto byte : code)
+							std::fprintf(stderr, " %02x", byte);
+						std::fprintf(stderr, "\n");
+					} catch (...) {
+					}
+				}
+			}
+		}
+	}
 	{
 		std::lock_guard lock(gate);
 		me.outside = true;

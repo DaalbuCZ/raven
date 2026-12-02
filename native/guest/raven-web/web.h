@@ -55,6 +55,9 @@ HRESULT date_or_delta_statics(REFIID iid, void **out);
 struct exchange;
 /* The content of a response: the body still to read from the exchange, which the content takes over. */
 HRESULT content_new(struct exchange *exchange, struct headers *headers, http_content **out);
+/* A request body supplied as a Windows.Storage.Streams.IBuffer. */
+HRESULT content_new_buffer(buffer_class *buffer, UINT32 offset, UINT32 count, http_content **out);
+HRESULT content_buffer_factory(REFIID iid, void **out);
 /* All the bytes of any IHttpContent, which the caller frees: the body of a request. */
 HRESULT content_bytes(http_content *content, BYTE **bytes, UINT32 *length);
 

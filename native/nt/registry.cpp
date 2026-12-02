@@ -128,6 +128,7 @@ NativeRegistry::NativeRegistry(std::filesystem::path file) : file(std::move(file
 	stamp = current_stamp();
 	seed();
 	register_runtime_classes();
+	register_package_classes();
 	register_event_logs();
 	register_system_environment();
 	// The hive of the prefix an installed program runs in: what the program changes outside its own keys goes to its layer.
@@ -135,6 +136,106 @@ NativeRegistry::NativeRegistry(std::filesystem::path file) : file(std::move(file
 	if (layer.active() && std::filesystem::absolute(this->file).lexically_normal() == layer.prefix_root() / "registry.dat")
 		set_layer(layer.registry(), [&layer](std::u16string_view folded) { return layer.owns_key(folded); },
 			[&layer](std::u16string_view folded) { layer.claim_key(folded); });
+}
+
+// Packaged applications declare their own WinRT factories in AppxManifest.xml. Seed the registry view consumed by
+// RoGetActivationFactory from the manifests in this prefix, just as package deployment does on Windows.
+void NativeRegistry::register_package_classes()
+{
+	if (file.empty())
+		return;
+	const auto prefix = file.parent_path();
+	const auto drive = prefix / "drive_c";
+	const auto programs = drive / "Program Files";
+	std::error_code error;
+	if (!std::filesystem::is_directory(programs, error))
+		return;
+	const auto add_class = [&](std::u16string_view name, std::u16string_view library) {
+		if (name.empty() || library.empty())
+			return;
+		const std::u16string key_path = u"SOFTWARE\\Microsoft\\WindowsRuntime\\ActivatableClassId\\" + std::u16string(name);
+		if (keys.contains(fold(u"HKEY_LOCAL_MACHINE\\" + key_path)))
+			return;
+		uint64_t key = 0;
+		uint32_t disposition = 0;
+		if (create(0x80000002ULL, key_path, key, disposition))
+			return;
+		std::vector<uint8_t> value;
+		for (const auto character : library) {
+			value.push_back(uint8_t(character));
+			value.push_back(uint8_t(character >> 8));
+		}
+		value.insert(value.end(), {0, 0});
+		set(key, u"DllPath", 1, value);
+		close(key);
+	};
+	std::filesystem::recursive_directory_iterator iterator(programs, std::filesystem::directory_options::skip_permission_denied, error), end;
+	for (; iterator != end; iterator.increment(error)) {
+		if (error) {
+			error.clear();
+			continue;
+		}
+		if (!iterator->is_regular_file(error) || iterator->path().filename() != "AppxManifest.xml")
+			continue;
+		std::ifstream input(iterator->path(), std::ios::binary);
+		if (!input)
+			continue;
+		const std::string xml((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+		const std::string_view document(xml);
+		const auto drive_relative = iterator->path().parent_path().lexically_relative(drive).generic_string();
+		if (drive_relative.empty() || drive_relative.starts_with(".."))
+			continue;
+		std::u16string directory = u"C:\\";
+		for (const char character : drive_relative) {
+			if (uint8_t(character) >= 0x80) {
+				directory.clear();
+				break;
+			}
+			directory.push_back(character == '/' ? u'\\' : char16_t(character));
+		}
+		if (directory.empty())
+			continue;
+		for (size_t server_at = 0; (server_at = document.find("<InProcessServer", server_at)) != document.npos;) {
+			const size_t body_at = document.find('>', server_at);
+			const size_t server_end = document.find("</InProcessServer>", body_at);
+			if (body_at == document.npos || server_end == document.npos)
+				break;
+			const auto server = document.substr(body_at + 1, server_end - body_at - 1);
+			const size_t path_open = server.find("<Path>");
+			const size_t path_close = path_open == server.npos ? server.npos : server.find("</Path>", path_open + 6);
+			if (path_close != server.npos) {
+				std::u16string library = directory;
+				library.push_back(u'\\');
+				for (const char character : server.substr(path_open + 6, path_close - path_open - 6)) {
+					if (uint8_t(character) >= 0x80) {
+						library.clear();
+						break;
+					}
+					if (character != '\r' && character != '\n' && character != ' ' && character != '\t')
+						library.push_back(character == '/' ? u'\\' : char16_t(character));
+				}
+				if (!library.empty()) {
+					for (size_t class_at = 0; (class_at = server.find("ActivatableClassId=\"", class_at)) != server.npos;) {
+						class_at += sizeof("ActivatableClassId=\"") - 1;
+						const size_t class_end = server.find('"', class_at);
+						if (class_end == server.npos)
+							break;
+						std::u16string name;
+						for (const char character : server.substr(class_at, class_end - class_at)) {
+							if (uint8_t(character) >= 0x80) {
+								name.clear();
+								break;
+							}
+							name.push_back(char16_t(character));
+						}
+						add_class(name, library);
+						class_at = class_end + 1;
+					}
+				}
+			}
+			server_at = server_end + sizeof("</InProcessServer>") - 1;
+		}
+	}
 }
 
 // The classes Windows registers in both registry views whose libraries the runtime brings: the .NET runtime's metadata dispensers, runtime
@@ -256,6 +357,7 @@ void NativeRegistry::register_runtime_classes()
 		{u"Windows.Globalization.Language", u"raven-twinapi.dll"},
 		{u"Windows.System.Profile.RetailInfo", u"raven-twinapi.dll"}, {u"Windows.System.Profile.SharedModeSettings", u"raven-twinapi.dll"},
 		{u"Windows.System.Profile.AnalyticsInfo", u"raven-twinapi.dll"},
+		{u"Windows.System.MemoryManager", u"raven-xaml.dll"},
 		{u"Windows.Networking.Connectivity.NetworkInformation", u"raven-twinapi.dll"},
 		{u"Windows.Security.Authentication.OnlineId.OnlineIdSystemAuthenticator", u"raven-twinapi.dll"},
 		{u"Windows.Security.Authentication.OnlineId.OnlineIdServiceTicketRequest", u"raven-twinapi.dll"},

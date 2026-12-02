@@ -9,6 +9,7 @@ namespace raven {
 // Captures a software exception at the API boundary; guest handler search is not implemented.
 NativeResult native_raise_exception(NativeProcess &process);
 NativeResult native_raise_rtl_exception(NativeProcess &process, bool status_only);
+NativeResult native_delay_load_failure(NativeProcess &process);
 
 // The exception Windows raises for a processor fault: its code and parameters, and the instruction both the record and the context
 // name. That is the faulting instruction, an int3 included, so a handler that skips a breakpoint moves the context past it itself.

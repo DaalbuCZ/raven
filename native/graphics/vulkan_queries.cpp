@@ -122,6 +122,8 @@ bool VulkanBridge::dispatch_queries(std::string_view name)
 		features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
 		features.pNext = link_chain(chain);
 		vkGetPhysicalDeviceFeatures2(handle, &features);
+		if (const char *force = std::getenv("RAVEN_VULKAN_FORCE_DXVK_INDEXING"); force && force[0] == '1' && !force[1])
+			features.features.shaderSampledImageArrayDynamicIndexing = VK_TRUE;
 		process.write_memory(a[1] + offsetof(VkPhysicalDeviceFeatures2, features),
 			std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(&features.features), sizeof(features.features)));
 		copy_back_chain(chain);

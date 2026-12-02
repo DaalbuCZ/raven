@@ -69,6 +69,19 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING name, REFIID iid, void **out)
 	if (!name)
 		return E_INVALIDARG;
 	if (!class_library(name, library, MAX_PATH)) {
+		HMODULE xaml = LoadLibraryW(L"raven-xaml.dll");
+		factory_function xaml_get = xaml ? (factory_function)GetProcAddress(xaml, "DllGetActivationFactory") : NULL;
+		IActivationFactory *xaml_factory = NULL;
+		HRESULT xaml_result = xaml_get ? xaml_get(name, &xaml_factory) : CLASS_E_CLASSNOTAVAILABLE;
+		if (xaml_result != CLASS_E_CLASSNOTAVAILABLE) {
+			if (FAILED(xaml_result))
+				return xaml_result;
+			if (!xaml_factory)
+				return E_UNEXPECTED;
+			xaml_result = IActivationFactory_QueryInterface(xaml_factory, iid, out);
+			IActivationFactory_Release(xaml_factory);
+			return xaml_result;
+		}
 		trace_unregistered(name);
 		return REGDB_E_CLASSNOTREG;
 	}

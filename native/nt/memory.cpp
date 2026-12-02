@@ -155,6 +155,11 @@ NativeMemoryRange NativeMemory::allocate(uint64_t address, uint64_t size, uint32
 		return {0,0,invalid};
 	// MEM_TOP_DOWN only asks for the highest free address; any free address serves the program as well.
 	type&=~0x100000U;
+	// MEM_WRITE_WATCH is a reservation option, not a distinct allocation type.
+	const bool watch=type & 0x200000U;
+	if (watch && !(type & 0x2000U))
+		return {0,0,invalid};
+	type&=~0x200000U;
 	// MEM_RESET and MEM_RESET_UNDO only say whether the program still needs what committed pages hold. Keeping it always is allowed, so
 	// they change nothing once the range is known to be committed; the protection asked for is ignored, as Windows ignores it.
 	if (type==0x80000U || type==0x1000000U) {
@@ -179,13 +184,15 @@ NativeMemoryRange NativeMemory::allocate(uint64_t address, uint64_t size, uint32
 		const auto found=region(base,length);
 		if (found==regions.end())
 			return {0,0,conflict};
+		if (found->second.write_watch)
+			collect_writes();
 		const auto first=(base-found->first)/4096;
 		// Programs such as a browser's allocators commit a few pages at a time, one block after the next, and each change of the guest's
 		// protection stops it. Read-write commits of part of a 64 KiB granule therefore also open the neighbouring pages that are only
 		// reserved, up to the 1 MiB around them; they stay reserved here, and committing them later changes nothing in the guest.
 		// Commits of whole granules, as a WebAssembly memory grows with guard pages after it, open nothing more, and pages committed
 		// otherwise are never touched.
-		const uint64_t granule=((base | length) & 65535) ? uint64_t(1) << 20 : 4096;
+		const uint64_t granule=!found->second.write_watch && ((base | length) & 65535) ? uint64_t(1) << 20 : 4096;
 		if (!process.has_protection(base,length,permissions)) {
 			uint64_t from=base, to=base+length;
 			if (permissions==(PROT_READ|PROT_WRITE)) {
@@ -219,6 +226,8 @@ NativeMemoryRange NativeMemory::allocate(uint64_t address, uint64_t size, uint32
 			return {0,0,no_memory};
 		found->second.pages.fill(first,length/4096,access);
 		used+=fresh;
+		if (found->second.write_watch)
+			process.reset_dirty_pages();
 		return {base,length};
 	}
 	const bool commit_now=type & 0x1000;
@@ -247,12 +256,28 @@ NativeMemoryRange NativeMemory::allocate(uint64_t address, uint64_t size, uint32
 	}
 	if (!selected || !process.memory_available(selected,length))
 		return {0,0,conflict};
+	if (watch) {
+		collect_writes();
+		process.reset_dirty_pages();
+	}
 	const bool commit=commit_now;
 	auto [found,inserted]=regions.emplace(selected,Region{length,access,PageMap(length/4096,commit ? access : 0)});
 	if (!inserted)
 		return {0,0,conflict};
-	try { process.map_memory(length,commit ? permissions : PROT_NONE,selected); }
-	catch (...) { regions.erase(found); throw; }
+	bool mapped=false;
+	try {
+		process.map_memory(length,commit ? permissions : PROT_NONE,selected);
+		mapped=true;
+		if (watch) {
+			process.use_small_pages(selected,length);
+			process.reset_dirty_pages();
+			found->second.write_watch=true;
+		}
+	} catch (...) {
+		if (mapped) process.unmap_memory(selected);
+		regions.erase(found);
+		throw;
+	}
 	if (commit)
 		used+=length;
 	reserved_total+=length;
@@ -295,6 +320,8 @@ NativeMemoryRange NativeMemory::free(uint64_t address, uint64_t size, uint32_t t
 		if (size || address!=found->first)
 			return {0,0,invalid};
 		const auto length=found->second.size;
+		if (found->second.write_watch)
+			collect_writes();
 		close_windows(address,address+length);
 		process.unmap_memory(address);
 		used-=found->second.pages.nonzero(0,found->second.pages.size())*4096;
@@ -310,6 +337,8 @@ NativeMemoryRange NativeMemory::free(uint64_t address, uint64_t size, uint32_t t
 	const auto base=address & ~uint64_t(4095), length=(size+address-base+4095)&~uint64_t(4095);
 	if (region(base,length)==regions.end())
 		return {0,0,conflict};
+	if (found->second.write_watch)
+		collect_writes();
 	// Pages inside an open range keep it: they are emptied, so a later commit finds them zeroed, and stay readable and writable, as the
 	// pages opened around a commit are. Allocators decommit and commit the same pages over and over, and the next commit is then
 	// done by the guest. Pages outside one become inaccessible again.
@@ -323,7 +352,102 @@ NativeMemoryRange NativeMemory::free(uint64_t address, uint64_t size, uint32_t t
 	const auto first=(base-found->first)/4096;
 	used-=found->second.pages.nonzero(first,length/4096)*4096;
 	found->second.pages.fill(first,length/4096,0);
+	if (found->second.write_watch) {
+		auto &dirty=found->second.dirty;
+		dirty.erase(dirty.lower_bound(base),dirty.lower_bound(base+length));
+		process.reset_dirty_pages();
+	}
 	return {base,length};
+}
+
+void NativeMemory::collect_writes()
+{
+	if (pause_writers) pause_writers();
+	for (auto &[base,allocation] : regions) {
+		if (!allocation.write_watch) continue;
+		for (uint64_t page=0; page<allocation.pages.size();) {
+			const auto end=allocation.pages.run_end(page);
+			if (allocation.pages.at(page)) {
+				const auto dirty=process.dirty_pages(base+page*4096,(end-page)*4096);
+				allocation.dirty.insert(dirty.begin(),dirty.end());
+			}
+			page=end;
+		}
+	}
+}
+
+bool NativeMemory::dispatch_write_watch(std::string_view name)
+{
+	const bool get=name=="GetWriteWatch";
+	if (!get && name!="ResetWriteWatch") return false;
+	const auto args=process.api_arguments(get ? 6 : 2);
+	const uint64_t address=args[get ? 1 : 0], size=args[get ? 2 : 1];
+	static const bool trace_write_watch=std::getenv("RAVEN_TRACE_MEMORY")!=nullptr;
+	if (trace_write_watch)
+		std::fprintf(stderr,"mem %.*s [%llx %llx %llx %llx %llx %llx]\n",int(name.size()),name.data(),
+			(unsigned long long)args[0],(unsigned long long)args[1],(unsigned long long)(get ? args[2] : 0),
+			(unsigned long long)(get ? args[3] : 0),(unsigned long long)(get ? args[4] : 0),(unsigned long long)(get ? args[5] : 0));
+	const auto fail=[&](uint32_t code) { environment.set_last_error(code); process.return_api(UINT32_MAX); };
+	if (!range(address,size,user_limit) || (get && (uint32_t(args[0])&~1U))) {
+		fail(87);
+		return true;
+	}
+	std::lock_guard lock(guard);
+	settle();
+	const auto found=region(address,size);
+	if (found==regions.end() || !found->second.write_watch) {
+		fail(87);
+		return true;
+	}
+	const uint64_t base=address&~uint64_t(4095), end=(address+size+4095)&~uint64_t(4095);
+	try {
+		const size_t width=process.mode()==NativeMode::x86 ? 4 : 8;
+		uint64_t capacity=0;
+		if (get) {
+			const auto bytes=process.read_memory(args[4],width);
+			for (size_t i=0;i<width;++i) capacity|=uint64_t(bytes[i])<<(i*8);
+			if (!capacity) { fail(87); return true; }
+			process.validate_write_memory(args[4],width);
+			process.validate_write_memory(args[5],4);
+		}
+		collect_writes();
+		auto &dirty=found->second.dirty;
+		const auto first=dirty.lower_bound(base), last=dirty.lower_bound(end);
+		if (trace_write_watch)
+			std::fprintf(stderr,"mem %.*s collected %zu dirty pages in [%llx %llx)\n",int(name.size()),name.data(),
+				size_t(std::distance(first,last)),(unsigned long long)base,(unsigned long long)end);
+		auto consumed=first;
+		std::vector<uint8_t> addresses;
+		if (get) {
+			for (; consumed!=last && addresses.size()/width<capacity; ++consumed) {
+				const auto offset=addresses.size();
+				addresses.resize(offset+width);
+				put(addresses,offset,*consumed,width);
+			}
+			process.validate_write_memory(args[3],std::max(width,addresses.size()));
+		}
+		if (!get || args[0]) {
+			process.reset_dirty_pages();
+			dirty.erase(first,get ? consumed : last);
+		}
+		if (get) {
+			std::array<uint8_t,8> count{},granularity{};
+			put(count,0,addresses.size()/width,width);
+			put(granularity,0,4096,4);
+			if (!addresses.empty()) process.write_memory(args[3],addresses);
+			process.write_memory(args[4],std::span(count).first(width));
+			process.write_memory(args[5],std::span(granularity).first(4));
+		}
+		process.return_api(0);
+	} catch (const std::bad_alloc &) {
+		fail(8);
+	} catch (const std::runtime_error &error) {
+		const std::string_view message=error.what();
+		if (message.starts_with("native write tracking")) fail(120);
+		else if (message.find("readable")!=message.npos || message.find("writable")!=message.npos) fail(998);
+		else throw;
+	}
+	return true;
 }
 
 void NativeMemory::add_image(uint64_t base, uint64_t size, std::span<const std::pair<std::pair<uint64_t,uint64_t>,uint32_t>> sections)
@@ -417,8 +541,16 @@ std::optional<std::array<uint8_t,48>> NativeMemory::query(uint64_t address) cons
 	// measures its stack finds from any address in it.
 	const auto free_space=[&]() -> std::optional<std::array<uint8_t,48>> {
 		const uint64_t page=address&~uint64_t(4095);
-		if (page<0x10000 || page>=user_limit)
+		if (page>=user_limit)
 			return std::nullopt;
+		// Windows reports the inaccessible low-address range as free memory too. Runtimes probe address zero with VirtualQuery
+		// before deciding where to place their own reservations.
+		if (page<0x10000) {
+			std::array<uint8_t,48> bytes{};
+			put(bytes,0,page); put(bytes,24,0x10000-page);
+			put(bytes,32,0x10000,4);
+			return bytes;
+		}
 		const auto [stack_low,stack_high]=process.stack_bounds();
 		if (page>=stack_low && page<stack_high) {
 			std::array<uint8_t,48> bytes{};
@@ -467,7 +599,7 @@ static uint32_t error(uint32_t status)
 
 std::optional<uint64_t> NativeMemory::serve_alone(std::string_view name, const uint64_t *arguments)
 {
-	const bool alloc=name=="VirtualAlloc", change=name=="VirtualProtect";
+	const bool alloc=name=="VirtualAlloc" || name=="VirtualAllocFromApp", change=name=="VirtualProtect";
 	if ((!alloc && !change && name!="VirtualFree") || !process.memory_beside())
 		return std::nullopt;
 	// VirtualProtect's previous access goes where the program asked, which must be writable and outside the range it changes: anything
@@ -502,9 +634,11 @@ std::optional<uint64_t> NativeMemory::serve_alone(std::string_view name, const u
 
 bool NativeMemory::dispatch(std::string_view name)
 {
+	if (dispatch_write_watch(name))
+		return true;
 	std::lock_guard lock(guard);
 	const bool nt=name.starts_with("Nt");
-	const bool alloc=name=="VirtualAlloc" || name=="NtAllocateVirtualMemory";
+	const bool alloc=name=="VirtualAlloc" || name=="VirtualAllocFromApp" || name=="NtAllocateVirtualMemory";
 	const bool release=name=="VirtualFree" || name=="NtFreeVirtualMemory";
 	const bool change=name=="VirtualProtect" || name=="NtProtectVirtualMemory";
 	// Other process handles are served by the process API through their owner's channel.
@@ -520,6 +654,7 @@ bool NativeMemory::dispatch(std::string_view name)
 		args.erase(args.begin());
 	uint64_t result=0;
 	uint32_t status=0;
+	uint64_t requested_address=0, requested_size=0;
 	try {
 		if (nt && args[0]!=UINT64_MAX)
 			status=0xc0000008U;
@@ -548,6 +683,8 @@ bool NativeMemory::dispatch(std::string_view name)
 				return value;
 			};
 			if (nt) { address=read(address); size=read(size); }
+			requested_address=address;
+			requested_size=size;
 			const auto old=change ? args[nt ? 4 : 3] : 0;
 			if (change) {
 				const auto bytes=process.read_memory(old,4); process.write_memory(old,bytes);
@@ -586,10 +723,11 @@ bool NativeMemory::dispatch(std::string_view name)
 	// RAVEN_TRACE_MEMORY lists every virtual memory request with the arguments the program passed and the status it got.
 	static const bool trace=std::getenv("RAVEN_TRACE_MEMORY")!=nullptr;
 	if (trace)
-		std::fprintf(stderr,"mem %.*s [%llx %llx %llx %llx %llx %llx] status %x result %llx\n",int(name.size()),name.data(),
+		std::fprintf(stderr,"mem %.*s [%llx %llx %llx %llx %llx %llx] request %llx+%llx type %x protect %x status %x result %llx\n",int(name.size()),name.data(),
 			(unsigned long long)args[0],(unsigned long long)(args.size()>1 ? args[1] : 0),(unsigned long long)(args.size()>2 ? args[2] : 0),
 			(unsigned long long)(args.size()>3 ? args[3] : 0),(unsigned long long)(args.size()>4 ? args[4] : 0),
-			(unsigned long long)(args.size()>5 ? args[5] : 0),status,(unsigned long long)result);
+			(unsigned long long)(args.size()>5 ? args[5] : 0),(unsigned long long)requested_address,(unsigned long long)requested_size,
+			unsigned(nt && alloc ? args[4] : 0),unsigned(nt && alloc ? args[5] : 0),status,(unsigned long long)result);
 	if (!nt && status)
 		environment.set_last_error(status==0xc0000004U ? 24 : error(status));
 	process.return_api(nt ? status : status ? 0 : result);

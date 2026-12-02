@@ -416,13 +416,20 @@ void register_process_api(ApiRegistry &registry, KernelContext &context)
 	// There is no debugger to receive these messages, so they go nowhere, as on Windows without one; RAVEN_TRACE_DEBUG plays the debugger
 	// and prints them.
 	static const bool debugger = std::getenv("RAVEN_TRACE_DEBUG") != nullptr;
+	static const char *const debug_filter = std::getenv("RAVEN_TRACE_DEBUG_FILTER");
 	registry.add("OutputDebugStringA", 1, [](ApiCall &call) {
-		if (debugger && call[0])
-			std::fprintf(stderr, "debug: %s", call.narrow(call[0]).c_str());
+		if (debugger && call[0]) {
+			const auto message = call.narrow(call[0]);
+			if (!debug_filter || message.find(debug_filter) != std::string::npos)
+				std::fprintf(stderr, "debug: %s", message.c_str());
+		}
 	});
 	registry.add("OutputDebugStringW", 1, [](ApiCall &call) {
-		if (debugger && call[0])
-			std::fprintf(stderr, "debug: %s", to_utf8(call.wide(call[0])).c_str());
+		if (debugger && call[0]) {
+			const auto message = to_utf8(call.wide(call[0]));
+			if (!debug_filter || message.find(debug_filter) != std::string::npos)
+				std::fprintf(stderr, "debug: %s", message.c_str());
+		}
 	});
 	// Only the inherit flag is kept: HANDLE_FLAG_INHERIT decides which handles a child created with handle inheritance receives.
 	registry.add("SetHandleInformation", 3, [&context](ApiCall &call) {

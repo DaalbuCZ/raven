@@ -3,10 +3,12 @@
 #include "apiset.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <iostream>
 #include <set>
 #include <stdexcept>
+#include <sys/mman.h>
 
 namespace raven {
 
@@ -111,18 +113,19 @@ uint64_t NativeModuleAPI::procedure(uint64_t handle, uint64_t name)
 
 bool NativeModuleAPI::dispatch(std::string_view name)
 {
-	if (name == "LoadLibraryA" || name == "LoadLibraryW" || name == "LoadLibraryExA" || name == "LoadLibraryExW") {
+	if (name == "LoadLibraryA" || name == "LoadLibraryW" || name == "LoadLibraryExA" || name == "LoadLibraryExW" || name == "LoadPackagedLibrary") {
 		if (!load)
 			return false;
 		const bool extended = name.starts_with("LoadLibraryEx");
-		const auto arguments = process.api_arguments(extended ? 3 : 1);
+		const bool packaged = name == "LoadPackagedLibrary";
+		const auto arguments = process.api_arguments(packaged ? 2 : extended ? 3 : 1);
 		const auto address = arguments.at(0);
 		if (!address) {
 			environment.set_last_error(87);
 			process.return_api(0);
 			return true;
 		}
-		const auto decoded = guest_name(address, name.ends_with("W"));
+		const auto decoded = guest_name(address, packaged || name.ends_with("W"));
 		if (!decoded) {
 			environment.set_last_error(120);
 			process.return_api(0);
@@ -165,10 +168,39 @@ bool NativeModuleAPI::dispatch(std::string_view name)
 				process.write_memory(base + handle_rva, bytes);
 			}
 		}
+		const uint64_t import = read64(base + names_rva + (thunk - (base + table_rva)));
+		const uint64_t target = import >> 63 ? (import & 0xffff) : base + uint32_t(import) + 2;
 		uint64_t result = 0;
 		if (handle) {
-			const uint64_t entry = read64(base + names_rva + (thunk - (base + table_rva)));
-			result = procedure(handle, entry >> 63 ? (entry & 0xffff) : base + uint32_t(entry) + 2);
+			result = procedure(handle, target);
+		}
+		if (!result && invoke && (arguments[2] || arguments[3])) {
+			NativeResult recovered{NativeStop::returned, 0, 0, 0};
+			if (arguments[2]) {
+				// The DLL failure hook receives a DELAYLOAD_INFO for the failed import lookup.
+				std::array<uint64_t, 9> info{72, descriptor, thunk, base + name_rva, import >> 63 ? 0ULL : 1ULL,
+					target, handle, 0, handle ? 0xc0000139ULL : 0xc0000135ULL};
+				const auto scratch = process.map_memory(4096, PROT_READ | PROT_WRITE);
+				try {
+					process.write_memory(scratch, std::span(reinterpret_cast<const uint8_t *>(info.data()), sizeof(info)));
+					const std::array<uint64_t, 2> args{4, scratch};
+					recovered = invoke(arguments[2], args);
+				} catch (...) {
+					process.unmap_memory(scratch);
+					throw;
+				}
+				process.unmap_memory(scratch);
+				if (recovered.stop != NativeStop::returned)
+					throw recovered;
+			}
+			if (!recovered.value && arguments[3]) {
+				const std::array<uint64_t, 2> args{base + name_rva, target};
+				recovered = invoke(arguments[3], args);
+			}
+			if (recovered.stop != NativeStop::returned)
+				throw recovered;
+			process.return_api(recovered.value);
+			return true;
 		}
 		if (result) {
 			std::vector<uint8_t> bytes(8);

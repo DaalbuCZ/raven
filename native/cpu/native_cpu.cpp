@@ -1314,6 +1314,54 @@ void NativeProcess::validate_write_memory(uint64_t address,size_t size) const
 	if (!state->covers(address,size,PROT_WRITE)) throw std::runtime_error("native write exceeds writable guest memory");
 }
 
+std::vector<uint64_t> NativeProcess::dirty_pages(uint64_t address, size_t size) const
+{
+	state->require_memory();
+	if (!size || address>=state->limit() || size>state->limit()-address)
+		throw std::runtime_error("invalid native write tracking range");
+	const std::string path="/proc/"+std::to_string(state->child->pid())+"/pagemap";
+	const int descriptor=::open(path.c_str(),O_RDONLY|O_CLOEXEC);
+	if (descriptor<0)
+		throw std::runtime_error("native write tracking cannot read pagemap");
+	std::vector<uint64_t> dirty;
+	std::array<uint64_t,512> entries{};
+	for (size_t offset=0; offset<size;) {
+		const size_t count=std::min(entries.size(),(size-offset)/4096);
+		const off_t position=off_t((address+offset)/4096*8);
+		ssize_t got=0;
+		while (got<ssize_t(count*8)) {
+			const ssize_t part=pread(descriptor,reinterpret_cast<char *>(entries.data())+got,count*8-size_t(got),position+got);
+			if (part<=0) break;
+			got+=part;
+		}
+		std::fill(entries.begin()+size_t(got)/8,entries.begin()+count,uint64_t(0));
+		for (size_t index=0; index<count; ++index)
+			if (entries[index]&(1ULL<<55)) dirty.push_back(address+offset+index*4096);
+		offset+=count*4096;
+	}
+	close(descriptor);
+	return dirty;
+}
+
+void NativeProcess::reset_dirty_pages()
+{
+	state->require_memory();
+	const std::string path="/proc/"+std::to_string(state->child->pid())+"/clear_refs";
+	const int descriptor=::open(path.c_str(),O_WRONLY|O_CLOEXEC);
+	if (descriptor<0) throw std::runtime_error("native write tracking cannot reset soft-dirty state");
+	const bool written=write(descriptor,"4",1)==1;
+	close(descriptor);
+	if (!written) throw std::runtime_error("native write tracking cannot reset soft-dirty state");
+}
+
+void NativeProcess::use_small_pages(uint64_t address,size_t size)
+{
+	state->require_memory();
+	if (!size || address>=state->limit() || size>state->limit()-address)
+		throw std::runtime_error("invalid native write tracking range");
+	memory_syscall(SYS_madvise,address,size,MADV_NOHUGEPAGE);
+}
+
 uint64_t NativeProcess::compare_exchange(uint64_t address, uint64_t expected, uint64_t desired, size_t size)
 {
 	if ((size != 4 && size != 8) || address % size)
@@ -2545,7 +2593,14 @@ int NativeProcess::wait_task(pid_t task, std::chrono::steady_clock::time_point d
 	// Only a few threads poll at a time, half as many as there are processors: a program with hundreds of threads would otherwise
 	// keep every processor polling, and the guests they wait for would not get to run.
 	static std::atomic<unsigned> polling{0};
-	static const unsigned pollers = std::max(1u, std::thread::hardware_concurrency() / 2);
+	static const unsigned pollers = [] {
+		unsigned processors = std::thread::hardware_concurrency();
+		cpu_set_t allowed;
+		CPU_ZERO(&allowed);
+		if (::sched_getaffinity(0, sizeof allowed, &allowed) == 0 && CPU_COUNT(&allowed) > 0)
+			processors = std::min(processors, static_cast<unsigned>(CPU_COUNT(&allowed)));
+		return std::max(1u, processors / 2);
+	}();
 	struct Poller {
 		const bool polls = polling.fetch_add(1, std::memory_order_relaxed) < pollers;
 		~Poller() { polling.fetch_sub(1, std::memory_order_relaxed); }
@@ -3240,8 +3295,10 @@ NativeResult NativeProcess::resume_task(std::chrono::milliseconds timeout)
 				period = std::chrono::microseconds(100);
 			} else {
 				++state->slice_yield_requests;
-				state->slice_yield();
 				state->slice_started = std::chrono::steady_clock::now();
+				// The slice clock is shared by all guest threads. Reset it before the handoff so
+				// the thread picked by the scheduler does not inherit an already expired slice.
+				state->slice_yield();
 			}
 		}
 		// Sampling interrupts the guest on its own, shorter period; a thread change still waits for the whole slice.
@@ -3372,8 +3429,8 @@ NativeResult NativeProcess::resume_task(std::chrono::milliseconds timeout)
 				const bool wanted = state->slice.count() > 0 && state->slice_yield && state->slice_wanted && state->slice_wanted();
 				if (wanted && std::chrono::steady_clock::now() - state->slice_started >= state->slice && !inside_served_stub()) {
 					++state->slice_yield_requests;
-					state->slice_yield();
 					state->slice_started = std::chrono::steady_clock::now();
+					state->slice_yield();
 				} else if (!wanted) {
 					state->slice_started = std::chrono::steady_clock::now();
 				}
@@ -3458,11 +3515,12 @@ NativeResult NativeProcess::resume_task(std::chrono::milliseconds timeout)
 		if (signal == SIGTRAP && std::binary_search(state->served_yield_traps.begin(), state->served_yield_traps.end(), registers.rip - 1)) {
 			++state->served_yields;
 			state->served_block[11] = 0;
-			if (state->slice.count() > 0 && state->slice_yield && state->slice_wanted && state->slice_wanted()) {
+			const bool wanted = state->slice.count() > 0 && state->slice_yield && state->slice_wanted && state->slice_wanted();
+			state->slice_started = std::chrono::steady_clock::now();
+			if (wanted) {
 				++state->slice_yield_requests;
 				state->slice_yield();
 			}
-			state->slice_started = std::chrono::steady_clock::now();
 			continue;
 		}
 		if (state->steps_left && signal == SIGTRAP) {
@@ -3920,7 +3978,9 @@ void NativeProcess::enter_nt_service(uint64_t instruction, uint32_t number)
 	if (!state->side().active_call || state->side().awaiting_api || !state->side().awaiting_syscall)
 		throw std::runtime_error("native process is not at a pending syscall service");
 	auto saved=context();
-	if (saved.registers.rip!=instruction || saved.registers.orig_rax!=number || instruction<2 ||
+	const bool number_matches=saved.registers.orig_rax==number ||
+		(number==UINT32_MAX && saved.registers.orig_rax==uint64_t(-1));
+	if (saved.registers.rip!=instruction || !number_matches || instruction<2 ||
 		!state->covers(instruction-2,3,PROT_EXEC) || read_memory(instruction-2,3)!=std::vector<uint8_t>{0x0f,0x05,0xc3})
 		throw std::runtime_error("native NT service boundary does not match the captured syscall");
 	// x64 NT service stubs preserve argument one in R10 before SYSCALL replaces RCX.

@@ -451,6 +451,23 @@ void register_child_process_api(ApiRegistry &registry, KernelContext &context)
 	// without a record).
 	registry.add("RaiseFailFastException", 3, [&context](ApiCall &call) {
 		const uint32_t code = call[0] ? call.load<uint32_t>(call[0]) : 0xc0000602U;
+		if (call[0]) {
+			const size_t pointer_width = call.pointer_width();
+			const size_t parameter_count_offset = pointer_width * 2 + 8;
+			const size_t information_offset = (parameter_count_offset + sizeof(uint32_t) + pointer_width - 1) & ~(pointer_width - 1);
+			const uint32_t flags = call.load<uint32_t>(call[0] + sizeof(uint32_t));
+			const uint64_t address = call.load_pointer(call[0] + pointer_width * 2);
+			const uint32_t parameter_count = call.load<uint32_t>(call[0] + parameter_count_offset);
+			std::fprintf(stderr, "raven: fail-fast record code=%x flags=%x address=%llx params=%u",
+				code, flags, static_cast<unsigned long long>(address), parameter_count);
+			for (uint32_t index = 0; index < std::min<uint32_t>(parameter_count, 15); ++index) {
+				const uint64_t parameter = call.pointer_width() == 8
+					? call.load<uint64_t>(call[0] + information_offset + index * pointer_width)
+					: call.load<uint32_t>(call[0] + information_offset + index * pointer_width);
+				std::fprintf(stderr, " %llx", static_cast<unsigned long long>(parameter));
+			}
+			std::fputc('\n', stderr);
+		}
 		// Who gave up is what a diagnosis needs: the frames of the guest code that asked.
 		const std::string frames = context.describe_stack ? context.describe_stack() : std::string();
 		std::fprintf(stderr, "raven: fail fast exception %x from%s\n", code, frames.empty() ? " an unknown caller" : frames.c_str());

@@ -1,7 +1,10 @@
 #pragma once
 
 #include <atomic>
+#include <cstdio>
+#include <cstdlib>
 #include <x86intrin.h>
+#include <functional>
 #include <mutex>
 #include <thread>
 
@@ -53,8 +56,18 @@ public:
 	{
 		if (!held)
 			return;
+		const auto me = std::this_thread::get_id();
+		if (owner.load(std::memory_order_relaxed) == me) {
+			depth += held;
+			return;
+		}
+		const bool trace = std::getenv("RAVEN_TRACE_DESKTOP_LOCK") != nullptr;
+		if (trace)
+			std::fprintf(stderr, "raven: desktop-lock resume waiting held=%u\n", held);
 		take();
-		owner.store(std::this_thread::get_id(), std::memory_order_relaxed);
+		if (trace)
+			std::fprintf(stderr, "raven: desktop-lock resume acquired held=%u\n", held);
+		owner.store(me, std::memory_order_relaxed);
 		depth = held;
 		taken.fetch_add(1, std::memory_order_release);
 	}
@@ -67,8 +80,16 @@ private:
 	{
 		if (mutex.try_lock())
 			return;
+		const bool trace = std::getenv("RAVEN_TRACE_DESKTOP_LOCK") != nullptr;
+		if (trace)
+			std::fprintf(stderr, "raven: desktop-lock wait owner=%zu waiter=%zu\n",
+				std::hash<std::thread::id>{}(owner.load(std::memory_order_relaxed)),
+				std::hash<std::thread::id>{}(std::this_thread::get_id()));
 		const uint64_t started = __rdtsc();
 		mutex.lock();
+		if (trace)
+			std::fprintf(stderr, "raven: desktop-lock acquired waiter=%zu\n",
+				std::hash<std::thread::id>{}(std::this_thread::get_id()));
 		CallCycles::instance().waited_lock(__rdtsc() - started);
 	}
 	std::mutex mutex;

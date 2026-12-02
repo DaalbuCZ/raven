@@ -880,6 +880,8 @@ int main(int argc, char **argv)
 					// Structured storage, the compound files installer packages are made of, and the memory streams of COM, which programs that
 					// import automation use too.
 					load_component("raven-storage.dll", {"ole32.dll", "oleaut32.dll"});
+					// DXVK does not export the two D3D11-to-WinRT interop constructors that Windows' d3d11.dll exposes.
+					load_component("raven-d3d11interop.dll", {"d3d11.dll"});
 					// Automation (variants, safe arrays, BSTRs, type libraries) is the component's for every program: libraries loaded later, such
 					// as the XML component, use it as much as the program does.
 					if (const auto automation = component_directory / "oleaut32.dll"; !modules.all().contains("oleaut32.dll") && std::filesystem::exists(automation))

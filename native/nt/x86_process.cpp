@@ -1434,6 +1434,7 @@ NativeResult run_native_process_x86(ModuleSet &modules, PEModule &entry,
 		}
 		return result;
 	};
+	module_api.set_call([&](uint64_t address, std::span<const uint64_t> arguments) { return invoke(address, arguments); });
 	windows.set_call(invoke);
 	desktop.set_call(invoke);
 	guest_threads.set_runner(invoke);

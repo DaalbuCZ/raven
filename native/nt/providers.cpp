@@ -1983,6 +1983,7 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 #endif
 	std::map<uint64_t,std::pair<uint32_t,std::string>> services;
 	std::map<uint32_t, std::string> generated_services;
+	std::map<uint64_t, std::string> generated_syscall_sites;
 	std::vector<std::string_view> nt_names(NativeMemory::nt_exports().begin(),NativeMemory::nt_exports().end());
 	nt_names.insert(nt_names.end(),NativeEnvironment::nt_exports().begin(),NativeEnvironment::nt_exports().end());
 	nt_names.insert(nt_names.end(),NativeObjectAPI::nt_exports().begin(),NativeObjectAPI::nt_exports().end());
@@ -1997,7 +1998,7 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 			nt_names.push_back(name);
 	}
 	// Natives that the shared API registry implements.
-	for (const auto name : {"NtSetInformationThread", "NtOpenThreadToken", "NtOpenThreadTokenEx", "NtOpenThread", "NtOpenProcess", "NtOpenProcessToken", "NtOpenProcessTokenEx", "NtCompareTokens", "NtQueryInformationProcess", "NtReadVirtualMemory", "NtWriteVirtualMemory", "NtQuerySection", "NtFlushInstructionCache", "RtlAddGrowableFunctionTable", "RtlGrowFunctionTable", "RtlDeleteGrowableFunctionTable",
+	for (const auto name : {"NtSetInformationThread", "NtDelayExecution", "NtOpenThreadToken", "NtOpenThreadTokenEx", "NtOpenThread", "NtOpenProcess", "NtOpenProcessToken", "NtOpenProcessTokenEx", "NtCompareTokens", "NtQueryInformationProcess", "NtReadVirtualMemory", "NtWriteVirtualMemory", "NtQuerySection", "NtFlushInstructionCache", "RtlAddGrowableFunctionTable", "RtlGrowFunctionTable", "RtlDeleteGrowableFunctionTable",
 		"NtWriteFile", "NtQueryDirectoryFile", "ZwQueryDirectoryFile", "RtlNtStatusToDosError", "NtQueryObject", "NtMapViewOfSection", "NtUnmapViewOfSection",
 		"RtlAcquireSRWLockExclusive", "RtlAcquireSRWLockShared", "RtlWakeConditionVariable", "RtlWakeAllConditionVariable", "RtlWaitOnAddress",
 		"RtlWakeAddressSingle", "RtlWakeAddressAll",
@@ -2249,6 +2250,8 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 					if (image.runtime_api) {
 						if (const uint32_t number = nt_service_number("ntdll.dll", name)) {
 							generated_services.emplace(number, "Nt" + name.substr(2));
+							generated_syscall_sites.emplace(image.loaded.base() + symbol.address +
+								uint64_t(raven_nt_syscall_return - raven_nt_syscall), "Nt" + name.substr(2));
 							// The breakpoint of the stub behind the service: a call the host thread does not answer in the block stops there.
 							if (call_stubs() && stub_at(image.loaded.data(), uint32_t(symbol.address + service_stub)))
 								traps.emplace(image.loaded.base() + symbol.address + service_stub + served_trap, "Nt" + name.substr(2));
@@ -2435,7 +2438,21 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 			return NativeResult{NativeStop::timeout, 0, address, 0};
 		// Level of this loop in the callback nesting; an exception dispatch that redirects the guest resumes at its own level.
 		const size_t level = process.active() ? process.callback_depth() + 1 : 0;
+		const auto traced_entry = [&] {
+			if (!std::getenv("RAVEN_TRACE_API"))
+				return false;
+			for (const auto &[name, module] : modules.all())
+				if ((name == "raven-twinapi.dll" || name == "raven-deployment.dll" || name == "raven-web.dll" ||
+					name == "urlmon.dll" || name == "microsoft.ui.xaml.dll") && address >= module->loaded.base() &&
+					address < module->loaded.base() + module->image.image_size)
+					return true;
+			return false;
+		}();
+		if (traced_entry)
+			std::cerr << "raven: invoke entry begin 0x" << std::hex << address << std::dec << " callback=" << process.active() << '\n';
 		auto result = process.active() ? process.callback(address, arguments, budget) : process.call(address, arguments, budget);
+		if (traced_entry)
+			std::cerr << "raven: invoke entry returned stop=" << static_cast<int>(result.stop) << " value=0x" << std::hex << result.value << std::dec << '\n';
 		while (result.stop == NativeStop::api || result.stop == NativeStop::syscall || result.stop==NativeStop::fault) {
 			if (result.stop==NativeStop::fault) {
 				const auto image=modules.all().find("ntdll.dll");
@@ -2467,8 +2484,9 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 						const auto registers=process.context().registers;
 						std::cerr << "fault: signal " << result.signal << " at " << std::hex << result.instruction << " (" << describe(result.instruction) << ")"
 							<< " address=" << result.fault_address << " rax=" << registers.rax << " rbx=" << registers.rbx
-							<< " rcx=" << registers.rcx << " rdx=" << registers.rdx << " rsp=" << registers.rsp;
-						for (const auto address : {registers.rsp, registers.rbx}) {
+							<< " rcx=" << registers.rcx << " rdx=" << registers.rdx << " r8=" << registers.r8
+							<< " r9=" << registers.r9 << " r10=" << registers.r10 << " r11=" << registers.r11 << " rsp=" << registers.rsp;
+						for (const uint64_t address : std::array<uint64_t, 3>{registers.rsp, registers.rbx, result.fault_address}) {
 							try {
 								const auto bytes = process.read_memory(address, 64);
 								for (size_t at = 0; at < bytes.size(); at += 8) {
@@ -2478,6 +2496,18 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 								}
 							} catch (const std::runtime_error &) {}
 						}
+						try {
+							const auto bytes = process.read_memory(result.fault_address, sizeof(uint64_t));
+							uint64_t vtable = 0;
+							std::memcpy(&vtable, bytes.data(), sizeof(vtable));
+							std::cerr << " vtable=" << vtable << " (" << describe(vtable) << ")";
+							const auto slots = process.read_memory(vtable, 16 * sizeof(uint64_t));
+							for (size_t slot = 0; slot < 16; ++slot) {
+								uint64_t value = 0;
+								std::memcpy(&value, slots.data() + slot * sizeof(value), sizeof(value));
+								std::cerr << " v[" << std::dec << slot << "]=0x" << std::hex << value << " (" << describe(value) << ")";
+							}
+						} catch (const std::runtime_error &) {}
 						std::cerr << std::dec << '\n';
 					}
 					// A CPU fault is a Windows exception: structured handlers of the faulting frames get the first chance.
@@ -2513,13 +2543,41 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 			if (result.stop == NativeStop::syscall) {
 				const auto supplied = services.find(result.instruction);
 				const auto generated = generated_services.find(uint32_t(result.value));
-				if (supplied != services.end() && supplied->second.first == result.value)
+				const auto generated_site = generated_syscall_sites.find(result.instruction);
+				if (generated_site != generated_syscall_sites.end())
+					service_name = &generated_site->second;
+				else if (supplied != services.end() && supplied->second.first == result.value)
 					service_name = &supplied->second.second;
 				else if (result.value <= UINT32_MAX && generated != generated_services.end())
 					service_name = &generated->second;
-				else
+				else {
+					if (std::getenv("RAVEN_TRACE_SYSCALL")) {
+						std::cerr << "raven: unsupported syscall 0x" << std::hex << result.value << " at 0x" << result.instruction;
+						const auto registers = process.context().registers;
+						std::cerr << " rax=0x" << registers.rax << " rcx=0x" << registers.rcx << " r10=0x" << registers.r10;
+						if (const auto ntdll = modules.all().find("ntdll.dll"); ntdll != modules.all().end() &&
+							result.instruction >= ntdll->second->loaded.base()) {
+							const uint64_t offset = result.instruction - ntdll->second->loaded.base();
+							for (const auto &symbol : ntdll->second->exports)
+								if (symbol.address && offset >= symbol.address && offset - symbol.address < service_room && !symbol.names.empty()) {
+									std::cerr << " (ntdll!" << symbol.names.front() << ')';
+									break;
+								}
+						}
+						if (kernel_ptr && kernel_ptr->describe_stack)
+							std::cerr << " stack:" << kernel_ptr->describe_stack();
+						std::cerr << std::dec << '\n';
+					}
 					return result;
+				}
 				CallCycles::instance().name_service(result.value, *service_name);
+				if (generated_syscall_sites.contains(result.instruction) && std::getenv("RAVEN_TRACE_SYSCALL")) {
+					const auto registers = process.context().registers;
+					const auto bytes = process.read_memory(result.instruction - 2, 3);
+					std::cerr << "raven: generated NT service " << *service_name << " boundary rip=0x" << std::hex
+						<< registers.rip << " orig_rax=0x" << registers.orig_rax << " expected=0x" << result.value
+						<< " bytes=" << unsigned(bytes[0]) << ',' << unsigned(bytes[1]) << ',' << unsigned(bytes[2]) << std::dec << '\n';
+				}
 				process.enter_nt_service(result.instruction, uint32_t(result.value));
 			}
 			if (!service_name)
@@ -2627,14 +2685,20 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 				std::cerr << '\n';
 			}
 			if (const char *spec = std::getenv("RAVEN_STEP")) {
-				// Diagnosis aid: NAME:OCCURRENCE:COUNT single-steps COUNT instructions after the OCCURRENCE-th return of NAME.
+				// Diagnosis aid: NAME:OCCURRENCE:COUNT[,NAME:OCCURRENCE:COUNT...] single-steps after selected API returns.
 				static std::map<std::string,int> seen;
 				const std::string text(spec);
-				const auto first = text.find(':'), second = text.find(':', first + 1);
-				if (first != text.npos && second != text.npos && api_name == text.substr(0, first) &&
-					(!trace_program || equal_fold(from_utf8(entry.name), from_utf8(trace_program))) &&
-					++seen[api_name] == std::stoi(text.substr(first + 1, second - first - 1)))
-					process.trace_instructions(size_t(std::stoul(text.substr(second + 1))), [&modules, &process](uint64_t rip) {
+				if (!trace_program || equal_fold(from_utf8(entry.name), from_utf8(trace_program))) {
+					std::optional<int> occurrence;
+					for (size_t begin = 0; begin <= text.size();) {
+						const auto end = text.find(',', begin);
+						const auto item = std::string_view(text).substr(begin, end == text.npos ? text.size() - begin : end - begin);
+						const auto first = item.find(':'), second = item.find(':', first == item.npos ? first : first + 1);
+						if (first != item.npos && second != item.npos && api_name == item.substr(0, first)) {
+							if (!occurrence)
+								occurrence = ++seen[api_name];
+							if (*occurrence == std::stoi(std::string(item.substr(first + 1, second - first - 1))))
+								process.trace_instructions(size_t(std::stoul(std::string(item.substr(second + 1)))), [&modules, &process](uint64_t rip) {
 						std::cerr << "step";
 						for (const auto &[module_name, module] : modules.all())
 							if (rip >= module->loaded.base() && rip < module->loaded.base() + module->image.image_size)
@@ -2645,8 +2709,21 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 								if (const auto value_text = describe_text(process, value); !value_text.empty())
 									std::cerr << " <" << value_text << '>';
 						}
+						if (std::getenv("RAVEN_STEP_REGS")) {
+							const auto registers = process.context().registers;
+							std::cerr << " rax=" << std::hex << registers.rax << " rbx=" << registers.rbx
+								<< " rcx=" << registers.rcx << " rdx=" << registers.rdx
+								<< " r8=" << registers.r8 << " r9=" << registers.r9
+								<< " r10=" << registers.r10 << " r11=" << registers.r11 << std::dec;
+						}
 						std::cerr << '\n';
 					});
+						}
+						if (end == text.npos)
+							break;
+						begin = end + 1;
+					}
+				}
 			}
 			if (api_name=="RtlRaiseStatus")
 				return native_raise_rtl_exception(process,true);
@@ -2779,17 +2856,27 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 				return NativeResult{NativeStop::timeout, 0, result.instruction, 0};
 			if (RuntimeProfile::instance().enabled()) {
 				const auto before = std::chrono::steady_clock::now();
+				if (traced_entry)
+					std::cerr << "raven: invoke resume begin after " << api_name << '\n';
 				result = process.resume(budget);
+				if (traced_entry)
+					std::cerr << "raven: invoke resume done stop=" << static_cast<int>(result.stop) << '\n';
 				RuntimeProfile::instance().guest(std::chrono::steady_clock::now() - before);
 			} else {
 				try {
+					if (traced_entry)
+						std::cerr << "raven: invoke resume begin after " << api_name << '\n';
 					result = process.resume(budget);
+					if (traced_entry)
+						std::cerr << "raven: invoke resume done stop=" << static_cast<int>(result.stop) << '\n';
 				} catch (const std::runtime_error &failure) {
 					// A handler that leaves the call without its answer is named, since the global name may belong to another thread by now.
 					throw std::runtime_error(std::string(failure.what()) + " after " + api_name);
 				}
 			}
 		}
+		if (traced_entry)
+			std::cerr << "raven: invoke exit begin stop=" << static_cast<int>(result.stop) << '\n';
 		return result;
 	};
 	const auto prefix = NativePrefix::from_environment();
@@ -3475,8 +3562,29 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 	register_profile_api(api_registry, profile);
 	register_ansi_adapters(api_registry);
 	register_legacy_file_api(api_registry);
+	// shcore's WinRT-to-COM bridge is implemented by the UWP XAML compatibility module. Route the
+	// system import through that guest implementation so it receives the caller's actual stream
+	// object and returns a real IStream interface instead of failing at the host API boundary.
+	api_registry.add("CreateStreamOverRandomAccessStream", 3, [&](ApiCall &call) {
+		uint64_t address = 0;
+		try {
+			address = modules.resolve(PEImport{"raven-xaml.dll", "CreateStreamOverRandomAccessStream", 0, false, 0});
+		} catch (const std::runtime_error &) {
+			call.ret(0x8007007fU); /* ERROR_PROC_NOT_FOUND */
+			return;
+		}
+		const auto arguments = process.api_arguments(3);
+		const auto result = invoke(address, arguments);
+		if (result.stop == NativeStop::returned)
+			call.ret(result.value);
+		else
+			call.ret(0x80004005U);
+	});
 	std::vector<const PEModule *> attached;
 	attached.reserve(order.size());
+	// A thread only receives DLL_THREAD_DETACH for modules it had attached when it was
+	// created. A DLL loaded later receives DLL_PROCESS_ATTACH on its loading thread only.
+	std::map<uint32_t, std::vector<const PEModule *>> thread_modules;
 	const auto notify_tls = [&](const PEModule &module, uint64_t reason) {
 		const uint64_t arguments[] = {module.loaded.base(), reason, 0};
 		for (const auto address : tls.callbacks(module)) {
@@ -3560,6 +3668,7 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 		return system && requested->host == system->host ? found->second->loaded.base() : 0;
 	});
 	kernel.module_named = [&](uint64_t address, bool wide) { return module_api.module_handle(address, wide); };
+	module_api.set_call([&](uint64_t address, std::span<const uint64_t> arguments) { return invoke(address, arguments); });
 	module_api.set_loader([&](std::string name) -> uint64_t {
 		await_loader();
 		// DONT_RESOLVE_DLL_REFERENCES maps the library alone: its imports are not followed and it is not started, so even an image of
@@ -3664,7 +3773,13 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 				modules.remove(*item->module);
 			}
 		};
+		bool trace_ui_load = false;
 		const auto acquire = [&](std::string identity) -> PEModule & {
+			if (identity == "Microsoft.UI.Xaml.dll" || identity == "microsoft.ui.xaml.dll" || identity == "raven-web.dll" ||
+				identity == "raven-twinapi.dll")
+				trace_ui_load = std::getenv("RAVEN_TRACE_API") != nullptr;
+			if (trace_ui_load)
+				std::cerr << "raven: loader acquire " << identity << '\n';
 			for (auto &character : identity)
 				if (character >= 'A' && character <= 'Z')
 					character = static_cast<char>(character + ('a' - 'A'));
@@ -3803,7 +3918,12 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 		};
 		std::map<const PEModule *, uint64_t> entry_contexts;
 		try {
+			const bool trace_deployment_load = std::getenv("RAVEN_TRACE_API") && name.find("deployment") != std::string::npos;
+			if (trace_deployment_load)
+				std::cerr << "raven: loader request begin " << name << '\n';
 			auto &root = acquire(name);
+			if (trace_deployment_load)
+				std::cerr << "raven: loader request acquired " << name << " root=" << root.name << '\n';
 			if (unresolved && staged.size() == 1 && staged.front().module == &root)
 				root.imports.clear();
 			// Follow only activated import forwarders, not every optional export. Every missing export is reported before the load fails.
@@ -3818,6 +3938,8 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 				if (context)
 					entry_contexts[staged[index].module] = context;
 				for (const auto &symbol : staged[index].module->imports) {
+					if (trace_ui_load)
+						std::cerr << "raven: loader import " << staged[index].module->name << " -> " << symbol.module << '\n';
 					if (own)
 						if (const auto folder = activation_contexts().assembly_folder(*own, symbol.module)) {
 							auto wanted = symbol.module;
@@ -3838,11 +3960,19 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 								}
 						}
 					auto &dependency = acquire(symbol.module);
+					if (trace_ui_load)
+						std::cerr << "raven: loader import acquired " << symbol.module << " as " << dependency.name << '\n';
 					if (context)
 						entry_contexts.emplace(&dependency, context);
 					for (;;) {
 						try {
+							if (trace_ui_load)
+								std::cerr << "raven: loader resolve begin " << symbol.module << '!'
+									  << (symbol.by_ordinal ? "#" + std::to_string(symbol.ordinal) : symbol.name) << '\n';
 							modules.resolve(symbol);
+							if (trace_ui_load)
+								std::cerr << "raven: loader resolve done " << symbol.module << '!'
+									  << (symbol.by_ordinal ? "#" + std::to_string(symbol.ordinal) : symbol.name) << '\n';
 							break;
 						} catch (const std::runtime_error &error) {
 							const std::string_view message = error.what();
@@ -3862,9 +3992,19 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 			}
 			if (missing)
 				throw LoadFailure{127};
+			if (trace_ui_load)
+				std::cerr << "raven: loader bind-imports begin\n";
 			modules.bind_imports();
+			if (trace_ui_load)
+				std::cerr << "raven: loader bind-imports done\n";
+			if (trace_ui_load)
+				std::cerr << "raven: loader initialization-order begin\n";
 			const auto dynamic_order = initialization_order(modules, entry);
+			if (trace_ui_load)
+				std::cerr << "raven: loader initialization-order done count=" << dynamic_order.size() << '\n';
 			for (auto &item : staged) {
+				if (trace_ui_load)
+					std::cerr << "raven: loader map begin " << item.module->name << '\n';
 				process.map_image(item.module->loaded);
 				register_image(memory, *item.module);
 				item.mapped = true;
@@ -3874,12 +4014,19 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 				item.listed = true;
 				tls.add(*item.module);
 				item.tls = true;
+				if (trace_ui_load)
+					std::cerr << "raven: loader map done " << item.module->name << '\n';
 			}
 			attached.reserve(attached.size() + staged.size());
 			for (const auto *module : dynamic_order) {
 				const auto found = std::find_if(staged.begin(), staged.end(), [&](const auto &s) { return s.module == module; });
 				if (found == staged.end())
 					continue;
+				if (trace_ui_load)
+					std::cerr << "raven: loader attach begin " << module->name << '\n';
+			const bool trace_deployment = std::getenv("RAVEN_TRACE_API") && module->name.find("deployment") != std::string::npos;
+				if (trace_deployment)
+					std::cerr << "raven: loader " << name << " attach begin " << module->name << '\n';
 				guest_started = true;
 				// A library only mapped is never told it is attached, nor later that it is detached.
 				if (unresolved && module == &root)
@@ -3892,6 +4039,9 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 					const auto thread = threads.current_id();
 					const auto cookie = context == entry_contexts.end() ? 0 : activation_contexts().activate(thread, context->second);
 					const auto result = invoke(module->loaded.base() + module->image.entry, arguments);
+					if (trace_ui_load || trace_deployment)
+						std::cerr << "raven: loader " << name << " DllMain returned stop=" << static_cast<int>(result.stop)
+							  << " value=0x" << std::hex << result.value << std::dec << '\n';
 					if (cookie)
 						activation_contexts().deactivate(thread, cookie);
 					checked(result);
@@ -3902,8 +4052,18 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 				}
 				found->attached = true;
 				attached.push_back(module);
+				if (const auto thread = thread_modules.find(threads.current_id()); thread != thread_modules.end())
+					thread->second.push_back(module);
+				if (trace_ui_load)
+					std::cerr << "raven: loader attach done " << module->name << '\n';
+				if (trace_deployment)
+					std::cerr << "raven: loader " << name << " loader-list add begin\n";
 				loader_data.initialized(*module);
+				if (trace_deployment)
+					std::cerr << "raven: loader " << name << " loader-list add done\n";
 			}
+			if (trace_deployment_load)
+				std::cerr << "raven: loader " << name << " success path complete\n";
 			++references.at(&root);
 			loading = nested;
 			return root.loaded.base();
@@ -3958,6 +4118,8 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 			}
 		std::erase_if(attached, [&](const auto *item) { return !reachable.contains(item); });
 		for (const auto *module : released) {
+			for (auto &[thread, modules] : thread_modules)
+				std::erase(modules, module);
 			tls.remove(*module);
 			loader_data.remove(*module);
 			memory.remove_image(module->loaded.base());
@@ -3971,6 +4133,9 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 	// Thread notifications reach the executable's TLS callbacks first, then every loaded module in load order (reverse on exit).
 	threads.set_notifier([&](uint32_t reason) {
 		const auto notify = [&](const PEModule &module) {
+			const bool trace_runtime_thread = std::getenv("RAVEN_TRACE_FLS_EXIT") && module.name == "mrt100_app.dll";
+			if (trace_runtime_thread)
+				std::fprintf(stderr,"mrt100_app.dll thread notification begin reason=%u\n",reason);
 			if (const auto stopped = notify_tls(module, reason); stopped.stop != NativeStop::returned)
 				throw stopped;
 			if ((module.image.characteristics & 0x2000) && module.image.entry && !module.runtime_api && !module.image.il_only() && !module.quiet_threads) {
@@ -3979,24 +4144,35 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 				if (result.stop != NativeStop::returned)
 					throw result;
 			}
+			if (trace_runtime_thread)
+				std::fprintf(stderr,"mrt100_app.dll thread notification end reason=%u\n",reason);
 		};
 		// An entry point may load or free libraries, so the walk goes over a copy and skips a module that is gone by its turn.
+		const auto thread = threads.current_id();
 		const auto modules_now = attached;
 		const auto still_attached = [&](const PEModule *module) { return std::find(attached.begin(), attached.end(), module) != attached.end(); };
 		if (reason == 2) {
+			auto &notified = thread_modules[thread];
+			notified.clear();
+			notified.push_back(&entry);
 			notify(entry);
 			for (const auto *module : modules_now)
-				if (module != &entry && still_attached(module))
+				if (module != &entry && still_attached(module)) {
+					notified.push_back(module);
 					notify(*module);
-		} else {
-			for (auto module = modules_now.rbegin(); module != modules_now.rend(); ++module)
-				if (*module != &entry && still_attached(*module))
+				}
+		} else if (const auto found = thread_modules.find(thread); found != thread_modules.end()) {
+			for (auto module = found->second.rbegin(); module != found->second.rend(); ++module)
+				if (*module == &entry || still_attached(*module))
 					notify(**module);
-			notify(entry);
+			thread_modules.erase(found);
 		}
 	});
 	bool entry_tls_ready=false,cleanup_started=false;
 	const auto exit_result = [&](ProcessExit request) {
+		if (std::getenv("RAVEN_TRACE_EXCEPTIONS"))
+			std::fprintf(stderr, "raven: guest process exit code %08x at %llx\n", request.code,
+				static_cast<unsigned long long>(request.instruction));
 		threads.stop_time_slicing();
 		// The other threads end before the libraries are told the process detaches, so none of them runs on what detaching frees.
 		threads.terminate_others(request.code);

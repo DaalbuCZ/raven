@@ -55,6 +55,35 @@ static bool is_device_function(std::string_view symbol)
 		vulkan_generated_is_device(symbol);
 }
 
+/* Mesa 22's lavapipe implements dynamically indexed sampled-image accesses in its shader
+ * pipeline, but reports the optional Vulkan feature as unavailable. DXVK rejects the
+ * adapter before device creation when that bit is absent. This opt-in compatibility path
+ * lets DXVK probe the adapter, then leaves the unsupported feature disabled at the driver
+ * boundary. It is only useful for software drivers that can compile the shader operations
+ * without requiring the feature bit to be enabled. */
+static bool force_dxvk_sampled_image_indexing()
+{
+	const char *value = std::getenv("RAVEN_VULKAN_FORCE_DXVK_INDEXING");
+	return value && value[0] == '1' && value[1] == '\0';
+}
+
+static void expose_dxvk_sampled_image_indexing(VkPhysicalDeviceFeatures &features)
+{
+	if (force_dxvk_sampled_image_indexing())
+		features.shaderSampledImageArrayDynamicIndexing = VK_TRUE;
+}
+
+static void keep_unsupported_sampled_image_indexing_disabled(const VkPhysicalDevice &device,
+	VkPhysicalDeviceFeatures &features)
+{
+	if (!force_dxvk_sampled_image_indexing())
+		return;
+	VkPhysicalDeviceFeatures supported{};
+	vkGetPhysicalDeviceFeatures(device, &supported);
+	if (!supported.shaderSampledImageArrayDynamicIndexing)
+		features.shaderSampledImageArrayDynamicIndexing = VK_FALSE;
+}
+
 static_assert(sizeof(VkInstanceCreateInfo) == 64 && sizeof(VkApplicationInfo) == 48);
 static_assert(sizeof(VkDeviceCreateInfo) == 72 && sizeof(VkDeviceQueueCreateInfo) == 40 && sizeof(VkQueueFamilyProperties) == 24);
 static_assert(sizeof(VkPhysicalDeviceMemoryProperties) == 520 && sizeof(VkPhysicalDeviceFeatures) == 220);
@@ -464,6 +493,7 @@ bool VulkanBridge::dispatch_tables(std::string_view name)
 			VkPhysicalDeviceFeatures features;
 			std::memset(&features, 0, sizeof(features));
 			vkGetPhysicalDeviceFeatures(found->second.handle, &features);
+			expose_dxvk_sampled_image_indexing(features);
 			write(arguments[1], features);
 		}
 	} else if (name == "vkGetPhysicalDeviceQueueFamilyProperties") {
@@ -528,7 +558,23 @@ bool VulkanBridge::dispatch_tables(std::string_view name)
 		VkPhysicalDeviceFeatures features{};
 		if (info.pEnabledFeatures) {
 			features = read.template operator()<VkPhysicalDeviceFeatures>(reinterpret_cast<uint64_t>(info.pEnabledFeatures));
+			keep_unsupported_sampled_image_indexing_disabled(found->second.handle, features);
 			info.pEnabledFeatures = &features;
+		}
+		if (force_dxvk_sampled_image_indexing()) {
+			VkPhysicalDeviceFeatures supported{};
+			vkGetPhysicalDeviceFeatures(found->second.handle, &supported);
+			for (auto &entry : device_chain) {
+				VkStructureType type{};
+				if (entry.host.size() >= sizeof(type))
+					std::memcpy(&type, entry.host.data(), sizeof(type));
+				if (type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 &&
+					entry.host.size() >= sizeof(VkPhysicalDeviceFeatures2) &&
+					!supported.shaderSampledImageArrayDynamicIndexing) {
+					auto *features2 = reinterpret_cast<VkPhysicalDeviceFeatures2 *>(entry.host.data());
+					features2->features.shaderSampledImageArrayDynamicIndexing = VK_FALSE;
+				}
+			}
 		}
 		info.pQueueCreateInfos = queue_infos.data();
 		info.ppEnabledLayerNames = nullptr;

@@ -197,10 +197,25 @@ HRESULT file_bytes_open(const WCHAR *path, DWORD mode, BOOL create, ILockBytes *
 
 struct shared_block {
 	LONG refs;
+	/* Cloned streams share the storage but keep independent cursors.  The lock is an inline
+	 * host instruction: entering a Windows SRW-lock API here would nest another guest callback
+	 * inside the storage callback that already owns this block. */
+	volatile unsigned char lock;
 	HGLOBAL memory;
 	BOOL free_on_release;
 	ULONGLONG size;
 };
+
+static void block_lock(struct shared_block *block)
+{
+	while (__atomic_test_and_set(&block->lock, __ATOMIC_ACQUIRE))
+		__asm__ __volatile__("pause");
+}
+
+static void block_unlock(struct shared_block *block)
+{
+	__atomic_clear(&block->lock, __ATOMIC_RELEASE);
+}
 
 static HRESULT block_create(HGLOBAL memory, BOOL free_on_release, struct shared_block **result)
 {
@@ -208,6 +223,7 @@ static HRESULT block_create(HGLOBAL memory, BOOL free_on_release, struct shared_
 
 	if (!block)
 		return E_OUTOFMEMORY;
+	block->lock = 0;
 	if (memory) {
 		block->size = GlobalSize(memory);
 	} else {
@@ -233,7 +249,7 @@ static void block_release(struct shared_block *block)
 	mem_free(block);
 }
 
-static HRESULT block_resize(struct shared_block *block, ULONGLONG size)
+static HRESULT block_resize_locked(struct shared_block *block, ULONGLONG size)
 {
 	HGLOBAL grown;
 
@@ -256,21 +272,38 @@ static HRESULT block_resize(struct shared_block *block, ULONGLONG size)
 	return S_OK;
 }
 
+static HRESULT block_resize(struct shared_block *block, ULONGLONG size)
+{
+	HRESULT status;
+	block_lock(block);
+	status = block_resize_locked(block, size);
+	block_unlock(block);
+	return status;
+}
+
 static ULONG block_read(struct shared_block *block, ULONGLONG offset, void *buffer, ULONG count)
 {
 	BYTE *data;
 
-	if (offset >= block->size)
+	block_lock(block);
+	if (offset >= block->size) {
+		block_unlock(block);
 		return 0;
+	}
 	if (count > block->size - offset)
 		count = (ULONG)(block->size - offset);
-	if (!count)
+	if (!count) {
+		block_unlock(block);
 		return 0;
+	}
 	data = GlobalLock(block->memory);
-	if (!data)
+	if (!data) {
+		block_unlock(block);
 		return 0;
+	}
 	memcpy(buffer, data + offset, count);
 	GlobalUnlock(block->memory);
+	block_unlock(block);
 	return count;
 }
 
@@ -281,18 +314,44 @@ static HRESULT block_write(struct shared_block *block, ULONGLONG offset, const v
 	*written = 0;
 	if (!count)
 		return S_OK;
+	if (offset > ~(ULONGLONG)0 - count)
+		return STG_E_MEDIUMFULL;
+	block_lock(block);
 	if (offset + count > block->size) {
-		HRESULT status = block_resize(block, offset + count);
-		if (FAILED(status))
+		HRESULT status = block_resize_locked(block, offset + count);
+		if (FAILED(status)) {
+			block_unlock(block);
 			return status;
+		}
 	}
 	data = GlobalLock(block->memory);
-	if (!data)
+	if (!data) {
+		block_unlock(block);
 		return STG_E_MEDIUMFULL;
+	}
 	memcpy(data + offset, buffer, count);
 	GlobalUnlock(block->memory);
+	block_unlock(block);
 	*written = count;
 	return S_OK;
+}
+
+static ULONGLONG block_size(struct shared_block *block)
+{
+	ULONGLONG size;
+	block_lock(block);
+	size = block->size;
+	block_unlock(block);
+	return size;
+}
+
+static HGLOBAL block_memory(struct shared_block *block)
+{
+	HGLOBAL memory;
+	block_lock(block);
+	memory = block->memory;
+	block_unlock(block);
+	return memory;
 }
 
 typedef struct memory_bytes {
@@ -356,7 +415,7 @@ static HRESULT WINAPI memory_bytes_Stat(ILockBytes *iface, STATSTG *stat, DWORD 
 {
 	memset(stat, 0, sizeof(*stat));
 	stat->type = STGTY_LOCKBYTES;
-	stat->cbSize.QuadPart = memory_bytes_of(iface)->block->size;
+	stat->cbSize.QuadPart = block_size(memory_bytes_of(iface)->block);
 	return S_OK;
 }
 
@@ -394,16 +453,29 @@ HRESULT WINAPI GetHGlobalFromILockBytes(ILockBytes *bytes, HGLOBAL *memory)
 	*memory = NULL;
 	if (!bytes || bytes->lpVtbl != &memory_bytes_vtable)
 		return E_INVALIDARG;
-	*memory = memory_bytes_of(bytes)->block->memory;
+	*memory = block_memory(memory_bytes_of(bytes)->block);
 	return S_OK;
 }
 
 typedef struct memory_stream {
 	IStream IStream_iface;
 	LONG refs;
+	volatile LONG position_lock;
 	struct shared_block *block;
 	ULONGLONG position;
 } memory_stream;
+
+static void stream_position_lock(memory_stream *object)
+{
+	while (__atomic_exchange_n(&object->position_lock, 1, __ATOMIC_ACQUIRE))
+		while (__atomic_load_n(&object->position_lock, __ATOMIC_RELAXED))
+			;
+}
+
+static void stream_position_unlock(memory_stream *object)
+{
+	__atomic_store_n(&object->position_lock, 0, __ATOMIC_RELEASE);
+}
 
 static const IStreamVtbl memory_stream_vtable;
 
@@ -445,9 +517,12 @@ static ULONG WINAPI memory_stream_Release(IStream *iface)
 static HRESULT WINAPI memory_stream_Read(IStream *iface, void *buffer, ULONG count, ULONG *read)
 {
 	memory_stream *object = memory_stream_of(iface);
-	ULONG done = block_read(object->block, object->position, buffer, count);
+	ULONG done;
 
+	stream_position_lock(object);
+	done = block_read(object->block, object->position, buffer, count);
 	object->position += done;
+	stream_position_unlock(object);
 	if (read)
 		*read = done;
 	return S_OK;
@@ -463,8 +538,10 @@ static HRESULT WINAPI memory_stream_Write(IStream *iface, const void *buffer, UL
 		*written = 0;
 	if (!buffer)
 		return STG_E_INVALIDPOINTER;
+	stream_position_lock(object);
 	status = block_write(object->block, object->position, buffer, count, &done);
 	object->position += done;
+	stream_position_unlock(object);
 	if (written)
 		*written = done;
 	return status;
@@ -476,6 +553,7 @@ static HRESULT WINAPI memory_stream_Seek(IStream *iface, LARGE_INTEGER move, DWO
 	LONGLONG base;
 	HRESULT status = S_OK;
 
+	stream_position_lock(object);
 	switch (origin) {
 	case STREAM_SEEK_SET:
 		base = 0;
@@ -484,7 +562,7 @@ static HRESULT WINAPI memory_stream_Seek(IStream *iface, LARGE_INTEGER move, DWO
 		base = (LONGLONG)object->position;
 		break;
 	case STREAM_SEEK_END:
-		base = (LONGLONG)object->block->size;
+		base = (LONGLONG)block_size(object->block);
 		break;
 	default:
 		status = STG_E_SEEKERROR;
@@ -500,6 +578,7 @@ static HRESULT WINAPI memory_stream_Seek(IStream *iface, LARGE_INTEGER move, DWO
 	object->position = (ULONGLONG)(base + move.QuadPart);
 	if (position)
 		position->QuadPart = object->position;
+	stream_position_unlock(object);
 	return status;
 }
 
@@ -507,8 +586,6 @@ static HRESULT WINAPI memory_stream_SetSize(IStream *iface, ULARGE_INTEGER size)
 {
 	memory_stream *object = memory_stream_of(iface);
 
-	if (size.QuadPart == object->block->size)
-		return S_OK;
 	return block_resize(object->block, size.QuadPart);
 }
 
@@ -564,7 +641,7 @@ static HRESULT WINAPI memory_stream_Stat(IStream *iface, STATSTG *stat, DWORD fl
 		return STG_E_INVALIDPOINTER;
 	memset(stat, 0, sizeof(*stat));
 	stat->type = STGTY_STREAM;
-	stat->cbSize.QuadPart = memory_stream_of(iface)->block->size;
+	stat->cbSize.QuadPart = block_size(memory_stream_of(iface)->block);
 	return S_OK;
 }
 
@@ -626,6 +703,6 @@ HRESULT WINAPI GetHGlobalFromStream(IStream *stream, HGLOBAL *memory)
 	*memory = NULL;
 	if (!stream || stream->lpVtbl != &memory_stream_vtable)
 		return E_INVALIDARG;
-	*memory = memory_stream_of(stream)->block->memory;
+	*memory = block_memory(memory_stream_of(stream)->block);
 	return S_OK;
 }

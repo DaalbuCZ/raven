@@ -94,6 +94,9 @@ public:
 	bool memory_beside() const;
 	void write_memory(uint64_t address, std::span<const uint8_t> bytes);
 	void validate_write_memory(uint64_t address,size_t size) const;
+	std::vector<uint64_t> dirty_pages(uint64_t address, size_t size) const;
+	void reset_dirty_pages();
+	void use_small_pages(uint64_t address, size_t size);
 	uint64_t compare_exchange(uint64_t address, uint64_t expected, uint64_t desired, size_t size);
 	// Host primitives; Windows reservation/commit and PAGE_* semantics belong above this boundary.
 	uint64_t map_memory(size_t size, int protection, uint64_t address = 0);

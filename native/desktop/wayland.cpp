@@ -744,6 +744,12 @@ struct WaylandPresentation::State {
 	}
 
 	void attach_frame(Surface &window,uint32_t width,uint32_t height,std::span<const uint8_t> pixels,const std::array<int32_t,4> *within=nullptr) {
+		static unsigned trace_count=0;
+		if (std::getenv("RAVEN_TRACE_OVERLAY") && trace_count++<24 && width>14 && height>37 &&
+			pixels.size()>=(size_t(37)*width+14)*4+3)
+			std::fprintf(stderr,"Wayland frame alpha=%d pixel BGRA=%u,%u,%u,%u size=%ux%u\n",window.alpha,
+				pixels[(size_t(37)*width+14)*4],pixels[(size_t(37)*width+14)*4+1],pixels[(size_t(37)*width+14)*4+2],
+				pixels[(size_t(37)*width+14)*4+3],width,height);
 		events(std::chrono::milliseconds(0));
 		// Released buffers are reused, cut again from their pool for another size; the compositor only repaints what changed since the
 		// shown frame.
@@ -1019,6 +1025,10 @@ struct WaylandPresentation::State {
 	}
 
 	void overlay(uint64_t handle,uint64_t window,int32_t x,int32_t y,uint32_t width,uint32_t height,std::span<const uint8_t> pixels,size_t stride) {
+		static unsigned trace_count=0;
+		const bool trace=std::getenv("RAVEN_TRACE_OVERLAY")!=nullptr && trace_count++<24;
+		if (trace) std::fprintf(stderr,"Wayland overlay callback: root=%#llx child=%#llx rect=%ux%u+%d+%d subcompositor=%d shm=%d\n",
+			(unsigned long long)handle,(unsigned long long)window,width,height,x,y,subcompositor!=nullptr,shm!=nullptr);
 		if (!width || !height) {
 			if (overlays.erase(window) && display) wl_display_flush(display);
 			return;

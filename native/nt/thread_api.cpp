@@ -279,6 +279,16 @@ void register_thread_api(ApiRegistry &registry, KernelContext &context)
 				result.push_back(waited.signaled(index, id));
 			return result;
 		};
+		if (const char *trace=std::getenv("RAVEN_TRACE_WAITS"); trace && std::string_view(trace)=="entry") {
+			const auto current=states();
+			std::fprintf(stderr,"raven: thread %u enters %s wait for",id,all ? "all" : "any");
+			for (size_t index=0; index<resolved.size(); ++index) {
+				const auto object=objects.object(resolved[index]);
+				std::fprintf(stderr," %llx:%s=%d",(unsigned long long)resolved[index],
+					object ? to_utf8(std::u16string(object->type_name())).c_str() : "?",current[index]);
+			}
+			std::fprintf(stderr," for %u ms alertable=%u\n",milliseconds,unsigned(alertable));
+		}
 		std::optional<std::chrono::steady_clock::time_point> wake;
 		if (milliseconds != UINT32_MAX)
 			wake = std::chrono::steady_clock::now() + std::chrono::milliseconds(milliseconds);

@@ -12,12 +12,14 @@
 #define WINVER 0x0601
 #define _WIN32_WINNT 0x0601
 #include <windows.h>
+#include <winstring.h>
 #include <commdlg.h>
 #include <shobjidl.h>
 #include <shlobj.h>
 #include <servprov.h>
 #include <propsys.h>
 #include <shellapi.h>
+#include <roapi.h>
 #include <limits.h>
 #include <string.h>
 #include <stddef.h>
@@ -49,6 +51,30 @@ static void trace(const char *text, const GUID *iid)
 		return;
 	WriteFile(file, line, count, &written, NULL);
 	CloseHandle(file);
+}
+
+static void trace_result(const char *text, const GUID *iid, HRESULT result)
+{
+	static const char digits[] = "0123456789abcdef";
+	char label[100];
+	DWORD at = 0;
+	while (text[at] && at < 66) {
+		label[at] = text[at];
+		++at;
+	}
+	label[at++] = ' ';
+	if (result < 0) {
+		label[at++] = 'f'; label[at++] = 'a'; label[at++] = 'i'; label[at++] = 'l'; label[at++] = 'e'; label[at++] = 'd';
+	} else {
+		label[at++] = 's'; label[at++] = 'u'; label[at++] = 'c'; label[at++] = 'c'; label[at++] = 'e'; label[at++] = 'e'; label[at++] = 'd';
+	}
+	label[at++] = ' ';
+	label[at++] = '0';
+	label[at++] = 'x';
+	for (int shift = 28; shift >= 0; shift -= 4)
+		label[at++] = digits[((unsigned long)result >> shift) & 15];
+	label[at] = 0;
+	trace(label, iid);
 }
 
 /* Shell items ----------------------------------------------------------------------------------------------- */
@@ -819,6 +845,8 @@ static HRESULT make_taskbar_list(REFIID iid, void **out)
 
 static const CLSID global_options_class = {0x0000034b, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
 static const CLSID global_interface_table_class = {0x00000323, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
+/* Shapr3D's .NET Native startup also asks COM for MemoryManager's statics2 IID as a CLSID after WinRT activation. */
+static const CLSID memory_manager_statics2_class = {0x6eee351f, 0x6d62, 0x423f, {0x94, 0x79, 0xb0, 0x1f, 0x9c, 0x9f, 0x76, 0x69}};
 static const IID global_options_iid = {0x0000015b, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
 
 /* The process-wide COM settings a program sets once while it starts, such as whether calls into its objects swallow exceptions. Every
@@ -960,6 +988,21 @@ static HRESULT create_instance(REFCLSID clsid, LPUNKNOWN outer, DWORD context, R
 		*out = NULL;
 	if (!out)
 		return E_POINTER;
+	if (same_iid(clsid, &memory_manager_statics2_class)) {
+		static const WCHAR runtime_class[] = L"Windows.System.MemoryManager";
+		HSTRING name = NULL;
+		HRESULT result;
+		if (outer)
+			return CLASS_E_NOAGGREGATION;
+		result = WindowsCreateString(runtime_class, ARRAYSIZE(runtime_class) - 1, &name);
+		trace_result("MemoryManager WindowsCreateString", NULL, result);
+		if (FAILED(result))
+			return result;
+		result = RoGetActivationFactory(name, iid, out);
+		trace_result("MemoryManager RoGetActivationFactory", iid, result);
+		WindowsDeleteString(name);
+		return result;
+	}
 	if (builtin_class(clsid)) {
 		BOOL served;
 		return outer ? CLASS_E_NOAGGREGATION : make_builtin(clsid, iid, out, &served);
@@ -977,6 +1020,18 @@ HRESULT WINAPI CoGetClassObject(REFCLSID clsid, DWORD context, LPVOID server, RE
 {
 	if (!out)
 		return E_INVALIDARG;
+	if (same_iid(clsid, &memory_manager_statics2_class)) {
+		static const WCHAR runtime_class[] = L"Windows.System.MemoryManager";
+		HSTRING name = NULL;
+		HRESULT result = WindowsCreateString(runtime_class, ARRAYSIZE(runtime_class) - 1, &name);
+		trace_result("MemoryManager CoGetClassObject WindowsCreateString", NULL, result);
+		if (FAILED(result))
+			return result;
+		result = RoGetActivationFactory(name, iid, out);
+		trace_result("MemoryManager CoGetClassObject RoGetActivationFactory", iid, result);
+		WindowsDeleteString(name);
+		return result;
+	}
 	if (builtin_class(clsid)) {
 		BuiltinFactory *factory = HeapAlloc(GetProcessHeap(), 0, sizeof *factory);
 		if (!factory)

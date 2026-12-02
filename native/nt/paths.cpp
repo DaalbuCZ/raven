@@ -601,6 +601,29 @@ std::optional<NativePaths::Resolved> NativePaths::find_library(std::u16string_vi
 {
 	if (name.find_first_of(u"/\\:") != name.npos)
 		return resolve(name);
+	// The Direct3D implementation folders configured for the host runtime are part of its library search path. Keep this
+	// scoped to the graphics stack so the override cannot shadow unrelated Windows system libraries.
+	std::string library = to_utf8(name);
+	for (auto &character : library)
+		if (character >= 'A' && character <= 'Z')
+			character = static_cast<char>(character + ('a' - 'A'));
+	const bool direct3d = library.starts_with("d3d") || library == "dxgi.dll";
+	if (direct3d)
+		if (const char *directories = std::getenv("RAVEN_D3D_DIRECTORY"))
+			for (std::string_view rest = directories; !rest.empty();) {
+				const auto colon = rest.find(':');
+				const auto part = rest.substr(0, colon);
+				if (!part.empty()) {
+					const std::filesystem::path directory{std::string(part)};
+					if (const auto match = case_match(directory, library)) {
+						const auto candidate = directory / *match;
+						std::error_code error;
+						if (std::filesystem::is_regular_file(candidate, error))
+							return Resolved{candidate, true, true};
+					}
+				}
+				rest = colon == rest.npos ? std::string_view() : rest.substr(colon + 1);
+			}
 	const auto program = full(image_path);
 	const auto application = program.substr(0, program.find_last_of(u'\\'));
 	uint32_t search = flags & 0x1f00;

@@ -133,20 +133,36 @@ static PRTL_CRITICAL_SECTION_DEBUG new_section_record(PRTL_CRITICAL_SECTION sect
 	if (section_free) {
 		record = section_free;
 		section_free = *(PVOID *)record;
-	} else {
-		if (!section_blocks || section_used == ARRAYSIZE(section_blocks->records)) {
-			PVOID base = NULL;
-			SIZE_T size = sizeof(section_block);
-			if (NT_SUCCESS(ZwAllocateVirtualMemory(CURRENT_PROCESS, &base, 0, &size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE))) {
-				((section_block *)base)->next = section_blocks;
-				section_blocks = base;
-				section_used = 0;
+	} else if (section_blocks && section_used < ARRAYSIZE(section_blocks->records))
+		record = &section_blocks->records[section_used++];
+	unlock_sections();
+	/* Allocation can yield to another guest thread. Do it outside the pool lock so a
+	   single-threaded guest scheduler cannot switch to a thread that spins on the lock. */
+	if (!record) {
+		PVOID base = NULL;
+		SIZE_T size = sizeof(section_block);
+		if (NT_SUCCESS(ZwAllocateVirtualMemory(CURRENT_PROCESS, &base, 0, &size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE))) {
+			lock_sections();
+			if (section_free) {
+				record = section_free;
+				section_free = *(PVOID *)record;
+			} else if (section_blocks && section_used < ARRAYSIZE(section_blocks->records))
+				record = &section_blocks->records[section_used++];
+			else {
+				section_block *block = base;
+				block->next = section_blocks;
+				section_blocks = block;
+				section_used = 1;
+				record = &block->records[0];
+				base = NULL;
+			}
+			unlock_sections();
+			if (base) {
+				SIZE_T release_size = 0;
+				ZwFreeVirtualMemory(CURRENT_PROCESS, &base, &release_size, MEM_RELEASE);
 			}
 		}
-		if (section_blocks && section_used < ARRAYSIZE(section_blocks->records))
-			record = &section_blocks->records[section_used++];
 	}
-	unlock_sections();
 	if (!record)
 		return NULL;
 	ZeroMemory(record, sizeof(*record));

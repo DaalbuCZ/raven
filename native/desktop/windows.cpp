@@ -401,22 +401,63 @@ void NativeWindows::present(uint64_t handle, bool force)
 // in the root's frame.
 void NativeWindows::place_overlays(uint64_t root,const DesktopBitmap &bitmap,std::span<const uint8_t> pixels)
 {
-	if (!presentation.overlay) return;
+	static unsigned trace_count=0;
+	const bool trace=std::getenv("RAVEN_TRACE_OVERLAY")!=nullptr && trace_count++<24;
+	if (!presentation.overlay) { if (trace) std::fprintf(stderr,"Wayland overlay: no callback for root=%#llx\n",(unsigned long long)root); return; }
 	const auto *top=std::as_const(objects).window(root);
 	std::set<uint64_t> wanted;
-	if (top && !hosted_windows.empty())
+	if (trace) std::fprintf(stderr,"Wayland overlay: root=%#llx hosted=%zu handles=%zu size=%ux%u\n",
+		(unsigned long long)root,hosted_windows.size(),objects.window_handles().size(),bitmap.width,bitmap.height);
+	if (trace && bitmap.width>14 && bitmap.height>37 && pixels.size()>=(size_t(37)*bitmap.width+14)*4+3)
+		std::fprintf(stderr,"Wayland overlay: client pixel BGRA=%u,%u,%u,%u\n",pixels[(size_t(37)*bitmap.width+14)*4],
+			pixels[(size_t(37)*bitmap.width+14)*4+1],pixels[(size_t(37)*bitmap.width+14)*4+2],pixels[(size_t(37)*bitmap.width+14)*4+3]);
+	if (top)
 		for (const auto child : objects.window_handles()) {
 			const auto *window=std::as_const(objects).window(child);
-			if (!window || !window->parent || !hosted_windows.contains(window->parent) || hosted_windows.contains(child) ||
+			const bool passthrough=window && (window->ex_style & 0x00000020U);
+			if (!window || !window->parent || (!hosted_windows.contains(window->parent) && !passthrough) || hosted_windows.contains(child) ||
 				objects.window_root(child)!=root || !objects.window_visible(child))
 				continue;
 			const int32_t left=std::max(window->outer.left-top->outer.left,0),top_edge=std::max(window->outer.top-top->outer.top,0);
 			const int32_t right=std::min(window->outer.right-top->outer.left,int32_t(bitmap.width));
 			const int32_t bottom=std::min(window->outer.bottom-top->outer.top,int32_t(bitmap.height));
 			if (right<=left || bottom<=top_edge) continue;
-			const size_t stride=size_t(bitmap.width)*4;
-			presentation.overlay(root,child,left,top_edge,uint32_t(right-left),uint32_t(bottom-top_edge),
-				pixels.subspan(size_t(top_edge)*stride+size_t(left)*4),stride);
+			if (trace) std::fprintf(stderr,"Wayland overlay: child=%#llx parent=%#llx rect=%dx%d+%d+%d\n",
+				(unsigned long long)child,(unsigned long long)window->parent,right-left,bottom-top_edge,left,top_edge);
+			if (passthrough) {
+				/* A transparent child such as the XAML composition surface owns its own GDI bitmap. The parent
+				 * frame does not include that surface's pixels, so presenting a crop from `pixels` would replay
+				 * the parent's background (black for an unpainted app window) over the child. */
+				const auto *child_bitmap=objects.bitmap(window->bitmap);
+				if (!child_bitmap || child_bitmap->depth!=32) continue;
+				const auto child_pixels=child_bitmap->pixels();
+				const size_t stride=size_t(child_bitmap->width)*4;
+				if (trace && child_pixels.size()>=4)
+					std::fprintf(stderr,"Wayland overlay: transparent child bitmap=%ux%u depth=%u pixel BGRA=%u,%u,%u,%u\n",
+						child_bitmap->width,child_bitmap->height,child_bitmap->depth,child_pixels[0],child_pixels[1],child_pixels[2],child_pixels[3]);
+				const size_t source_x=window->x>window->outer.left ? size_t(window->x-window->outer.left) : 0;
+				const size_t source_y=window->y>window->outer.top ? size_t(window->y-window->outer.top) : 0;
+				if (source_x>=child_bitmap->width || source_y>=child_bitmap->height) continue;
+				const uint32_t width=std::min(uint32_t(right-left),child_bitmap->width-uint32_t(source_x));
+				const uint32_t height=std::min(uint32_t(bottom-top_edge),child_bitmap->height-uint32_t(source_y));
+				const size_t offset=source_y*stride+source_x*4;
+				if (!width || !height || child_pixels.size()<offset+stride*(height-1)+size_t(width)*4) continue;
+				if (trace && child_pixels.size()>=offset+4)
+					std::fprintf(stderr,"Wayland overlay: client crop at %zu,%zu BGRA=%u,%u,%u,%u\n",source_x,source_y,
+						child_pixels[offset],child_pixels[offset+1],child_pixels[offset+2],child_pixels[offset+3]);
+				const size_t bytes=stride*(height-1)+size_t(width)*4;
+				std::vector<uint8_t> opaque(child_pixels.begin()+offset,child_pixels.begin()+offset+bytes);
+				/* GDI writes the RGB channels but leaves the fourth byte undefined (commonly zero). Wayland's
+				 * ARGB shm format honors that byte, making an otherwise white composition surface invisible. */
+				for (uint32_t y=0;y<height;++y)
+					for (uint32_t x=0;x<width;++x)
+						opaque[size_t(y)*stride+size_t(x)*4+3]=255;
+				presentation.overlay(root,child,left,top_edge,width,height,opaque,stride);
+			} else {
+				const size_t stride=size_t(bitmap.width)*4;
+				presentation.overlay(root,child,left,top_edge,uint32_t(right-left),uint32_t(bottom-top_edge),
+					pixels.subspan(size_t(top_edge)*stride+size_t(left)*4),stride);
+			}
 			overlay_windows[child]=root;
 			wanted.insert(child);
 		}

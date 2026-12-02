@@ -12,6 +12,7 @@
 #define CINTERFACE
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
+#include <stddef.h>
 #include <windows.h>
 #include <winstring.h>
 #include <activation.h>
@@ -23,6 +24,49 @@
 typedef __x_ABI_CWindows_CManagement_CDeployment_CIPackageManager package_manager;
 typedef __FIIterable_1_Windows__CApplicationModel__CPackage package_iterable;
 typedef __FIAsyncOperationWithProgress_2_Windows__CManagement__CDeployment__CDeploymentResult_DeploymentProgress deployment_operation;
+
+static const IID iid_reference_tracker = {0x11d3b13a, 0x180e, 0x4789, {0xa8, 0xbe, 0x77, 0x12, 0x88, 0x28, 0x93, 0xe6}};
+static const IID iid_reference_tracker_manager = {0x3cf184b4, 0x7ccb, 0x4dda, {0x84, 0x55, 0x7e, 0x6c, 0xe9, 0x9a, 0x32, 0x98}};
+
+struct reference_tracker_vtbl {
+	HRESULT (STDMETHODCALLTYPE *QueryInterface)(void *, REFIID, void **);
+	ULONG (STDMETHODCALLTYPE *AddRef)(void *);
+	ULONG (STDMETHODCALLTYPE *Release)(void *);
+	HRESULT (STDMETHODCALLTYPE *ConnectFromTrackerSource)(void *);
+	HRESULT (STDMETHODCALLTYPE *DisconnectFromTrackerSource)(void *);
+	HRESULT (STDMETHODCALLTYPE *FindTrackerTargets)(void *, void *);
+	HRESULT (STDMETHODCALLTYPE *GetReferenceTrackerManager)(void *, void **);
+	HRESULT (STDMETHODCALLTYPE *AddRefFromTrackerSource)(void *);
+	HRESULT (STDMETHODCALLTYPE *ReleaseFromTrackerSource)(void *);
+	HRESULT (STDMETHODCALLTYPE *PegFromTrackerSource)(void *);
+};
+
+struct reference_tracker_manager_vtbl {
+	HRESULT (STDMETHODCALLTYPE *QueryInterface)(void *, REFIID, void **);
+	ULONG (STDMETHODCALLTYPE *AddRef)(void *);
+	ULONG (STDMETHODCALLTYPE *Release)(void *);
+	HRESULT (STDMETHODCALLTYPE *ReferenceTrackingStarted)(void *);
+	HRESULT (STDMETHODCALLTYPE *FindTrackerTargetsCompleted)(void *, boolean);
+	HRESULT (STDMETHODCALLTYPE *ReferenceTrackingCompleted)(void *);
+	HRESULT (STDMETHODCALLTYPE *SetReferenceTrackerHost)(void *, void *);
+};
+
+struct reference_tracker_part {
+	const struct reference_tracker_vtbl *lpVtbl;
+	LONG connected, references;
+	boolean pegged;
+};
+
+struct reference_tracker_manager {
+	const struct reference_tracker_manager_vtbl *lpVtbl;
+	LONG refs;
+	IUnknown *host;
+	boolean active;
+};
+
+static const struct reference_tracker_vtbl reference_tracker_table;
+static const struct reference_tracker_manager_vtbl reference_tracker_manager_table;
+static struct reference_tracker_manager reference_tracker_manager = {&reference_tracker_manager_table, 1, NULL, FALSE};
 
 static const WCHAR class_name[] = L"Windows.Management.Deployment.PackageManager";
 static LONG objects;
@@ -163,12 +207,18 @@ static HRESULT no_packages(package_iterable **out)
 struct manager {
 	package_manager iface;
 	LONG refs;
+	struct reference_tracker_part tracker;
 };
 
 static HRESULT WINAPI manager_query(package_manager *iface, REFIID iid, void **out)
 {
 	if (!out)
 		return E_POINTER;
+	if (IsEqualIID(iid, &iid_reference_tracker)) {
+		__x_ABI_CWindows_CManagement_CDeployment_CIPackageManager_AddRef(iface);
+		*out = &((struct manager *)iface)->tracker;
+		return S_OK;
+	}
 	if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_IInspectable) || IsEqualIID(iid, &IID_IAgileObject) ||
 		IsEqualIID(iid, &IID___x_ABI_CWindows_CManagement_CDeployment_CIPackageManager)) {
 		__x_ABI_CWindows_CManagement_CDeployment_CIPackageManager_AddRef(iface);
@@ -180,6 +230,72 @@ static HRESULT WINAPI manager_query(package_manager *iface, REFIID iid, void **o
 }
 
 static ULONG WINAPI manager_reference(package_manager *iface) { return (ULONG)InterlockedIncrement(&((struct manager *)iface)->refs); }
+
+static struct manager *tracker_owner(void *iface)
+{
+	return (struct manager *)((BYTE *)iface - offsetof(struct manager, tracker));
+}
+
+static HRESULT WINAPI tracker_query(void *iface, REFIID iid, void **out)
+{
+	if (!out)
+		return E_POINTER;
+	return manager_query(&tracker_owner(iface)->iface, iid, out);
+}
+
+static ULONG WINAPI tracker_reference(void *iface)
+{
+	return manager_reference(&tracker_owner(iface)->iface);
+}
+
+static ULONG WINAPI tracker_release(void *iface)
+{
+	return __x_ABI_CWindows_CManagement_CDeployment_CIPackageManager_Release(&tracker_owner(iface)->iface);
+}
+
+static HRESULT WINAPI tracker_connect(void *iface) { InterlockedIncrement(&((struct reference_tracker_part *)iface)->connected); return S_OK; }
+static HRESULT WINAPI tracker_disconnect(void *iface) { struct reference_tracker_part *self = iface; if (self->connected) InterlockedDecrement(&self->connected); return S_OK; }
+static HRESULT WINAPI tracker_find_targets(void *iface, void *callback) { (void)iface; (void)callback; return S_OK; }
+static HRESULT WINAPI tracker_get_manager(void *iface, void **out)
+{
+	(void)iface;
+	if (!out) return E_POINTER;
+	InterlockedIncrement(&reference_tracker_manager.refs);
+	*out = &reference_tracker_manager;
+	return S_OK;
+}
+static HRESULT WINAPI tracker_addref_source(void *iface) { InterlockedIncrement(&((struct reference_tracker_part *)iface)->references); return S_OK; }
+static HRESULT WINAPI tracker_release_source(void *iface) { struct reference_tracker_part *self = iface; if (self->references) InterlockedDecrement(&self->references); return S_OK; }
+static HRESULT WINAPI tracker_peg(void *iface) { ((struct reference_tracker_part *)iface)->pegged = TRUE; return S_OK; }
+
+static HRESULT WINAPI tracker_manager_query(void *iface, REFIID iid, void **out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IInspectable) && !IsEqualIID(iid, &IID_IAgileObject) &&
+		!IsEqualIID(iid, &iid_reference_tracker_manager)) return E_NOINTERFACE;
+	InterlockedIncrement(&((struct reference_tracker_manager *)iface)->refs);
+	*out = iface;
+	return S_OK;
+}
+static ULONG WINAPI tracker_manager_reference(void *iface) { return (ULONG)InterlockedIncrement(&((struct reference_tracker_manager *)iface)->refs); }
+static ULONG WINAPI tracker_manager_release(void *iface) { return (ULONG)InterlockedDecrement(&((struct reference_tracker_manager *)iface)->refs); }
+static HRESULT WINAPI tracker_manager_started(void *iface) { ((struct reference_tracker_manager *)iface)->active = TRUE; return S_OK; }
+static HRESULT WINAPI tracker_manager_targets_completed(void *iface, boolean failed) { (void)failed; ((struct reference_tracker_manager *)iface)->active = FALSE; return S_OK; }
+static HRESULT WINAPI tracker_manager_completed(void *iface) { ((struct reference_tracker_manager *)iface)->active = FALSE; return S_OK; }
+static HRESULT WINAPI tracker_manager_set_host(void *iface, void *host)
+{
+	struct reference_tracker_manager *self = iface;
+	if (host) IUnknown_AddRef((IUnknown *)host);
+	if (self->host) IUnknown_Release(self->host);
+	self->host = host;
+	return S_OK;
+}
+
+static const struct reference_tracker_vtbl reference_tracker_table = {tracker_query, tracker_reference, tracker_release,
+	tracker_connect, tracker_disconnect, tracker_find_targets, tracker_get_manager, tracker_addref_source, tracker_release_source, tracker_peg};
+static const struct reference_tracker_manager_vtbl reference_tracker_manager_table = {tracker_manager_query, tracker_manager_reference,
+	tracker_manager_release, tracker_manager_started, tracker_manager_targets_completed, tracker_manager_completed, tracker_manager_set_host};
 
 static ULONG WINAPI manager_release(package_manager *iface)
 {
@@ -297,6 +413,7 @@ static HRESULT WINAPI factory_activate(IActivationFactory *iface, IInspectable *
 		return E_OUTOFMEMORY;
 	self->iface.lpVtbl = (__x_ABI_CWindows_CManagement_CDeployment_CIPackageManagerVtbl *)&manager_table;
 	self->refs = 1;
+	self->tracker.lpVtbl = &reference_tracker_table;
 	InterlockedIncrement(&objects);
 	*out = (IInspectable *)&self->iface;
 	return S_OK;

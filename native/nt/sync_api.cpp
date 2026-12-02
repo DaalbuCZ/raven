@@ -4,6 +4,8 @@
 #include <mutex>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <map>
@@ -321,11 +323,20 @@ void register_sync_api(ApiRegistry &registry, KernelContext &context)
 	auto addressed = std::make_shared<AddressWaits>();
 	const auto wait_on = [&context, &threads, addressed](uint64_t address, const std::vector<uint8_t> &expected,
 		std::optional<std::chrono::steady_clock::time_point> wake) {
+		const bool trace = std::getenv("RAVEN_TRACE_ADDRESS_LOCK") && address == 0x200000008ULL && expected.size() == sizeof(uint64_t);
 		auto waiter = std::make_shared<AddressWaiter>();
 		waiter->thread = &threads.current();
 		{
 			const std::lock_guard guard(addressed->lock);
-			if (context.process.read_memory(address, expected.size()) != expected)
+			const auto actual = context.process.read_memory(address, expected.size());
+			if (trace) {
+				uint64_t before = 0, compare = 0;
+				std::memcpy(&before, actual.data(), actual.size());
+				std::memcpy(&compare, expected.data(), expected.size());
+				std::fprintf(stderr, "raven: address-lock wait thread=%u value=%llx expected=%llx\n", waiter->thread->id,
+					(unsigned long long)before, (unsigned long long)compare);
+			}
+			if (actual != expected)
 				return true;
 			addressed->waiting[address].push_back(waiter);
 		}
@@ -337,22 +348,29 @@ void register_sync_api(ApiRegistry &registry, KernelContext &context)
 			if (found->second.empty())
 				addressed->waiting.erase(found);
 		}
-		return waiter->woken.load(std::memory_order_acquire);
+		const bool woke = waiter->woken.load(std::memory_order_acquire);
+		if (trace)
+			std::fprintf(stderr, "raven: address-lock return thread=%u woke=%u\n", waiter->thread->id, unsigned(woke));
+		return woke;
 	};
 	// Each thread woken is told while the list is held, so it cannot leave its wait and end meanwhile.
 	const auto wake_waiters = [&threads, addressed](uint64_t address, bool all) {
 		const std::lock_guard guard(addressed->lock);
 		const auto found = addressed->waiting.find(address);
 		bool woke = false;
+		unsigned count = 0;
 		if (found != addressed->waiting.end())
 			for (auto &waiter : found->second)
 				if (!waiter->woken.load(std::memory_order_relaxed)) {
 					waiter->woken.store(true, std::memory_order_release);
 					threads.tell(*waiter->thread);
 					woke = true;
+					++count;
 					if (!all)
 						break;
 				}
+		if (std::getenv("RAVEN_TRACE_ADDRESS_LOCK") && address == 0x200000008ULL)
+			std::fprintf(stderr, "raven: address-lock wake address=%llx all=%u count=%u\n", (unsigned long long)address, unsigned(all), count);
 		return woke;
 	};
 	context.wake_address_beside = [&threads, wake_waiters](uint64_t address, bool all) {

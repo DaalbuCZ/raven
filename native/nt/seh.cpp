@@ -1001,6 +1001,13 @@ void register_exception_api(ApiRegistry &registry, KernelContext &context, Nativ
 		auto record = exceptions->new_record(call.u32(0), call.u32(1) & flag_noncontinuable, context_rip(origin), parameters);
 		exceptions->raise(std::move(record), std::move(origin), [&context] { return native_raise_exception(context.process); });
 	});
+	registry.add("DelayLoadFailureHook", 2, [exceptions, &context](ApiCall &call) {
+		auto origin = context_from_process(context.process.context());
+		exceptions->raise_stub = context_rip(origin);
+		auto record = exceptions->new_record(0x505U, flag_noncontinuable, context_rip(origin),
+			std::vector<uint64_t>{call[0], call[1]});
+		exceptions->raise(std::move(record), std::move(origin), [&context] { return native_delay_load_failure(context.process); });
+	});
 	// DebugBreak raises the breakpoint exception on the breakpoint its stub stops at, as an int3 of the program raises it: the address
 	// and the context name that instruction. A handler that steps over it returns to the caller, as from RaiseException; one that does
 	// not runs the breakpoint again.

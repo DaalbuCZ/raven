@@ -71,6 +71,7 @@ public:
 	// An image mapped only to be read, as a data file or for its resources: it may have the other width, and nothing resolves through it.
 	PEModule &add_data(std::string name, ModuleBytes bytes, std::function<bool(uint64_t, uint64_t)> available = {});
 	const std::map<std::string, std::unique_ptr<PEModule>> &all() const;
+	static std::string_view serving_module(std::string_view module, std::string_view name);
 	uint64_t resolve(const PEImport &symbol) const;
 	std::vector<const PEModule *> resolution_path(const PEImport &symbol) const;
 	size_t bind_imports();

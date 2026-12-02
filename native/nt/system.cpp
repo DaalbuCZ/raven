@@ -11,7 +11,8 @@ namespace raven {
 
 std::span<const std::string_view> NativeEnvironment::nt_exports()
 {
-	static constexpr std::array<std::string_view,1> names{"NtQuerySystemInformation"};
+	static constexpr std::array<std::string_view,3> names{
+		"NtQuerySystemInformation", "NtQueryTimerResolution", "NtSetTimerResolution"};
 	return names;
 }
 

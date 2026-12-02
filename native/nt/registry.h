@@ -109,6 +109,7 @@ private:
 	// The values Windows ships in its hive that programs read to learn where they are and what they run on; added when a hive lacks them.
 	void seed();
 	void register_runtime_classes();
+	void register_package_classes();
 	void register_animation_classes();
 	void register_event_logs();
 	void register_system_environment();

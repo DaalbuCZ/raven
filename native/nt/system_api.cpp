@@ -12,6 +12,8 @@
 #include <cpuid.h>
 #include <x86intrin.h>
 #include <cstring>
+#include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -32,6 +34,21 @@ namespace raven {
 namespace {
 
 constexpr uint64_t current_process = UINT64_MAX, current_thread = UINT64_MAX - 1;
+std::atomic<uint32_t> timer_resolution{156250};
+
+uint32_t processor_count(uint32_t maximum)
+{
+	// Serial guest scheduling cannot run work on several processors at once. Report the same limit to the guest so runtimes do not
+	// create a host-sized worker pool that then contends on single-threaded guest locks.
+	if (std::getenv("RAVEN_SERIAL"))
+		return 1;
+	uint32_t count = std::thread::hardware_concurrency();
+	cpu_set_t allowed;
+	CPU_ZERO(&allowed);
+	if (::sched_getaffinity(0, sizeof allowed, &allowed) == 0 && CPU_COUNT(&allowed) > 0)
+		count = std::min(count, static_cast<uint32_t>(CPU_COUNT(&allowed)));
+	return std::max(1U, std::min(maximum, count));
+}
 
 // Civil date from days since 1970-01-01 (proleptic Gregorian), after Howard Hinnant's public-domain algorithm.
 struct Civil {
@@ -137,7 +154,7 @@ std::map<std::u16string, std::pair<std::u16string, std::u16string>> default_envi
 	add(u"HOMEDRIVE", u"C:");
 	add(u"HOMEPATH", u"\\Users\\" + user);
 	add(u"LOCALAPPDATA", profile + u"\\AppData\\Local");
-	add(u"NUMBER_OF_PROCESSORS", widen_ascii(std::to_string(std::max(1U, std::min(64U, std::thread::hardware_concurrency())))));
+	add(u"NUMBER_OF_PROCESSORS", widen_ascii(std::to_string(processor_count(64))));
 	add(u"OS", u"Windows_NT");
 	add(u"Path", u"C:\\Windows\\system32;C:\\Windows;C:\\Windows\\System32\\Wbem");
 	add(u"PATHEXT", u".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC");
@@ -366,6 +383,21 @@ void register_system_api(ApiRegistry &registry, KernelContext &context)
 
 	registry.add("GetSystemTimeAsFileTime", 1, [](ApiCall &call) { call.store<uint64_t>(call[0], now_ticks()); });
 	registry.add("GetSystemTimePreciseAsFileTime", 1, [](ApiCall &call) { call.store<uint64_t>(call[0], now_ticks()); });
+	// Timer-resolution services report 100-ns units. Expose the common Windows limits and default setting to
+	// runtimes that probe these ntdll services dynamically.
+	registry.add("NtQueryTimerResolution", 3, [](ApiCall &call) {
+		call.store<uint32_t>(call[0], 5000);
+		call.store<uint32_t>(call[1], 156250);
+		call.store<uint32_t>(call[2], timer_resolution.load());
+		call.ret(0);
+	});
+	registry.add("NtSetTimerResolution", 3, [](ApiCall &call) {
+		const uint32_t requested = std::clamp(call.u32(0), 5000U, 156250U);
+		const uint32_t current = call.u32(1) ? requested : 156250U;
+		timer_resolution.store(current);
+		call.store<uint32_t>(call[2], current);
+		call.ret(0);
+	});
 	registry.add("GetSystemTime", 1, [](ApiCall &call) { call.write(call[0], system_time(now_ticks())); });
 	registry.add("GetLocalTime", 1, [](ApiCall &call) {
 		const uint64_t utc = now_ticks();
@@ -554,6 +586,37 @@ void register_system_api(ApiRegistry &registry, KernelContext &context)
 	});
 	registry.add("GetTimeZoneInformation", 1, [zone_information](ApiCall &call) { zone_information(call, false); });
 	registry.add("GetDynamicTimeZoneInformation", 1, [zone_information](ApiCall &call) { zone_information(call, true); });
+	// Raven exposes the host's local zone as the sole installed dynamic time zone. Its rules are extrapolated by libc for the full
+	// representable FILETIME year range supported by this 64-bit runtime.
+	registry.add("EnumDynamicTimeZoneInformation", 2, [zone_for_year, current_year](ApiCall &call) {
+		if (call.u32(0) != 0) {
+			call.ret(259); // ERROR_NO_MORE_ITEMS
+			return;
+		}
+		if (!call[1]) {
+			call.ret(87); // ERROR_INVALID_PARAMETER
+			return;
+		}
+		std::vector<uint8_t> bytes;
+		zone_for_year(current_year(), true, bytes);
+		call.write(call[1], bytes);
+		call.ret(0);
+	});
+	registry.add("GetDynamicTimeZoneInformationEffectiveYears", 3, [zone_for_year, current_year](ApiCall &call) {
+		if (!call[0] || !call[1] || !call[2]) {
+			call.ret(87); // ERROR_INVALID_PARAMETER
+			return;
+		}
+		std::vector<uint8_t> bytes;
+		zone_for_year(current_year(), true, bytes);
+		if (call.read(call[0] + 172, 256) != std::vector<uint8_t>(bytes.begin() + 172, bytes.begin() + 428)) {
+			call.ret(2); // ERROR_FILE_NOT_FOUND
+			return;
+		}
+		call.store<uint32_t>(call[1], 1601);
+		call.store<uint32_t>(call[2], 9999);
+		call.ret(0);
+	});
 	// The reverse of the call below: a local time becomes UTC by taking the zone's offset off.
 	registry.add("TzSpecificLocalTimeToSystemTime", 3, [](ApiCall &call) {
 		const auto ticks = ticks_from(call.read(call[1], 16));
@@ -628,7 +691,7 @@ void register_system_api(ApiRegistry &registry, KernelContext &context)
 	const auto system_information = [](ApiCall &call) {
 		// A 32-bit program sees the 36-byte layout and its own address range; GetNativeSystemInfo still names the x64 processor.
 		if (call.pointer_width() == 4) {
-			const uint32_t processors = std::max(1U, std::min(32U, std::thread::hardware_concurrency()));
+			const uint32_t processors = processor_count(32);
 			const uint32_t mask = processors >= 32 ? ~0U : (1U << processors) - 1;
 			const uint32_t fields[9] = {9, 4096, 0x10000, 0x7ffeffff, mask, processors, 8664, 65536, 6};
 			std::vector<uint8_t> bytes(36);
@@ -639,7 +702,7 @@ void register_system_api(ApiRegistry &registry, KernelContext &context)
 		std::vector<uint8_t> bytes(48);
 		const uint16_t architecture = 9;
 		std::memcpy(bytes.data(), &architecture, 2);
-		const uint32_t page = 4096, granularity = 65536, processors = std::max(1U, std::min(64U, std::thread::hardware_concurrency())), type = 8664;
+		const uint32_t page = 4096, granularity = 65536, processors = processor_count(64), type = 8664;
 		const uint64_t minimum = 0x10000, maximum = native_user_limit - 1, mask = processors >= 64 ? ~0ULL : (1ULL << processors) - 1;
 		std::memcpy(bytes.data() + 4, &page, 4);
 		std::memcpy(bytes.data() + 8, &minimum, 8);
@@ -1153,13 +1216,13 @@ void register_system_api(ApiRegistry &registry, KernelContext &context)
 	registry.add("SLPersistRTSPayloadOverride", 4, [](ApiCall &call) { call.ret(0xc004f016U); });
 	// All logical processors form one group of at most 64: the masks of the process and the system are the same.
 	const auto processor_mask = [] {
-		const long count = std::max<long>(::sysconf(_SC_NPROCESSORS_ONLN), 1);
+		const long count = processor_count(64);
 		return count >= 64 ? ~uint64_t(0) : (uint64_t(1) << count) - 1;
 	};
 	// The processor the calling thread runs on at this moment: the host processor it runs on, in group 0, within the processors the process may use.
 	const auto current_processor = [] {
 		const int processor = ::sched_getcpu();
-		return uint32_t(processor < 0 ? 0 : processor % std::min<long>(std::max<long>(::sysconf(_SC_NPROCESSORS_ONLN), 1), 64));
+		return uint32_t(processor < 0 ? 0 : processor % processor_count(64));
 	};
 	for (const char *name : {"GetCurrentProcessorNumber", "NtGetCurrentProcessorNumber", "RtlGetCurrentProcessorNumber"})
 		registry.add(name, 0, [current_processor](ApiCall &call) { call.ret(current_processor()); });
@@ -1212,7 +1275,7 @@ void register_system_api(ApiRegistry &registry, KernelContext &context)
 	for (const char *name : {"GetActiveProcessorCount", "GetMaximumProcessorCount"})
 		registry.add(name, 1, [](ApiCall &call) {
 			const uint16_t group = uint16_t(call[0]);
-			call.ret(group && group != 0xffff ? 0 : uint32_t(std::clamp<long>(::sysconf(_SC_NPROCESSORS_ONLN), 1, 64)));
+			call.ret(group && group != 0xffff ? 0 : processor_count(64));
 		});
 	// Affinity is not enforced: the call reports the mask the thread had, which is every processor.
 	registry.add("SetProcessAffinityMask", 2, [](ApiCall &call) { call.ret(1); });
@@ -1242,7 +1305,7 @@ void register_system_api(ApiRegistry &registry, KernelContext &context)
 		const size_t width = call.pointer_width();
 		// Each record: relationship, size, then flags, efficiency class, 20 reserved bytes, the group count and one group affinity.
 		const size_t record = (32 + width + 8 + width - 1) / width * width;
-		const long count = std::max<long>(::sysconf(_SC_NPROCESSORS_ONLN), 1);
+		const long count = processor_count(64);
 		const auto mask = processor_mask();
 		std::vector<uint8_t> bytes;
 		const auto add = [&](uint32_t kind, uint64_t group_mask) {
@@ -1290,7 +1353,7 @@ void register_system_api(ApiRegistry &registry, KernelContext &context)
 			return;
 		}
 		const size_t width = call.pointer_width(), record = width == 4 ? 24 : 32;
-		const long count = std::max<long>(::sysconf(_SC_NPROCESSORS_ONLN), 1);
+		const long count = processor_count(64);
 		std::vector<uint8_t> bytes;
 		const auto add = [&](uint32_t kind, uint64_t mask) {
 			std::vector<uint8_t> entry(record);
@@ -2092,6 +2155,8 @@ void register_system_api(ApiRegistry &registry, KernelContext &context)
 	// that the destructor finds it gone, as Windows runs them when a thread exits.
 	context.threads.set_exit_hook([&environment, &context, fls]() {
 		const auto thread = environment.thread_id();
+		const bool trace_exit = std::getenv("RAVEN_TRACE_FLS_EXIT") != nullptr;
+		if (trace_exit) std::fprintf(stderr, "FLS exit begin tid=%llu\n", (unsigned long long)thread);
 		for (size_t index = 0; index < fls->used.size(); ++index) {
 			const auto found = fls->values.find(thread);
 			if (found == fls->values.end())
@@ -2099,8 +2164,17 @@ void register_system_api(ApiRegistry &registry, KernelContext &context)
 			if (index >= found->second.size() || !fls->used[index] || !fls->callbacks[index] || !found->second[index])
 				continue;
 			const uint64_t value = found->second[index];
-			found->second[index] = 0;
-			// The thread block's copy too, which FlsGetValue reads in the guest.
+			if (trace_exit) std::fprintf(stderr, "FLS callback tid=%llu index=%zu value=%llx callback=%llx\n",
+				(unsigned long long)thread,index,(unsigned long long)value,(unsigned long long)fls->callbacks[index]);
+			const uint64_t arguments[] = {value};
+			const auto result = context.call(fls->callbacks[index], arguments);
+			if (trace_exit) std::fprintf(stderr, "FLS callback returned tid=%llu index=%zu stop=%u\n",
+				(unsigned long long)thread,index,unsigned(result.stop));
+			if (result.stop != NativeStop::returned)
+				throw result;
+			// Windows clears this FLS slot after its callback returns, so the callback can still read its current value.
+			if (const auto current = fls->values.find(thread); current != fls->values.end() && index < current->second.size())
+				current->second[index] = 0;
 			if (index < 4080) {
 				const auto block = environment.teb();
 				uint64_t array = 0;
@@ -2111,12 +2185,9 @@ void register_system_api(ApiRegistry &registry, KernelContext &context)
 					context.process.write_memory(array + index * 8, std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(&zero), 8));
 				}
 			}
-			const uint64_t arguments[] = {value};
-			const auto result = context.call(fls->callbacks[index], arguments);
-			if (result.stop != NativeStop::returned)
-				throw result;
 		}
 		fls->values.erase(thread);
+		if (trace_exit) std::fprintf(stderr, "FLS exit end tid=%llu\n", (unsigned long long)thread);
 	});
 	(void)process;
 }

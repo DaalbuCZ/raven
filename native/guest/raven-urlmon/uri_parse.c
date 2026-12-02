@@ -257,6 +257,7 @@ static WCHAR *preprocess(const WCHAR *text)
 	for (at = start; at < end; at++)
 		if (*at != L'\t' && *at != L'\r' && *at != L'\n')
 			*write++ = *at;
+	*write = 0;
 	return copy;
 }
 

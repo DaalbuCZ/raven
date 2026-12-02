@@ -59,6 +59,24 @@ constexpr std::array<std::pair<std::string_view, uint16_t>, 9> uxtheme_ordinals{
 
 std::span<const std::string_view> system_export_names(std::string_view dll)
 {
+	if (dll == "kernel32.dll") {
+		// Version.lib callers sometimes import these from kernel32 rather than version.dll. Keep the aliases the 32-bit runner
+		// already publishes available to the 64-bit runtime provider too.
+		static const std::vector<std::string_view> kernel32 = [] {
+			std::vector<std::string_view> result;
+			for (const auto &[name, exports] : libraries)
+				if (name == "kernel32.dll")
+					result.assign(exports.begin(), exports.end());
+			for (const auto name : {"GetFileVersionInfoA", "GetFileVersionInfoW", "GetFileVersionInfoExW", "GetFileVersionInfoSizeA",
+				"GetFileVersionInfoSizeW", "GetFileVersionInfoSizeExW", "VerQueryValueA", "VerQueryValueW", "OpenFileMappingFromApp",
+				"CreateFileMappingFromApp"})
+				result.push_back(name);
+			std::sort(result.begin(), result.end());
+			result.erase(std::unique(result.begin(), result.end()), result.end());
+			return result;
+		}();
+		return kernel32;
+	}
 	for (const auto &[name, exports] : libraries)
 		if (name == dll)
 			return exports;

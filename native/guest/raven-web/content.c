@@ -352,6 +352,7 @@ static const struct winrt_entry content_entries[] = {
 	WINRT_ENTRY(struct content, closable, IID___x_ABI_CWindows_CFoundation_CIClosable),
 	WINRT_ENTRY(struct content, stringable, IID___x_ABI_CWindows_CFoundation_CIStringable), WINRT_END};
 static const struct winrt_class content_kind = {L"Windows.Web.Http.HttpStreamContent", content_entries, content_destroy};
+static const struct winrt_class buffer_content_kind = {L"Windows.Web.Http.HttpBufferContent", content_entries, content_destroy};
 
 HRESULT content_new(struct exchange *exchange, struct headers *headers, http_content **out)
 {
@@ -368,6 +369,98 @@ HRESULT content_new(struct exchange *exchange, struct headers *headers, http_con
 	self->exchange = exchange;
 	*out = (void *)&self->content;
 	return S_OK;
+}
+
+HRESULT content_new_buffer(buffer_class *buffer, UINT32 offset, UINT32 count, http_content **out)
+{
+	BYTE *source = NULL;
+	UINT32 length = 0;
+	struct headers *headers = NULL;
+	struct content *self;
+	HRESULT result;
+	if (!out)
+		return E_POINTER;
+	*out = NULL;
+	if (!buffer)
+		return E_INVALIDARG;
+	result = winrt_buffer_bytes(buffer, &source, &length);
+	if (FAILED(result))
+		return result;
+	if (offset > length || count > length - offset)
+		return E_BOUNDS;
+	if (FAILED(result = headers_new(HEADERS_CONTENT, &headers)))
+		return result;
+	self = winrt_new(&buffer_content_kind, sizeof(*self), NULL);
+	if (!self) {
+		headers_release(headers);
+		return E_OUTOFMEMORY;
+	}
+	self->content.table = &content_table;
+	self->closable.table = &content_closable_table;
+	self->stringable.table = &content_stringable_table;
+	InitializeCriticalSection(&self->lock);
+	self->headers = headers;
+	if (count && !(self->bytes = WINRT_ALLOC(count))) {
+		winrt_release(&self->content);
+		return E_OUTOFMEMORY;
+	}
+	if (count)
+		memcpy(self->bytes, source + offset, count);
+	self->length = self->capacity = count;
+	self->complete = TRUE;
+	*out = (void *)&self->content;
+	return S_OK;
+}
+
+/* HttpBufferContent is parameterized, so its activation factory supplies the buffer constructors. */
+struct buffer_content_factory {
+	struct winrt_object base;
+	struct winrt_interface activation, create;
+};
+
+static HRESULT STDMETHODCALLTYPE buffer_factory_activate(void *iface, IInspectable **out)
+{
+	if (!out)
+		return E_POINTER;
+	*out = NULL;
+	return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE buffer_factory_create(void *iface, buffer_class *buffer, http_content **out)
+{
+	UINT32 length = 0;
+	BYTE *bytes = NULL;
+	HRESULT result;
+	if (!buffer || !out)
+		return E_POINTER;
+	result = winrt_buffer_bytes(buffer, &bytes, &length);
+	return FAILED(result) ? result : content_new_buffer(buffer, 0, length, out);
+}
+
+static HRESULT STDMETHODCALLTYPE buffer_factory_create_offset(void *iface, buffer_class *buffer, UINT32 offset, UINT32 count,
+	http_content **out)
+{
+	return content_new_buffer(buffer, offset, count, out);
+}
+
+static const IActivationFactoryVtbl buffer_factory_activation_table = {WINRT_INSPECTABLE, (void *)buffer_factory_activate};
+static const __x_ABI_CWindows_CWeb_CHttp_CIHttpBufferContentFactoryVtbl buffer_factory_create_table = {WINRT_INSPECTABLE,
+	(void *)buffer_factory_create, (void *)buffer_factory_create_offset};
+static const struct winrt_entry buffer_factory_entries[] = {
+	WINRT_ENTRY(struct buffer_content_factory, activation, IID_IActivationFactory),
+	WINRT_ENTRY(struct buffer_content_factory, create, IID___x_ABI_CWindows_CWeb_CHttp_CIHttpBufferContentFactory), WINRT_END};
+static const struct winrt_class buffer_factory_kind = {L"Windows.Web.Http.HttpBufferContent", buffer_factory_entries, NULL};
+
+HRESULT content_buffer_factory(REFIID iid, void **out)
+{
+	struct buffer_content_factory *self = winrt_new(&buffer_factory_kind, sizeof(*self), NULL);
+	if (!self)
+		return E_OUTOFMEMORY;
+	self->activation.table = &buffer_factory_activation_table;
+	self->create.table = &buffer_factory_create_table;
+	const HRESULT result = winrt_query(&self->activation, iid, out);
+	winrt_release(&self->activation);
+	return result;
 }
 
 HRESULT content_bytes(http_content *content, BYTE **bytes, UINT32 *length)

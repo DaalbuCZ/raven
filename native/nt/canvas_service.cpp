@@ -4,8 +4,12 @@
 #include "graphics/canvas.h"
 #endif
 
+#include <cstdio>
 #include <cstring>
+#include <map>
 #include <memory>
+#include <mutex>
+#include <vector>
 
 namespace raven {
 
@@ -178,8 +182,103 @@ void register_canvas_service(ApiRegistry &registry, KernelContext &)
 
 #else
 
-void register_canvas_service(ApiRegistry &, KernelContext &)
+// Keep D2D surfaces available in builds without the optional Skia rasterizer. This is enough for
+// callers to allocate, inspect, and transfer surface pixels; drawing commands are accepted but
+// leave the transparent surface unchanged.
+void register_canvas_service(ApiRegistry &registry, KernelContext &)
 {
+	struct Surface { uint32_t width, height; std::vector<uint8_t> pixels; };
+	static std::map<uint32_t, Surface> surfaces;
+	static std::mutex surfaces_mutex;
+	static uint32_t next_surface = 1;
+	static unsigned long dropped_draws = 0;
+	registry.add("RavenCanvasCreate", 2, [](ApiCall &call) {
+		const uint32_t width = call.u32(0), height = call.u32(1);
+		if (!width || !height || uint64_t(width) * height > (256ull << 20) / 4) {
+			call.ret(0);
+			return;
+		}
+		try {
+			std::lock_guard lock(surfaces_mutex);
+			uint32_t id = next_surface++;
+			if (!id) id = next_surface++;
+			auto [entry, inserted] = surfaces.try_emplace(id);
+			if (!inserted) {
+				call.ret(0);
+				return;
+			}
+			entry->second.width = width;
+			entry->second.height = height;
+			entry->second.pixels.assign(size_t(width) * height * 4, 0);
+			call.ret(id);
+		} catch (const std::bad_alloc &) {
+			call.ret(0);
+		}
+	});
+	registry.add("RavenCanvasDestroy", 1, [](ApiCall &call) {
+		std::lock_guard lock(surfaces_mutex);
+		surfaces.erase(call.u32(0));
+	});
+	registry.add("RavenCanvasSize", 2, [](ApiCall &call) {
+		std::lock_guard lock(surfaces_mutex);
+		const auto found = surfaces.find(call.u32(0));
+		if (found == surfaces.end()) {
+			call.ret(0);
+			return;
+		}
+		if (call[1]) {
+			call.store<uint32_t>(call[1], found->second.width);
+			call.store<uint32_t>(call[1] + 4, found->second.height);
+		}
+		call.ret(1);
+	});
+	registry.add("RavenCanvasBounds", 2, [](ApiCall &call) { (void)call; call.ret(0); });
+	registry.add("RavenCanvasChanged", 3, [](ApiCall &call) { (void)call; call.ret(0); });
+	registry.add("RavenCanvasPixels", 8, [](ApiCall &call) {
+		const uint32_t width = call.u32(3), height = call.u32(4), pitch = call.u32(6);
+		const int32_t x = call.i32(1), y = call.i32(2);
+		if (!width || !height || !call[5] || pitch < uint64_t(width) * 4 || x < 0 || y < 0 ||
+			uint64_t(pitch) * height > (512ull << 20)) {
+			call.ret(0);
+			return;
+		}
+		const size_t bytes = size_t(pitch) * (height - 1) + size_t(width) * 4;
+		try {
+			std::lock_guard lock(surfaces_mutex);
+			const auto found = surfaces.find(call.u32(0));
+			if (found == surfaces.end() || uint64_t(x) + width > found->second.width ||
+				uint64_t(y) + height > found->second.height) {
+				call.ret(0);
+				return;
+			}
+			const bool write = call.u32(7) != 0;
+			if (write) {
+				const auto source = call.read(call[5], bytes);
+				for (uint32_t row = 0; row < height; ++row)
+					std::memcpy(found->second.pixels.data() + (size_t(y + row) * found->second.width + x) * 4,
+						source.data() + size_t(row) * pitch, size_t(width) * 4);
+			} else {
+				std::vector<uint8_t> buffer(bytes, 0);
+				for (uint32_t row = 0; row < height; ++row)
+					std::memcpy(buffer.data() + size_t(row) * pitch,
+						found->second.pixels.data() + (size_t(y + row) * found->second.width + x) * 4, size_t(width) * 4);
+				call.write(call[5], buffer);
+			}
+			call.ret(1);
+		} catch (const std::bad_alloc &) {
+			call.ret(0);
+		}
+	});
+	registry.add("RavenCanvasDraw", 4, [](ApiCall &call) {
+		if (++dropped_draws <= 20 || dropped_draws % 1000 == 0)
+			std::fprintf(stderr, "raven: canvas draw skipped without Skia (%lu so far)\n", dropped_draws);
+		call.ret(1);
+	});
+	registry.add("RavenCanvasBatch", 2, [](ApiCall &call) {
+		if (++dropped_draws <= 20 || dropped_draws % 1000 == 0)
+			std::fprintf(stderr, "raven: canvas batch skipped without Skia (%lu so far)\n", dropped_draws);
+		call.ret(0);
+	});
 }
 
 #endif

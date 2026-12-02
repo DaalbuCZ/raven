@@ -28,6 +28,7 @@
 #include <winstring.h>
 #include <activation.h>
 #include <iphlpapi.h>
+#include <psapi.h>
 
 #define ALLOC(size) HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (size))
 #define FREE(block) HeapFree(GetProcessHeap(), 0, (block))
@@ -39,6 +40,8 @@ static LONG objects, tokens;
 static const IID iid_unknown = {0x00000000, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
 static const IID iid_inspectable = {0xaf86e2e0, 0xb12d, 0x4c6a, {0x9c, 0x5a, 0xd7, 0xaa, 0x65, 0x10, 0x1e, 0x90}};
 static const IID iid_agile = {0x94ea2b94, 0xe9cc, 0x49e0, {0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}};
+static const IID iid_reference_tracker = {0x11d3b13a, 0x180e, 0x4789, {0xa8, 0xbe, 0x77, 0x12, 0x88, 0x28, 0x93, 0xe6}};
+static const IID iid_reference_tracker_manager = {0x3cf184b4, 0x7ccb, 0x4dda, {0x84, 0x55, 0x7e, 0x6c, 0xe9, 0x9a, 0x32, 0x98}};
 static const IID iid_factory = {0x00000035, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
 static const IID iid_async_info = {0x00000036, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
 static const IID iid_language = {0xea79a752, 0xf7c2, 0x4265, {0xb1, 0xbd, 0xc4, 0xde, 0xc4, 0xe4, 0xf0, 0x80}};
@@ -51,6 +54,10 @@ static const IID iid_shared_mode = {0x893df40e, 0xcad6, 0x4d50, {0x8c, 0x49, 0x6
 static const IID iid_shared_mode2 = {0x608988a4, 0xccf1, 0x4ee8, {0xa5, 0xe2, 0xfd, 0x6a, 0x1d, 0x0c, 0xfa, 0xc8}};
 static const IID iid_analytics_info = {0x1d5ee066, 0x188d, 0x5ba9, {0x43, 0x87, 0xac, 0xae, 0xb0, 0xe7, 0xe3, 0x05}};
 static const IID iid_analytics_version = {0x926130b8, 0x9955, 0x4c74, {0xbd, 0xc1, 0x7c, 0xd0, 0xde, 0xcf, 0x9b, 0x03}};
+static const IID iid_memory_manager_statics = {0x5c6c279c, 0xd7ca, 0x4779, {0x91, 0x88, 0x40, 0x57, 0x21, 0x9c, 0xe6, 0x4c}};
+static const IID iid_memory_manager_statics2 = {0x6eee351f, 0x6d62, 0x423f, {0x94, 0x79, 0xb0, 0x1f, 0x9c, 0x9f, 0x76, 0x69}};
+static const IID iid_memory_manager_statics3 = {0x149b59ce, 0x92ad, 0x4e35, {0x89, 0xeb, 0x50, 0xdf, 0xb4, 0xc0, 0xd9, 0x1c}};
+static const IID iid_memory_manager_statics4 = {0xc5a94828, 0xe84e, 0x4886, {0x8a, 0x0d, 0x44, 0xb3, 0x19, 0x0e, 0x3b, 0x72}};
 static const IID iid_network_information = {0x5074f851, 0x950d, 0x4165, {0x9c, 0x15, 0x36, 0x56, 0x19, 0x48, 0x1e, 0xea}};
 static const IID iid_network_information2 = {0x459ced14, 0x2832, 0x49b6, {0xba, 0x6e, 0xe2, 0x65, 0xf0, 0x47, 0x86, 0xa8}};
 static const IID iid_connection_profile = {0x71ba143c, 0x598e, 0x49d0, {0x84, 0xeb, 0x8f, 0xeb, 0xae, 0xdc, 0xc1, 0x95}};
@@ -152,6 +159,27 @@ struct face_iid {
 };
 
 struct object;
+static HRESULT WINAPI object_query(void *iface, REFIID iid, void **out);
+
+struct tracker_vtbl {
+	HRESULT (STDMETHODCALLTYPE *QueryInterface)(void *iface, REFIID iid, void **out);
+	ULONG (STDMETHODCALLTYPE *AddRef)(void *iface);
+	ULONG (STDMETHODCALLTYPE *Release)(void *iface);
+	HRESULT (STDMETHODCALLTYPE *ConnectFromTrackerSource)(void *iface);
+	HRESULT (STDMETHODCALLTYPE *DisconnectFromTrackerSource)(void *iface);
+	HRESULT (STDMETHODCALLTYPE *FindTrackerTargets)(void *iface, void *callback);
+	HRESULT (STDMETHODCALLTYPE *GetReferenceTrackerManager)(void *iface, void **out);
+	HRESULT (STDMETHODCALLTYPE *AddRefFromTrackerSource)(void *iface);
+	HRESULT (STDMETHODCALLTYPE *ReleaseFromTrackerSource)(void *iface);
+	HRESULT (STDMETHODCALLTYPE *PegFromTrackerSource)(void *iface);
+};
+
+struct tracker_part {
+	const struct tracker_vtbl *lpVtbl;
+	LONG connected;
+	LONG tracker_refs;
+	boolean pegged;
+};
 
 struct kind {
 	const char *name;
@@ -166,7 +194,30 @@ struct object {
 	const void *const *faces[FACES];
 	const struct kind *kind;
 	LONG refs;
+	struct tracker_part tracker;
 };
+
+struct tracker_manager_vtbl {
+	HRESULT (STDMETHODCALLTYPE *QueryInterface)(void *iface, REFIID iid, void **out);
+	ULONG (STDMETHODCALLTYPE *AddRef)(void *iface);
+	ULONG (STDMETHODCALLTYPE *Release)(void *iface);
+	HRESULT (STDMETHODCALLTYPE *ReferenceTrackingStarted)(void *iface);
+	HRESULT (STDMETHODCALLTYPE *FindTrackerTargetsCompleted)(void *iface, boolean failed);
+	HRESULT (STDMETHODCALLTYPE *ReferenceTrackingCompleted)(void *iface);
+	HRESULT (STDMETHODCALLTYPE *SetReferenceTrackerHost)(void *iface, void *host);
+};
+
+struct tracker_manager {
+	const struct tracker_manager_vtbl *lpVtbl;
+	LONG refs;
+	void *host;
+	LONG rounds;
+	LONG completed;
+	boolean active;
+};
+
+static const struct tracker_vtbl twinapi_tracker_table;
+static struct tracker_manager twinapi_tracker_manager;
 
 #define TABLE(name, place, ...) \
 	static const struct { \
@@ -181,6 +232,145 @@ static struct object *owner(void *iface)
 }
 
 static BOOL same(REFIID left, REFIID right) { return !memcmp(left, right, sizeof(IID)); }
+
+static struct object *tracker_owner(void *iface)
+{
+	return (struct object *)((BYTE *)iface - offsetof(struct object, tracker));
+}
+
+static HRESULT WINAPI tracker_query(void *iface, REFIID iid, void **out)
+{
+	if (!out)
+		return E_POINTER;
+	return object_query(&tracker_owner(iface)->faces[0], iid, out);
+}
+
+static ULONG WINAPI tracker_addref(void *iface)
+{
+	return IUnknown_AddRef((IUnknown *)&tracker_owner(iface)->faces[0]);
+}
+
+static ULONG WINAPI tracker_release(void *iface)
+{
+	return IUnknown_Release((IUnknown *)&tracker_owner(iface)->faces[0]);
+}
+
+static HRESULT WINAPI tracker_connect(void *iface)
+{
+	InterlockedIncrement(&((struct tracker_part *)iface)->connected);
+	return S_OK;
+}
+
+static HRESULT WINAPI tracker_disconnect(void *iface)
+{
+	struct tracker_part *self = iface;
+	if (self->connected)
+		InterlockedDecrement(&self->connected);
+	return S_OK;
+}
+
+static HRESULT WINAPI tracker_find_targets(void *iface, void *callback)
+{
+	(void)iface;
+	(void)callback;
+	return S_OK;
+}
+
+static HRESULT WINAPI manager_query(void *iface, REFIID iid, void **out)
+{
+	if (!out)
+		return E_POINTER;
+	*out = NULL;
+	if (!same(iid, &iid_unknown) && !same(iid, &iid_inspectable) && !same(iid, &iid_agile) &&
+		!same(iid, &iid_reference_tracker_manager))
+		return E_NOINTERFACE;
+	InterlockedIncrement(&((struct tracker_manager *)iface)->refs);
+	*out = iface;
+	return S_OK;
+}
+
+static ULONG WINAPI manager_addref(void *iface)
+{
+	return (ULONG)InterlockedIncrement(&((struct tracker_manager *)iface)->refs);
+}
+
+static ULONG WINAPI manager_release(void *iface)
+{
+	return (ULONG)InterlockedDecrement(&((struct tracker_manager *)iface)->refs);
+}
+
+static HRESULT WINAPI manager_started(void *iface)
+{
+	struct tracker_manager *self = iface;
+	InterlockedIncrement(&self->rounds);
+	self->active = TRUE;
+	return S_OK;
+}
+
+static HRESULT WINAPI manager_targets_completed(void *iface, boolean failed)
+{
+	struct tracker_manager *self = iface;
+	(void)failed;
+	InterlockedIncrement(&self->completed);
+	self->active = FALSE;
+	return S_OK;
+}
+
+static HRESULT WINAPI manager_completed(void *iface)
+{
+	((struct tracker_manager *)iface)->active = FALSE;
+	return S_OK;
+}
+
+static HRESULT WINAPI manager_set_host(void *iface, void *host)
+{
+	struct tracker_manager *self = iface;
+	if (host)
+		IUnknown_AddRef((IUnknown *)host);
+	if (self->host)
+		IUnknown_Release((IUnknown *)self->host);
+	self->host = host;
+	return S_OK;
+}
+
+static HRESULT WINAPI tracker_get_manager(void *iface, void **out)
+{
+	(void)iface;
+	if (!out)
+		return E_POINTER;
+	InterlockedIncrement(&twinapi_tracker_manager.refs);
+	*out = &twinapi_tracker_manager;
+	return S_OK;
+}
+
+static HRESULT WINAPI tracker_addref_from_source(void *iface)
+{
+	InterlockedIncrement(&((struct tracker_part *)iface)->tracker_refs);
+	return S_OK;
+}
+
+static HRESULT WINAPI tracker_release_from_source(void *iface)
+{
+	struct tracker_part *self = iface;
+	if (self->tracker_refs)
+		InterlockedDecrement(&self->tracker_refs);
+	return S_OK;
+}
+
+static HRESULT WINAPI tracker_peg(void *iface)
+{
+	((struct tracker_part *)iface)->pegged = TRUE;
+	return S_OK;
+}
+
+static const struct tracker_vtbl twinapi_tracker_table = {
+	tracker_query, tracker_addref, tracker_release, tracker_connect, tracker_disconnect, tracker_find_targets,
+	tracker_get_manager, tracker_addref_from_source, tracker_release_from_source, tracker_peg};
+
+static const struct tracker_manager_vtbl twinapi_tracker_manager_table = {
+	manager_query, manager_addref, manager_release, manager_started, manager_targets_completed, manager_completed, manager_set_host};
+
+static struct tracker_manager twinapi_tracker_manager = {&twinapi_tracker_manager_table, 1, NULL, 0, 0, FALSE};
 
 static void trace_iid(const struct object *self, REFIID iid)
 {
@@ -212,7 +402,10 @@ static HRESULT WINAPI object_query(void *iface, REFIID iid, void **out)
 	if (!out)
 		return E_POINTER;
 	*out = NULL;
-	if (same(iid, &iid_unknown) || same(iid, &iid_inspectable) || same(iid, &iid_agile))
+	if (same(iid, &iid_reference_tracker)) {
+		self->tracker.lpVtbl = &twinapi_tracker_table;
+		*out = &self->tracker;
+	} else if (same(iid, &iid_unknown) || same(iid, &iid_inspectable) || same(iid, &iid_agile))
 		*out = &self->faces[0];
 	for (const struct face_iid *entry = self->kind->iids; !*out && entry->iid; ++entry)
 		if (same(iid, entry->iid))
@@ -1159,6 +1352,85 @@ static const struct face_iid analytics_iids[] = {{&iid_factory, 0}, {&iid_analyt
 static const struct kind analytics_kind = {"AnalyticsInfo", L"Windows.System.Profile.AnalyticsInfo", analytics_iids, NULL};
 static struct object analytics_info = {{analytics_factory_table.slots, analytics_statics_table.slots}, &analytics_kind, 1};
 
+/* Windows.System.MemoryManager: report the process's committed private bytes, with a conservative process budget derived from
+ * available physical memory. The ABI and enum values come from Windows.System.winmd. */
+static HRESULT WINAPI memory_usage(void *iface, UINT64 *out)
+{
+	if (!out) return E_POINTER;
+	*out = 0;
+	PROCESS_MEMORY_COUNTERS_EX counters = {sizeof counters};
+	HMODULE psapi = GetModuleHandleW(L"psapi.dll");
+	if (!psapi) psapi = LoadLibraryW(L"psapi.dll");
+	BOOL (WINAPI *get_counters)(HANDLE, PPROCESS_MEMORY_COUNTERS, DWORD) = psapi ?
+		(BOOL (WINAPI *)(HANDLE, PPROCESS_MEMORY_COUNTERS, DWORD))GetProcAddress(psapi, "GetProcessMemoryInfo") : NULL;
+	if (get_counters && get_counters(GetCurrentProcess(), (PPROCESS_MEMORY_COUNTERS)&counters, sizeof counters))
+		*out = counters.PrivateUsage;
+	return S_OK;
+}
+
+static UINT64 memory_limit(void)
+{
+	MEMORYSTATUSEX status = {sizeof status};
+	return GlobalMemoryStatusEx(&status) ? status.ullTotalPhys * 3 / 4 : 512ULL * 1024 * 1024;
+}
+
+static HRESULT WINAPI memory_usage_limit(void *iface, UINT64 *out)
+{
+	if (!out) return E_POINTER;
+	*out = memory_limit();
+	return S_OK;
+}
+
+static HRESULT WINAPI memory_usage_level(void *iface, INT32 *out)
+{
+	UINT64 usage = 0, limit = memory_limit();
+	if (!out) return E_POINTER;
+	memory_usage(iface, &usage);
+	*out = usage * 10 >= limit * 8 ? 2 : usage * 2 >= limit ? 1 : 0;
+	return S_OK;
+}
+
+static HRESULT WINAPI memory_app_report(void *iface, void **out)
+{
+	(void)iface; (void)out;
+	return missing("GetAppMemoryReport");
+}
+
+static HRESULT WINAPI memory_process_report(void *iface, void **out)
+{
+	(void)iface; (void)out;
+	return missing("GetProcessMemoryReport");
+}
+
+static HRESULT WINAPI memory_try_set_limit(void *iface, UINT64 value, BOOLEAN *accepted)
+{
+	if (!accepted) return E_POINTER;
+	*accepted = FALSE;
+	return S_OK;
+}
+
+static HRESULT WINAPI memory_expected_limit(void *iface, UINT64 *out)
+{
+	if (!out) return E_POINTER;
+	*out = memory_limit();
+	return S_OK;
+}
+
+static HRESULT WINAPI memory_event_add(void *iface, void *handler, INT64 *out) { return event_add(iface, handler, out); }
+static HRESULT WINAPI memory_event_remove(void *iface, INT64 token) { return event_remove(iface, token); }
+TABLE(memory_factory_table, 0, FACTORY);
+TABLE(memory_statics_table, 1, INSPECTABLE, (const void *)memory_usage, (const void *)memory_usage_limit, (const void *)memory_usage_level,
+	(const void *)memory_event_add, (const void *)memory_event_remove, (const void *)memory_event_add, (const void *)memory_event_remove,
+	(const void *)memory_event_add, (const void *)memory_event_remove);
+TABLE(memory_statics2_table, 2, INSPECTABLE, (const void *)memory_app_report, (const void *)memory_process_report);
+TABLE(memory_statics3_table, 3, INSPECTABLE, (const void *)memory_try_set_limit);
+TABLE(memory_statics4_table, 4, INSPECTABLE, (const void *)memory_expected_limit);
+static const struct face_iid memory_iids[] = {{&iid_factory, 0}, {&iid_memory_manager_statics, 1}, {&iid_memory_manager_statics2, 2},
+	{&iid_memory_manager_statics3, 3}, {&iid_memory_manager_statics4, 4}, {NULL, 0}};
+static const struct kind memory_kind = {"MemoryManager", L"Windows.System.MemoryManager", memory_iids, NULL};
+static struct object memory_manager = {{memory_factory_table.slots, memory_statics_table.slots, memory_statics2_table.slots,
+	memory_statics3_table.slots, memory_statics4_table.slots}, &memory_kind, 1};
+
 /* Windows.Networking.Connectivity: the computer is connected when it has an IPv4 address beyond loopback. */
 static BOOL connected(void)
 {
@@ -1745,7 +2017,7 @@ static const struct face_iid api_iids[] = {{&iid_factory, 0}, {&iid_api_informat
 static const struct kind api_kind = {"ApiInformation", L"Windows.Foundation.Metadata.ApiInformation", api_iids, NULL};
 static struct object api_information = {{api_factory_table.slots, api_statics_table.slots}, &api_kind, 1};
 
-static struct object *const classes[] = {&language_factory, &retail_info, &shared_mode, &analytics_info, &network_information, &online_id, &ticket_request_factory, &web_core,
+static struct object *const classes[] = {&language_factory, &retail_info, &shared_mode, &analytics_info, &memory_manager, &network_information, &online_id, &ticket_request_factory, &web_core,
 	&core_application, &api_information};
 
 __declspec(dllexport) HRESULT WINAPI DllGetActivationFactory(HSTRING name, IActivationFactory **out)

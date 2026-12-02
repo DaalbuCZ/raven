@@ -1,6 +1,7 @@
 #include "hlsl_parser.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <stdexcept>
@@ -432,6 +433,28 @@ private:
 		return structure;
 	}
 
+	bool standalone_structure_definition() const
+	{
+		if (!is("struct") && !is("class") && !is("interface"))
+			return false;
+		size_t open = at;
+		while (open < tokens.size() && tokens[open].text != "{") {
+			if (tokens[open].text == ";" || tokens[open].text == "}")
+				return false;
+			++open;
+		}
+		if (open == tokens.size())
+			return false;
+		size_t depth = 1;
+		for (size_t close = open + 1; close < tokens.size(); ++close) {
+			if (tokens[close].text == "{")
+				++depth;
+			else if (tokens[close].text == "}" && !--depth)
+				return close + 1 < tokens.size() && tokens[close + 1].text == ";";
+		}
+		return false;
+	}
+
 	std::vector<std::pair<std::string, std::vector<std::string>>> attributes()
 	{
 		std::vector<std::pair<std::string, std::vector<std::string>>> list;
@@ -564,6 +587,13 @@ private:
 			annotations(semantic, &register_class, &buffer.register_index, nullptr, &buffer.register_space);
 			expect("{");
 			while (!accept("}")) {
+				// ANGLE declares helper structures inside cbuffers before declaring their instances. They define a
+				// reusable type and occupy no cbuffer slot on their own.
+				if (standalone_structure_definition()) {
+					structure_definition();
+					expect(";");
+					continue;
+				}
 				auto members = declaration_list();
 				for (auto &member : members)
 					buffer.members.push_back(std::move(member));
@@ -1192,6 +1222,24 @@ Parsed parse(const std::vector<Token> &tokens, std::string_view name)
 		parser.run();
 	} catch (const ParseError &error) {
 		parsed.errors = std::string(name) + "(" + std::to_string(error.line) + "): error: " + error.what() + "\n";
+		if (std::getenv("RAVEN_TRACE_SHADER_FAILURES")) {
+			parsed.errors += "source tokens near failure:\n";
+			uint32_t line = 0;
+			for (const auto &token : tokens) {
+				if (token.line + 10 < error.line || token.line > error.line + 10)
+					continue;
+				if (line != token.line) {
+					if (line)
+						parsed.errors += "\n";
+					line = token.line;
+					parsed.errors += "  " + std::to_string(line) + ": ";
+				} else {
+					parsed.errors += " ";
+				}
+				parsed.errors += token.text;
+			}
+			parsed.errors += "\n";
+		}
 		parsed.failed = true;
 	} catch (const std::exception &error) {
 		parsed.errors = std::string(name) + ": error: " + error.what() + "\n";

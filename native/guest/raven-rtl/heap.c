@@ -92,6 +92,9 @@ static unsigned bin_of(SIZE_T units)
 	return index < BIN_COUNT ? index : BIN_COUNT - 1;
 }
 
+static segment *segment_of(heap *owner, const void *address);
+static void quarantine_bin(heap *owner, unsigned bin, chunk *preserve);
+
 static void bin_insert(heap *owner, chunk *block)
 {
 	unsigned bin = bin_of(block->units);
@@ -103,14 +106,45 @@ static void bin_insert(heap *owner, chunk *block)
 	owner->bin_bits[bin / 64] |= 1ull << (bin % 64);
 }
 
-static void bin_remove(heap *owner, chunk *block)
+/* A damaged entry cannot safely be unlinked through its saved neighbours. Discarding this bin leaks only its free chunks;
+ * later allocations can use another bin or grow the heap instead of writing through a corrupt link. */
+static void bin_discard(heap *owner, unsigned bin, chunk *preserve)
+{
+	free_links *head = &owner->bins[bin];
+	quarantine_bin(owner, bin, preserve);
+	head->next = head->previous = head;
+	owner->bin_bits[bin / 64] &= ~(1ull << (bin % 64));
+}
+
+static int bin_neighbor_valid(heap *owner, unsigned bin, free_links *neighbor)
+{
+	return neighbor == &owner->bins[bin] || segment_of(owner, neighbor) != NULL;
+}
+
+static int bin_links_valid(heap *owner, unsigned bin, free_links *links)
+{
+	if (!links || !bin_neighbor_valid(owner, bin, links->previous) || !bin_neighbor_valid(owner, bin, links->next))
+		return FALSE;
+	return links->previous->next == links && links->next->previous == links;
+}
+
+static BOOLEAN bin_remove_from(heap *owner, chunk *block, unsigned bin, chunk *preserve)
 {
 	free_links *links = (free_links *)(block + 1);
+	if (!bin_links_valid(owner, bin, links)) {
+		bin_discard(owner, bin, preserve);
+		return FALSE;
+	}
 	links->previous->next = links->next;
 	links->next->previous = links->previous;
-	unsigned bin = bin_of(block->units);
 	if (owner->bins[bin].next == &owner->bins[bin])
 		owner->bin_bits[bin / 64] &= ~(1ull << (bin % 64));
+	return TRUE;
+}
+
+static BOOLEAN bin_remove(heap *owner, chunk *block, chunk *preserve)
+{
+	return bin_remove_from(owner, block, bin_of(block->units), preserve);
 }
 
 static chunk *next_chunk(chunk *block)
@@ -125,6 +159,26 @@ static segment *segment_of(heap *owner, const void *address)
 			return item;
 	}
 	return NULL;
+}
+
+/* A discarded bin is no longer a source of reusable chunks. Mark its surviving chunk headers busy too, so trimming and
+ * coalescing cannot mistake a leaked free block for a block still linked in a bin. Walk each segment from its known base and
+ * stop at the first header that cannot describe a chunk wholly inside the committed portion of that segment. */
+static void quarantine_bin(heap *owner, unsigned bin, chunk *preserve)
+{
+	for (segment *item = owner->segments; item; item = item->next) {
+		PUCHAR cursor = item->base;
+		while (cursor <= item->top && (SIZE_T)(item->top - cursor) >= sizeof(chunk)) {
+			chunk *block = (chunk *)cursor;
+			SIZE_T remaining_units = (SIZE_T)(item->top - cursor) / UNIT;
+			if (block->units < MIN_UNITS || block->units > remaining_units ||
+				(block->state != state_free && block->state != state_busy))
+				break;
+			if (block != preserve && block->state == state_free && bin_of(block->units) == bin)
+				block->state = state_busy;
+			cursor += (SIZE_T)block->units * UNIT;
+		}
+	}
 }
 
 static chunk *chunk_of(heap *owner, void *block)
@@ -233,8 +287,8 @@ static void trim_chunk(heap *owner, segment *item, chunk *block, SIZE_T units)
 	block->units = (ULONG)units;
 	chunk *after = next_chunk(rest);
 	if ((PUCHAR)after < item->top && after->state == state_free) {
-		bin_remove(owner, after);
-		rest->units += after->units;
+		if (bin_remove(owner, after, rest))
+			rest->units += after->units;
 	}
 	note_size(item, rest);
 	bin_insert(owner, rest);
@@ -246,25 +300,48 @@ static chunk *take_from_bins(heap *owner, SIZE_T units)
 	/* The bin a size falls in can also hold smaller chunks once sizes stop being exact: only the first few are looked at, then larger bins. */
 	if (bin >= EXACT_BINS) {
 		unsigned looked = 0;
-		for (free_links *links = owner->bins[bin].next; links != &owner->bins[bin] && looked < 16; links = links->next, looked++) {
+		free_links *links = owner->bins[bin].next;
+		while (links != &owner->bins[bin] && looked < 16) {
+			free_links *next = links->next;
 			chunk *block = (chunk *)links - 1;
+			if (!segment_of(owner, block) || block->state != state_free || bin_of(block->units) != bin ||
+				!bin_links_valid(owner, bin, links)) {
+				bin_discard(owner, bin, NULL);
+				break;
+			}
 			if (block->units >= units) {
-				bin_remove(owner, block);
+				bin_remove_from(owner, block, bin, NULL);
 				return block;
 			}
+			links = next;
+			looked++;
 		}
+		if (owner->bins[bin].next == &owner->bins[bin])
+			owner->bin_bits[bin / 64] &= ~(1ull << (bin % 64));
 		bin++;
 	}
 	for (unsigned word = bin / 64; word < BIN_COUNT / 64; word++) {
-		ULONG64 bits = owner->bin_bits[word];
-		if (word == bin / 64)
-			bits &= ~0ull << (bin % 64);
-		if (!bits)
-			continue;
-		unsigned found = word * 64 + (unsigned)__builtin_ctzll(bits);
-		chunk *block = (chunk *)owner->bins[found].next - 1;
-		bin_remove(owner, block);
-		return block;
+		for (;;) {
+			ULONG64 bits = owner->bin_bits[word];
+			if (word == bin / 64)
+				bits &= ~0ull << (bin % 64);
+			if (!bits)
+				break;
+			unsigned found = word * 64 + (unsigned)__builtin_ctzll(bits);
+			free_links *head = &owner->bins[found];
+			if (head->next == head || head->previous == head) {
+				owner->bin_bits[word] &= ~(1ull << (found % 64));
+				continue;
+			}
+			chunk *block = (chunk *)head->next - 1;
+			if (!segment_of(owner, block) || block->state != state_free || bin_of(block->units) != found ||
+				!bin_links_valid(owner, found, head->next)) {
+				bin_discard(owner, found, NULL);
+				continue;
+			}
+			bin_remove_from(owner, block, found, NULL);
+			return block;
+		}
 	}
 	return NULL;
 }
@@ -337,17 +414,17 @@ static void free_small(heap *owner, chunk *block)
 	block->slack = 0;
 	if ((PUCHAR)block > item->base) {
 		chunk *before = block - block->previous_units;
-		if (before->state == state_free) {
-			bin_remove(owner, before);
+		if (before->state == state_free && bin_remove(owner, before, block)) {
 			before->units += block->units;
 			block = before;
 		}
 	}
 	chunk *after = next_chunk(block);
 	if ((PUCHAR)after < item->top && after->state == state_free) {
-		bin_remove(owner, after);
-		block->units += after->units;
-		after = next_chunk(block);
+		if (bin_remove(owner, after, block)) {
+			block->units += after->units;
+			after = next_chunk(block);
+		}
 	}
 	if ((PUCHAR)after >= item->top) {
 		/* The last chunk goes back to the top, where it can serve a block of any size. */
@@ -435,7 +512,8 @@ static BOOLEAN grow_in_place(heap *owner, segment *item, chunk *block, SIZE_T un
 	if ((PUCHAR)after < item->top && after->state == state_free) {
 		if (block->units + after->units < units)
 			return FALSE;
-		bin_remove(owner, after);
+		if (!bin_remove(owner, after, NULL))
+			return FALSE;
 		block->units += after->units;
 		note_size(item, block);
 		trim_chunk(owner, item, block, units);

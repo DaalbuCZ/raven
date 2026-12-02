@@ -1659,8 +1659,10 @@ void register_file_api(ApiRegistry &registry, KernelContext &context)
 			bytes[21] = S_ISDIR(metadata.st_mode) ? 1 : 0;
 			break;
 		case 2: {
-			// The name without its drive, as the volume knows it.
-			const auto name = file->dos_path.size() >= 2 && file->dos_path[1] == u':' ? file->dos_path.substr(2) : file->dos_path;
+			// Named pipes have no DOS drive path, but GetFileInformationByHandleEx(FileNameInfo) still reports their device name.
+			const auto pipe = std::dynamic_pointer_cast<PipeObject>(file);
+			const auto name = pipe ? std::u16string(u"\\Device\\NamedPipe\\") + pipe->name
+				: file->dos_path.size() >= 2 && file->dos_path[1] == u':' ? file->dos_path.substr(2) : file->dos_path;
 			bytes.assign(4 + name.size() * 2, 0);
 			put32(bytes, 0, uint32_t(name.size() * 2));
 			std::memcpy(bytes.data() + 4, name.data(), name.size() * 2);

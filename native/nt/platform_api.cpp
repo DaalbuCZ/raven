@@ -1269,6 +1269,17 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 	// programs built with C++/WinRT write themselves for references. A copy owns its characters in the same block; a reference points at
 	// the caller's.
 	const auto make_hstring = [&context](ApiCall &call, uint64_t source, uint32_t length, uint64_t out) -> uint32_t {
+		static std::atomic<uint32_t> traced{0};
+		const uint32_t trace_index = traced.fetch_add(1);
+		if (std::getenv("RAVEN_TRACE_HSTRING")) {
+			if (trace_index < 100) {
+				const auto text = source && length ? to_utf8(call.wide(source, std::min<uint32_t>(length, 256))) : std::string();
+				std::fprintf(stderr, "hstring[%u] length=%u text=%s\n", trace_index + 1, length, text.c_str());
+			}
+		}
+		if (std::getenv("RAVEN_TRACE_HSTRING_STEPS") && ((trace_index >= 99 && trace_index < 512) || (trace_index >= 512 && trace_index < 540)))
+			std::fprintf(stderr, "hstring-step[%u] enter length=%u source=%llx out=%llx\n", trace_index + 1, length,
+				(unsigned long long)source, (unsigned long long)out);
 		if (!out)
 			return 0x80070057U;
 		if (!length) {
@@ -1277,6 +1288,8 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 		}
 		const size_t width = call.pointer_width(), head = 16 + width;
 		const auto block = context.allocator.allocate(head + (size_t(length) + 1) * 2, true);
+		if (std::getenv("RAVEN_TRACE_HSTRING_STEPS") && ((trace_index >= 99 && trace_index < 512) || (trace_index >= 512 && trace_index < 540)))
+			std::fprintf(stderr, "hstring-step[%u] allocated=%llx\n", trace_index + 1, (unsigned long long)block);
 		if (!block)
 			return 0x8007000eU;
 		std::vector<uint8_t> image(head + (size_t(length) + 1) * 2);
@@ -1284,12 +1297,56 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 		std::memcpy(image.data() + 4, &length, 4);
 		std::memcpy(image.data() + 16, &characters, width);
 		const auto text = call.read(source, size_t(length) * 2);
+		if (std::getenv("RAVEN_TRACE_HSTRING_STEPS") && ((trace_index >= 99 && trace_index < 512) || (trace_index >= 512 && trace_index < 540)))
+			std::fprintf(stderr, "hstring-step[%u] read=%zu\n", trace_index + 1, text.size());
 		std::memcpy(image.data() + head, text.data(), text.size());
 		call.write(block, image);
 		call.store_pointer(out, block);
 		return 0;
 	};
 	registry.add("WindowsCreateString", 3, [make_hstring](ApiCall &call) { call.ret(make_hstring(call, call[0], call.u32(1), call[2])); });
+	registry.add("WindowsPreallocateStringBuffer", 3, [&context](ApiCall &call) {
+		if (!call[1] || !call[2]) {
+			call.ret(0x80004003U);
+			return;
+		}
+		const uint32_t length = call.u32(0);
+		const size_t width = call.pointer_width(), head = 16 + width;
+		if (length > (UINT32_MAX - head) / 2 - 1) {
+			call.ret(0x80070057U);
+			return;
+		}
+		const uint64_t block = context.allocator.allocate(head + (size_t(length) + 1) * 2, true);
+		if (!block) {
+			call.ret(0x8007000eU);
+			return;
+		}
+		call.store<uint32_t>(block, 2); /* a writable, not-yet-promoted buffer */
+		call.store<uint32_t>(block + 4, length);
+		call.store_pointer(block + 16, block + head);
+		call.store_pointer(call[1], block + head);
+		call.store_pointer(call[2], block);
+		call.ret(0);
+	});
+	registry.add("WindowsPromoteStringBuffer", 2, [](ApiCall &call) {
+		if (!call[0] || !call[1]) {
+			call.ret(0x80004003U);
+			return;
+		}
+		const uint32_t flags = call.load<uint32_t>(call[0]);
+		if (flags != 2) {
+			call.ret(0x80070057U);
+			return;
+		}
+		call.store<uint32_t>(call[0], 0); /* the promoted HSTRING owns this allocation */
+		call.store_pointer(call[1], call[0]);
+		call.ret(0);
+	});
+	registry.add("WindowsDeleteStringBuffer", 1, [&context](ApiCall &call) {
+		if (call[0] && call.load<uint32_t>(call[0]) == 2)
+			context.allocator.release(call[0]);
+		call.ret(0);
+	});
 	registry.add("WindowsDuplicateString", 2, [make_hstring](ApiCall &call) {
 		if (!call[0]) {
 			if (call[1])
@@ -1342,6 +1399,20 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 	});
 	registry.add("WindowsGetStringLen", 1, [](ApiCall &call) { call.ret(call[0] ? call.load<uint32_t>(call[0] + 4) : 0); });
 	registry.add("WindowsIsStringEmpty", 1, [](ApiCall &call) { call.ret(!call[0] || !call.load<uint32_t>(call[0] + 4)); });
+	registry.add("WindowsStringHasEmbeddedNull", 2, [](ApiCall &call) {
+		if (!call[1]) { call.ret(0x80070057U); return; }
+		uint32_t embedded = 0;
+		if (call[0]) {
+			const uint32_t length = call.load<uint32_t>(call[0] + 4);
+			if (length) {
+				const auto bytes = call.read(call.load_pointer(call[0] + 16), size_t(length) * 2);
+				for (size_t at = 0; at + 1 < bytes.size(); at += 2)
+					if (!bytes[at] && !bytes[at + 1]) { embedded = 1; break; }
+			}
+		}
+		call.store<uint32_t>(call[1], embedded);
+		call.ret(0);
+	});
 	// Two strings in code unit order, a null string being the empty one.
 	registry.add("WindowsCompareStringOrdinal", 3, [](ApiCall &call) {
 		const auto text = [&](uint64_t handle) {
@@ -1361,8 +1432,23 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 		call.store<int32_t>(call[2], order < 0 ? -1 : order > 0 ? 1 : 0);
 		call.ret(0);
 	});
-	// A language exception has nowhere to go.
-	registry.add("RoOriginateLanguageException", 3, [](ApiCall &call) { call.ret(0); });
+	// A language exception has nowhere to go. When tracing exceptions, preserve the HRESULT and message: managed
+	// runtimes often report their useful failure here before raising the exception that eventually stops the process.
+	registry.add("RoOriginateLanguageException", 3, [](ApiCall &call) {
+		if (std::getenv("RAVEN_TRACE_EXCEPTIONS")) {
+			std::string message;
+			if (call[1]) {
+				const uint32_t length = std::min<uint32_t>(call.load<uint32_t>(call[1] + 4), 512);
+				const auto bytes = call.read(call.load_pointer(call[1] + 16), size_t(length) * 2);
+				for (uint32_t i = 0; i < bytes.size() / 2; ++i) {
+					const uint16_t c = uint16_t(bytes[i * 2]) | uint16_t(bytes[i * 2 + 1]) << 8;
+					message += c >= 0x20 && c < 0x7f ? char(c) : '?';
+				}
+			}
+			std::fprintf(stderr, "raven: originate language exception %08x: %s\n", call.u32(0), message.c_str());
+		}
+		call.ret(0);
+	});
 	// A type name split into the names it is made of, in the order they are written: "A`2<B, C`1<D>>" is A`2, B, C`1 and D. A generic name
 	// takes as many arguments as its arity says, and the name must be whole, or the result is RO_E_METADATA_INVALID_TYPE_FORMAT.
 	registry.add("RoParseTypeName", 3, [&context](ApiCall &call) {
@@ -1518,7 +1604,18 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 	registry.add("RoGetParameterizedTypeInstanceIID", 5, [](ApiCall &call) { call.ret(0x80004001U); });
 	// No Windows Runtime class exists here: initialization joins the thread to a COM apartment like CoInitializeEx without OLE 1.0 DDE
 	// (RO_INIT_MULTITHREADED is 1), and every activation reports that the class is not registered.
-	registry.add("RoInitialize", 1, [initialize](ApiCall &call) { initialize(call, call.u32(0) == 1 ? 4 : 6); });
+	registry.add("RoInitialize", 1, [initialize](ApiCall &call) {
+		// The first guest thread is the process entry thread. This opt-in probe lets a UI app test the effect of an STA
+		// entry thread while keeping the documented RoInitialize mapping for all threads by default.
+		static std::atomic<uint64_t> first_teb{0};
+		const uint32_t init_type = call.u32(0);
+		const uint64_t teb = call.environment.teb();
+		uint64_t unset = 0;
+		first_teb.compare_exchange_strong(unset, teb);
+		const uint32_t co_init = init_type == 1 ?
+			(std::getenv("RAVEN_FORCE_MAIN_RO_STA") && teb == first_teb.load() ? 6 : 4) : 6;
+		initialize(call, co_init);
+	});
 	registry.add("RoUninitialize", 0, uninitialize);
 	registry.add("RoGetActivationFactory", 3, [](ApiCall &call) {
 		// The traced failure says which class was asked for.
@@ -1670,6 +1767,13 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 		call.ret(1);
 	});
 	registry.add("SetErrorInfo", 2, [](ApiCall &call) { call.ret(0); });
+	// No restricted error object is set for the thread; match GetErrorInfo's empty result instead of leaving this WinRT probe unimplemented.
+	registry.add("GetRestrictedErrorInfo", 1, [](ApiCall &call) {
+		if (call[0])
+			call.store_pointer(call[0], 0);
+		call.ret(1);
+	});
+	registry.add("SetRestrictedErrorInfo", 1, [](ApiCall &call) { call.ret(0); });
 	// One NUMA node holds every processor.
 	registry.add("GetNumaHighestNodeNumber", 1, [](ApiCall &call) {
 		if (call[0])

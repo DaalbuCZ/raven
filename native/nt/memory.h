@@ -4,9 +4,11 @@
 
 #include <map>
 #include <array>
+#include <functional>
 #include <iterator>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <vector>
 
@@ -37,7 +39,7 @@ public:
 	void remove_image(uint64_t base) { std::lock_guard lock(guard); images.erase(base); }
 	void add_image(uint64_t base, uint64_t size, std::span<const std::pair<std::pair<uint64_t,uint64_t>,uint32_t>> sections);
 	bool dispatch(std::string_view name);
-	// VirtualAlloc, VirtualFree and VirtualProtect for a host thread that does not hold the turn (see NativeProcess::memory_beside):
+	// VirtualAlloc, VirtualAllocFromApp, VirtualFree and VirtualProtect for a host thread that does not hold the turn (see NativeProcess::memory_beside):
 	// what the call returns, with the last error of the host thread's own guest thread set when it fails; nothing when the call needs
 	// the turn.
 	std::optional<uint64_t> serve_alone(std::string_view name, const uint64_t *arguments);
@@ -51,6 +53,7 @@ public:
 	static constexpr size_t commit_windows = 0xa00, commit_window_count = 48, commit_log = 0xd10, commit_log_count = 32;
 	// The served block the guest shares with the runtime; read-write commits that fall in pages already open are then done by the guest.
 	void set_commit_block(uint64_t *block) { commit_block = block; }
+	void set_write_watch_pause(std::function<void()> pause) { pause_writers = std::move(pause); }
 	// Zeroes committed memory, as a block given out again must read when it was asked for zeroed.
 	void clear(uint64_t address, uint64_t size);
 
@@ -104,6 +107,8 @@ private:
 		uint64_t size;
 		uint32_t allocation_protection;
 		PageMap pages;
+		bool write_watch = false;
+		std::set<uint64_t> dirty;
 	};
 	struct Image {
 		uint64_t size;
@@ -132,6 +137,9 @@ private:
 	// turn's calls change the regions (see dispatch).
 	mutable std::recursive_mutex guard;
 	size_t window_next = 0;
+	std::function<void()> pause_writers;
+	void collect_writes();
+	bool dispatch_write_watch(std::string_view name);
 };
 
 }

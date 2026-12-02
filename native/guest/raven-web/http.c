@@ -10,6 +10,14 @@
  * operation completes; with ResponseHeadersRead it completes once the head has arrived. */
 #define INITGUID
 #include "web.h"
+
+/* Optional activation trace for diagnosing applications that stop while constructing an HttpClient. */
+static void http_trace(const char *message)
+{
+	char enabled[2];
+	if (GetEnvironmentVariableA("RAVEN_TRACE_HTTP", enabled, sizeof enabled) && enabled[0] && enabled[0] != '0')
+		OutputDebugStringA(message);
+}
 #include <urlmon.h>
 
 typedef __x_ABI_CWindows_CWeb_CHttp_CHttpCompletionOption completion_option;
@@ -718,6 +726,7 @@ static const struct winrt_class filter_kind = {L"Windows.Web.Http.Filters.HttpBa
  * proxy, six connections per server, HTTP/2 at most, cookies kept. */
 static HRESULT filter_new(void **out)
 {
+	http_trace("raven-http: filter construction entered\n");
 	struct filter *self = winrt_new(&filter_kind, sizeof(*self), NULL);
 	if (!self)
 		return E_OUTOFMEMORY;
@@ -738,6 +747,7 @@ static HRESULT filter_new(void **out)
 	}
 	self->cache->control.table = &cache_table;
 	*out = &self->filter;
+	http_trace("raven-http: filter construction completed\n");
 	return S_OK;
 }
 
@@ -991,6 +1001,7 @@ static const struct winrt_class client_kind = {L"Windows.Web.Http.HttpClient", c
 
 static HRESULT client_new(http_filter *filter, void **out)
 {
+	http_trace("raven-http: client construction entered\n");
 	struct client *self = winrt_new(&client_kind, sizeof(*self), NULL);
 	if (!self)
 		return E_OUTOFMEMORY;
@@ -998,12 +1009,15 @@ static HRESULT client_new(http_filter *filter, void **out)
 	self->closable.table = &client_closable_table;
 	self->stringable.table = &client_stringable_table;
 	HRESULT result = headers_new(HEADERS_REQUEST, &self->defaults);
+	if (SUCCEEDED(result))
+		http_trace("raven-http: client headers ready\n");
 	if (SUCCEEDED(result) && filter) {
 		filter->lpVtbl->AddRef(filter);
 		self->filter = filter;
 	} else if (SUCCEEDED(result)) {
 		void *base = NULL;
 		if (SUCCEEDED(result = filter_new(&base))) {
+			http_trace("raven-http: default filter ready\n");
 			self->filter = winrt_get(winrt_object_of(base), &IID___x_ABI_CWindows_CWeb_CHttp_CFilters_CIHttpFilter);
 			winrt_put(base);
 		}
@@ -1013,6 +1027,7 @@ static HRESULT client_new(http_filter *filter, void **out)
 		return result;
 	}
 	*out = &self->client;
+	http_trace("raven-http: client construction completed\n");
 	return S_OK;
 }
 
@@ -1126,6 +1141,8 @@ __declspec(dllexport) HRESULT WINAPI DllGetActivationFactory(HSTRING name, IActi
 	*out = NULL;
 	if (CompareStringOrdinal(text, (int)length, L"Windows.Foundation.Uri", -1, FALSE) == CSTR_EQUAL)
 		return uri_factory(&IID_IActivationFactory, (void **)out);
+	if (CompareStringOrdinal(text, (int)length, L"Windows.Web.Http.HttpBufferContent", -1, FALSE) == CSTR_EQUAL)
+		return content_buffer_factory(&IID_IActivationFactory, (void **)out);
 	if (CompareStringOrdinal(text, (int)length, L"Windows.Web.Http.Headers.HttpDateOrDeltaHeaderValue", -1, FALSE) == CSTR_EQUAL)
 		return date_or_delta_statics(&IID_IActivationFactory, (void **)out);
 	for (UINT32 index = 0; index < ARRAYSIZE(classes); ++index) {

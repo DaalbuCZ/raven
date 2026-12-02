@@ -156,6 +156,7 @@ HRESULT uri_create(const WCHAR *text, UINT32 length, uri_class **out)
 	if (!(copy = WINRT_ALLOC(((size_t)length + 1) * sizeof(WCHAR))))
 		return E_OUTOFMEMORY;
 	memcpy(copy, text, length * sizeof(WCHAR));
+	copy[length] = 0;
 	HRESULT result = CreateUri(copy, Uri_CREATE_CANONICALIZE | Uri_CREATE_NO_DECODE_EXTRA_INFO, 0, &parsed);
 	WINRT_FREE(copy);
 	if (FAILED(result))

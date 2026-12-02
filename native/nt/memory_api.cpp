@@ -348,9 +348,12 @@ void register_memory_api(ApiRegistry &registry, KernelContext &context)
 	registry.add("HeapValidate", 3, [](ApiCall &call) { call.ret(1); });
 	registry.add("HeapCompact", 2, [](ApiCall &call) { call.ret(0x10000); });
 
-	registry.add("CreateFileMappingW", 6, [&](ApiCall &call) {
+	const auto create_file_mapping = [&](ApiCall &call, bool from_app) {
 		auto mapping = std::make_shared<SectionObject>();
-		const auto name = call[5] ? call.wide(call[5], 260) : std::u16string();
+		const auto name_argument = from_app ? (call.pointer_width() == 4 ? 5U : 4U) : 5U;
+		const auto name = call[name_argument] ? call.wide(call[name_argument], 260) : std::u16string();
+		const uint64_t app_maximum = call.pointer_width() == 4
+			? uint64_t(call.u32(4)) << 32 | call.u32(3) : call[3];
 		bool existed = false;
 		if (call[0] != UINT64_MAX) {
 			mapping->file = objects.object_as<FileObject>(call[0]);
@@ -360,7 +363,7 @@ void register_memory_api(ApiRegistry &registry, KernelContext &context)
 			}
 			struct stat metadata{};
 			::fstat(mapping->file->descriptor, &metadata);
-			const uint64_t maximum = uint64_t(call.u32(3)) << 32 | call.u32(4);
+			const uint64_t maximum = from_app ? app_maximum : uint64_t(call.u32(3)) << 32 | call.u32(4);
 			mapping->size = maximum ? maximum : uint64_t(metadata.st_size);
 			// A writable section larger than its file grows the file to its size, as on Windows, so that every view maps the file itself.
 			const auto page_protection = call.u32(2) & 0xffU;
@@ -370,7 +373,7 @@ void register_memory_api(ApiRegistry &registry, KernelContext &context)
 					return;
 				}
 		} else {
-			mapping->size = uint64_t(call.u32(3)) << 32 | call.u32(4);
+			mapping->size = from_app ? app_maximum : uint64_t(call.u32(3)) << 32 | call.u32(4);
 			if (!mapping->size) {
 				call.fail(87);
 				return;
@@ -408,8 +411,10 @@ void register_memory_api(ApiRegistry &registry, KernelContext &context)
 			objects.set_inherit(made.value, true);
 		call.set_last_error(existed ? 183 : 0);
 		call.ret(made.value);
-	});
-	registry.add("OpenFileMappingW", 3, [&](ApiCall &call) {
+	};
+	registry.add("CreateFileMappingW", 6, [create_file_mapping](ApiCall &call) { create_file_mapping(call, false); });
+	registry.add("CreateFileMappingFromApp", 6, [create_file_mapping](ApiCall &call) { create_file_mapping(call, true); });
+	const auto open_file_mapping = [&](ApiCall &call) {
 		if (!call[2]) {
 			call.fail(87);
 			return;
@@ -436,7 +441,9 @@ void register_memory_api(ApiRegistry &registry, KernelContext &context)
 		// An opened section carries the rights the caller asked for.
 		objects.set_access(made.value, call.u32(0) & ~0xf0000000U ? (call.u32(0) & ~0xf0000000U) : 0xf001f);
 		call.ret(made.value);
-	});
+	};
+	registry.add("OpenFileMappingW", 3, open_file_mapping);
+	registry.add("OpenFileMappingFromApp", 3, open_file_mapping);
 	// atlthunk: a thunk is a few instructions in executable memory that call a window procedure with the window handle replaced by a
 	// value of the program's (the object behind the window). Thunks come from pages kept for them; a freed one is used again.
 	struct ThunkPool {
@@ -630,7 +637,7 @@ void register_memory_api(ApiRegistry &registry, KernelContext &context)
 	// The view goes where the caller asks when `base` is not zero: an address that is not a multiple of the allocation granularity
 	// fails with ERROR_MAPPED_ALIGNMENT and one already taken with ERROR_INVALID_ADDRESS, as on Windows. The .NET runtime places the
 	// views it writes and runs its code through within reach of its own library this way.
-	const auto map_view = [&, views_owner](ApiCall &call, uint64_t base) {
+	const auto map_view = [&, views_owner](ApiCall &call, uint64_t base, bool from_app = false) {
 		if (base & 65535) {
 			call.fail(1132);
 			return;
@@ -648,8 +655,11 @@ void register_memory_api(ApiRegistry &registry, KernelContext &context)
 				return;
 			}
 		}
-		const uint64_t offset = uint64_t(call.u32(2)) << 32 | call.u32(3);
-		const uint64_t size = call[4] ? call[4] : mapping->size - offset;
+		const uint64_t offset = from_app && call.pointer_width() != 4 ? call[2]
+			: uint64_t(call.u32(from_app ? 3 : 2)) << 32 | call.u32(from_app ? 2 : 3);
+		const auto size_argument = from_app && call.pointer_width() != 4 ? 3U : 4U;
+		const uint64_t requested_size = call[size_argument];
+		const uint64_t size = requested_size ? requested_size : mapping->size - offset;
 		if (offset > mapping->size || size > mapping->size - offset) {
 			call.fail(87);
 			return;
@@ -715,6 +725,7 @@ void register_memory_api(ApiRegistry &registry, KernelContext &context)
 		call.ret(range.address);
 	};
 	registry.add("MapViewOfFile", 5, [map_view](ApiCall &call) { map_view(call, 0); });
+	registry.add("MapViewOfFileFromApp", 5, [map_view](ApiCall &call) { map_view(call, 0, true); });
 	registry.add("MapViewOfFileEx", 6, [map_view](ApiCall &call) { map_view(call, call[5]); });
 	const auto write_back = [&](uint64_t address, ApiCall &call) {
 		const auto found = views.find(address);
