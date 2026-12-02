@@ -2705,50 +2705,61 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 										return 0;
 									}();
 								if (base && rip == base + std::stoull(where.substr(at + 1), nullptr, 16)) {
-									// RAVEN_STEP_DUMP2 names a register (rbx, rdx, ...) to dump instead of Rcx.
+									// RAVEN_STEP_DUMP2 selects a register to dump instead of Rcx.
 									uint64_t address = registers.rcx;
 									if (const char *second = std::getenv("RAVEN_STEP_DUMP2")) {
 										if (!strcmp(second, "rbx")) address = registers.rbx;
 										else if (!strcmp(second, "rdx")) address = registers.rdx;
 										else if (!strcmp(second, "r8")) address = registers.r8;
+										else if (!strcmp(second, "r9")) address = registers.r9;
 										else if (!strcmp(second, "rsi")) address = registers.rsi;
 										else if (!strcmp(second, "r14")) address = registers.r14;
 									}
 									try {
 										const auto bytes = process.read_memory(address, 0x70);
 										std::cerr << "\nraven: descriptor at " << std::hex << address << ":";
-											for (size_t i = 0; i < bytes.size(); i += 8) {
-												uint64_t value = 0;
-												std::memcpy(&value, bytes.data() + i, 8);
-												std::cerr << ' ' << value;
-												// The descriptor's strings (the signature, the type name) ride the HSTRING arena.
-												if (const auto text = describe_text(process, value); !text.empty())
-													std::cerr << " <" << text << '>';
-											}
-											std::cerr << std::dec;
-											// The arena pointers the descriptor carries (the signature, the name) — dump raw.
-											for (size_t i = 0x20; i < 0x40; i += 8) {
-												uint64_t value = 0;
-												std::memcpy(&value, bytes.data() + i, 8);
-												if (value < 0x1000000)
-													continue;
-												try {
-													const auto inner = process.read_memory(value, 48);
-													std::cerr << "\nraven:   [" << std::hex << i << "] -> " << value << ":";
-													for (size_t j = 0; j < inner.size(); j += 8) {
-														uint64_t word = 0;
-														std::memcpy(&word, inner.data() + j, 8);
-														std::cerr << ' ' << word;
-													}
-													std::cerr << std::dec;
-												} catch (const std::exception &) {
-												}
-											}
-										} catch (const std::exception &) {
+										for (size_t i = 0; i < bytes.size(); i += 8) {
+											uint64_t value = 0;
+											std::memcpy(&value, bytes.data() + i, 8);
+											std::cerr << ' ' << value;
+											if (const auto text = describe_text(process, value); !text.empty())
+												std::cerr << " <" << text << '>';
 										}
+										std::cerr << std::dec;
+										// Follow referenced data and generated code.
+										for (size_t i = 0x18; i < 0x40; i += 8) {
+											uint64_t value = 0;
+											std::memcpy(&value, bytes.data() + i, 8);
+											if (value < 0x1000000)
+												continue;
+											try {
+												const auto inner = process.read_memory(value, 0x80);
+												std::cerr << "\nraven:   [" << std::hex << i << "] -> " << value << ":";
+												for (size_t j = 0; j < inner.size(); j += 8) {
+													uint64_t word = 0;
+													std::memcpy(&word, inner.data() + j, 8);
+													std::cerr << ' ' << word;
+												}
+												std::cerr << std::dec;
+												for (size_t j = 0; j + 6 <= inner.size(); ++j) {
+													if (inner[j] != 0xff || inner[j + 1] != 0x15)
+														continue;
+													int32_t displacement = 0;
+													std::memcpy(&displacement, inner.data() + j + 2, sizeof displacement);
+													const uint64_t cell = value + j + 6 + displacement;
+													const auto target = process.read_memory(cell, sizeof(uint64_t));
+													uint64_t pointer = 0;
+													std::memcpy(&pointer, target.data(), sizeof pointer);
+													std::cerr << "\nraven: indirect call cell " << std::hex << cell << " -> " << pointer << std::dec;
+												}
+											} catch (const std::exception &) {
+											}
+										}
+									} catch (const std::exception &) {
 									}
 								}
-							}
+								}
+								}
 						}
 						std::cerr << '\n';
 					});
