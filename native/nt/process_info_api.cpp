@@ -4,6 +4,7 @@
 #include "file_objects.h"
 #include "kernel_context.h"
 #include "text.h"
+#include "unwind.h"
 
 #include <algorithm>
 #include <cstring>
@@ -688,10 +689,40 @@ void register_process_info_api(ApiRegistry &registry, KernelContext &context)
 			call.store<uint64_t>(call[2], total / 2);
 		call.ret(1);
 	});
-	registry.add("RtlCaptureStackBackTrace", 4, [](ApiCall &call) {
+	registry.add("RtlCaptureStackBackTrace", 4, [&context](ApiCall &call) {
 		if (call[3])
 			call.store<uint32_t>(call[3], 0);
-		call.ret(0);
+		if (call.pointer_width() != 8 || !call[2]) {
+			call.ret(0);
+			return;
+		}
+		try {
+			const uint32_t skip = std::min<uint32_t>(call.u32(0), 62);
+			const uint32_t requested = std::min<uint32_t>(call.u32(1), 62);
+			NativeUnwinder unwinder(call.process, context.modules);
+			auto stack = context_from_process(call.process.context());
+			// The captured context is in the ntdll API stub. Step over its trap before collecting callers.
+			unwinder.unwind_leaf(stack);
+			uint32_t collected = 0;
+			for (uint32_t frame = 0; frame < skip + requested; ++frame) {
+				const uint64_t pc = context_rip(stack);
+				if (!pc)
+					break;
+				if (frame >= skip) {
+					call.store_pointer(call[2] + uint64_t(collected) * 8, pc);
+					++collected;
+				}
+				if (const auto function = unwinder.lookup(pc))
+					unwinder.unwind(0, pc, *function, stack);
+				else
+					unwinder.unwind_leaf(stack);
+			}
+			call.ret(collected);
+		} catch (const ApiFault &) {
+			call.ret(0);
+		} catch (const std::runtime_error &) {
+			call.ret(0);
+		}
 	});
 
 	// The window station and desktop: one of each, always visible.
