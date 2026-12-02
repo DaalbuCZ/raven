@@ -1145,7 +1145,19 @@ static ULONG WINAPI action_release(async_action *iface)
 static HRESULT WINAPI action_iids(async_action *iface, ULONG *count, IID **iids)
 {
 	(void)iface;
-	return inspectable_iids(count, iids);
+	if (!count || !iids)
+		return E_POINTER;
+	*count = 0;
+	*iids = NULL;
+	/* Keep this list consistent with QueryInterface so projected consumers can discover both supported faces. */
+	IID *list = (IID *)CoTaskMemAlloc(2 * sizeof *list);
+	if (!list)
+		return E_OUTOFMEMORY;
+	list[0] = IID___x_ABI_CWindows_CFoundation_CIAsyncAction;
+	list[1] = IID_IAsyncInfo;
+	*count = 2;
+	*iids = list;
+	return S_OK;
 }
 
 static HRESULT WINAPI action_class_name(async_action *iface, HSTRING *name)
