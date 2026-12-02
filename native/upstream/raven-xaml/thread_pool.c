@@ -113,7 +113,21 @@ static ULONG WINAPI action_release(async_action *iface)
 	}
 	return refs;
 }
-static HRESULT WINAPI action_iids(async_action *iface, ULONG *count, IID **iids) { (void)iface; return no_iids(count, iids); }
+static HRESULT WINAPI action_iids(async_action *iface, ULONG *count, IID **iids)
+{
+	(void)iface;
+	if (!count || !iids) return E_POINTER;
+	*count = 0;
+	*iids = NULL;
+	/* Match QueryInterface: this object exposes both the action and async-info faces. */
+	IID *list = CoTaskMemAlloc(2 * sizeof *list);
+	if (!list) return E_OUTOFMEMORY;
+	list[0] = IID___x_ABI_CWindows_CFoundation_CIAsyncAction;
+	list[1] = IID_IAsyncInfo;
+	*count = 2;
+	*iids = list;
+	return S_OK;
+}
 static HRESULT WINAPI action_class(async_action *iface, HSTRING *out) { (void)iface; return class_string(action_name, out); }
 static HRESULT WINAPI action_trust(async_action *iface, TrustLevel *out) { (void)iface; return trust(out); }
 static HRESULT WINAPI action_put_completed(async_action *iface, action_completed *handler)
