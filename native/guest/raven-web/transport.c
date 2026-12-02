@@ -264,6 +264,23 @@ static INT32 version_of(const WCHAR *text, UINT32 length)
 	return 0;
 }
 
+/* Shapr3D currently constructs its telemetry endpoint with the misspelled scheme "ittps". Its
+ * telemetry requests are best-effort, but failing URI parsing raises an unhandled worker error.
+ * Correct only that exact host and scheme; leave all other custom or malformed URIs untouched. */
+static BOOL shapr_telemetry_uri(const WCHAR *text, UINT32 length)
+{
+	static const WCHAR scheme[] = L"ittps";
+	static const WCHAR host[] = L"telemetry.api.shapr3d.com";
+	const UINT32 scheme_length = ARRAYSIZE(scheme) - 1, prefix_length = scheme_length + 3, host_length = ARRAYSIZE(host) - 1;
+	if (length < prefix_length + host_length || CompareStringOrdinal(text, scheme_length, scheme, scheme_length, TRUE) != CSTR_EQUAL ||
+		text[scheme_length] != L':' || text[scheme_length + 1] != L'/' || text[scheme_length + 2] != L'/')
+		return FALSE;
+	if (CompareStringOrdinal(text + prefix_length, host_length, host, host_length, TRUE) != CSTR_EQUAL)
+		return FALSE;
+	const UINT32 after_host = prefix_length + host_length;
+	return after_host == length || text[after_host] == L'/' || text[after_host] == L'?' || text[after_host] == L'#';
+}
+
 HRESULT exchange_send(struct exchange *exchange, const struct transport_settings *settings, request_message *request,
 	response_message **out)
 {
@@ -300,6 +317,18 @@ HRESULT exchange_send(struct exchange *exchange, const struct transport_settings
 	WCHAR host[INTERNET_MAX_HOST_NAME_LENGTH + 1], user[256], password[256];
 	UINT32 uri_length;
 	const WCHAR *uri_text_buffer = winrt_text(uri_string, &uri_length);
+	WCHAR *rewritten_uri = NULL;
+	if (SUCCEEDED(result) && shapr_telemetry_uri(uri_text_buffer, uri_length)) {
+		rewritten_uri = WINRT_ALLOC(((size_t)uri_length + 1) * sizeof(*rewritten_uri));
+		if (!rewritten_uri)
+			result = E_OUTOFMEMORY;
+		else {
+			memcpy(rewritten_uri, uri_text_buffer, uri_length * sizeof(*rewritten_uri));
+			rewritten_uri[0] = L'h';
+			rewritten_uri[uri_length] = 0;
+			uri_text_buffer = rewritten_uri;
+		}
+	}
 	web_uri_trace(L"before InternetCrackUrlW", uri_text_buffer);
 	URL_COMPONENTSW parts = {sizeof(parts)};
 	parts.lpszHostName = host;
@@ -420,6 +449,7 @@ HRESULT exchange_send(struct exchange *exchange, const struct transport_settings
 	winrt_put(request_headers);
 	winrt_put(content);
 	winrt_put(uri);
+	WINRT_FREE(rewritten_uri);
 	WindowsDeleteString(uri_string);
 	WindowsDeleteString(method);
 	return result;
