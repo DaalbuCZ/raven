@@ -36,6 +36,14 @@ static const void *const login_vtable[] = {
 	login_query, login_addref, login_release, login_invoke
 };
 
+static LONG auto_login_started;
+
+static BOOL auto_login_enabled(void)
+{
+	WCHAR enabled[8] = {0};
+	return GetEnvironmentVariableW(L"SHAPR_AUTO_LOGIN", enabled, ARRAYSIZE(enabled)) && enabled[0] == L'1';
+}
+
 static HRESULT login_url(boolean is_signup, HSTRING *url)
 {
 	HMODULE shell = GetModuleHandleW(L"raven-shell.dll");
@@ -144,5 +152,10 @@ HRESULT raven_xaml_shapr_login_fallback(IInspectable *connector, IInspectable *b
 		raven_trace_note(connection_id == signup_connection_id ?
 			"raven-xaml: Shapr WelcomePage sign-up fallback bound\n" :
 			"raven-xaml: Shapr WelcomePage login fallback bound\n");
+	if (SUCCEEDED(result) && connection_id == signup_connection_id && auto_login_enabled() &&
+		InterlockedCompareExchange(&auto_login_started, 1, 0) == 0) {
+		const HRESULT launched = login_invoke(handler, button, NULL);
+		if (FAILED(launched)) InterlockedExchange(&auto_login_started, 0);
+	}
 	return result;
 }
