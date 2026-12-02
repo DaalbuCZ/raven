@@ -2467,8 +2467,13 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 						const auto registers=process.context().registers;
 						std::cerr << "fault: signal " << result.signal << " at " << std::hex << result.instruction << " (" << describe(result.instruction) << ")"
 							<< " address=" << result.fault_address << " rax=" << registers.rax << " rbx=" << registers.rbx
-							<< " rcx=" << registers.rcx << " rdx=" << registers.rdx << " rsp=" << registers.rsp;
-						for (const auto address : {registers.rsp, registers.rbx}) {
+							<< " rcx=" << registers.rcx << " rdx=" << registers.rdx << " r8=" << registers.r8 << " r9=" << registers.r9
+							<< " r10=" << registers.r10 << " r11=" << registers.r11 << " rsi=" << registers.rsi << " rdi=" << registers.rdi
+							<< " r12=" << registers.r12 << " r13=" << registers.r13 << " r14=" << registers.r14 << " r15=" << registers.r15
+							<< " rsp=" << registers.rsp;
+						for (const uint64_t address : {static_cast<uint64_t>(registers.rsp), static_cast<uint64_t>(registers.rbx), result.fault_address,
+							static_cast<uint64_t>(registers.rax), static_cast<uint64_t>(registers.rsi), static_cast<uint64_t>(registers.rdi),
+							static_cast<uint64_t>(registers.r14), result.fault_address >= 16 ? result.fault_address - 16 : 0}) {
 							try {
 								const auto bytes = process.read_memory(address, 64);
 								for (size_t at = 0; at < bytes.size(); at += 8) {
@@ -2477,6 +2482,42 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 									std::cerr << " [" << address + at << "]=" << value << " (" << describe(value) << ")";
 								}
 							} catch (const std::runtime_error &) {}
+						}
+						for (const uint64_t object : {static_cast<uint64_t>(registers.rcx), static_cast<uint64_t>(registers.rsi),
+							static_cast<uint64_t>(registers.rdi), static_cast<uint64_t>(registers.r14)}) {
+							try {
+				const auto object_bytes = process.read_memory(object, 0x80);
+				std::cerr << " object-bytes=" << std::hex << object;
+				for (size_t at = 0; at < object_bytes.size(); at += 8) {
+					uint64_t value = 0;
+					std::memcpy(&value, object_bytes.data() + at, sizeof(value));
+					std::cerr << " [" << object + at << "]=0x" << value;
+				}
+								const auto bytes = process.read_memory(object, sizeof(uint64_t));
+								uint64_t vtable = 0;
+								std::memcpy(&vtable, bytes.data(), sizeof(vtable));
+								std::cerr << " object=" << object << " vtable=" << vtable << " (" << describe(vtable) << ")";
+								const auto slots = process.read_memory(vtable, 16 * sizeof(uint64_t));
+								for (size_t slot = 0; slot < 16; ++slot) {
+									uint64_t value = 0;
+									std::memcpy(&value, slots.data() + slot * sizeof(value), sizeof(value));
+									std::cerr << " v[" << std::dec << slot << "]=0x" << std::hex << value << " (" << describe(value) << ")";
+								}
+							} catch (const std::runtime_error &) {}
+						}
+						if (result.fault_address == 0) {
+							try {
+								const auto parent_bytes = process.read_memory(registers.rsp + 0x30, 8);
+								uint64_t parent = 0;
+								std::memcpy(&parent, parent_bytes.data(), sizeof(parent));
+								const auto bytes = process.read_memory(parent, 64);
+								std::cerr << " parent=" << parent;
+								for (size_t at = 0; at < bytes.size(); at += 8) {
+									uint64_t value = 0;
+									std::memcpy(&value, bytes.data() + at, 8);
+									std::cerr << " [" << parent + at << "]=" << value << " (" << describe(value) << ")";
+								}
+							} catch (const std::exception &) {}
 						}
 						std::cerr << std::dec << '\n';
 					}
@@ -2544,6 +2585,37 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 				const auto code=uint32_t(process.api_arguments(1)[0]);
 				if (kernel_ptr && kernel_ptr->describe_stack)
 					std::cerr << "raven: " << api_name << '(' << code << ") from" << kernel_ptr->describe_stack() << '\n';
+				if (std::getenv("RAVEN_DUMP_EXIT_CONTEXT")) try {
+					const auto registers = process.context().registers;
+					std::cerr << "raven: exit context rip=" << std::hex << registers.rip << " rsp=" << registers.rsp
+						<< " rbp=" << registers.rbp << " rax=" << registers.rax << " rbx=" << registers.rbx
+						<< " rcx=" << registers.rcx << " rdx=" << registers.rdx << " r8=" << registers.r8
+						<< " r9=" << registers.r9 << " r10=" << registers.r10 << " r11=" << registers.r11
+						<< " rsi=" << registers.rsi << " rdi=" << registers.rdi << " r12=" << registers.r12
+						<< " r13=" << registers.r13 << " r14=" << registers.r14 << " r15=" << registers.r15 << std::dec << '\n';
+					for (const auto &[name, address] : {std::pair{"rsi", registers.rsi}, std::pair{"r14", registers.r14},
+						std::pair{"r15-4", registers.r15 - 4}}) {
+						try {
+							const auto bytes = process.read_memory(address, 0x20);
+							std::cerr << "raven: exit memory at " << name << ' ' << std::hex << address << ':';
+							for (size_t offset = 0; offset + sizeof(uint32_t) <= bytes.size(); offset += sizeof(uint32_t)) {
+								uint32_t value = 0;
+								std::memcpy(&value, bytes.data() + offset, sizeof value);
+								std::cerr << " +" << offset << '=' << value;
+							}
+							std::cerr << std::dec << '\n';
+						} catch (const std::exception &) {
+						}
+					}
+					const auto stack = process.read_memory(registers.rsp, 0x200);
+					for (size_t offset = 0; offset + sizeof(uint64_t) <= stack.size(); offset += sizeof(uint64_t)) {
+						uint64_t value = 0;
+						std::memcpy(&value, stack.data() + offset, sizeof value);
+						std::cerr << "raven: exit stack+" << std::hex << offset << " = " << value << std::dec << '\n';
+					}
+				} catch (const std::exception &error) {
+					std::cerr << "raven: exit context dump failed: " << error.what() << '\n';
+				}
 				process.abandon_call();
 				throw ProcessExit{code,result.instruction};
 			}
@@ -2617,7 +2689,7 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 							// Diagnosis aid: the register state at each stepped instruction, for decoding a failing
 							// interop round — the marshalling lookups carry the type and interface in registers.
 							const auto registers = process.context().registers;
-							std::cerr << std::hex << " @ " << rip << " | rax " << registers.rax << " rcx " << registers.rcx
+							std::cerr << std::hex << " @ " << rip << " | rax " << registers.rax << " rbx " << registers.rbx << " rcx " << registers.rcx
 								<< " rdx " << registers.rdx << " r8 " << registers.r8 << " r9 " << registers.r9
 								<< " r10 " << registers.r10 << " r11 " << registers.r11 << std::dec;
 							if (const char *dump = std::getenv("RAVEN_STEP_DUMP")) {
@@ -2639,6 +2711,8 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 										if (!strcmp(second, "rbx")) address = registers.rbx;
 										else if (!strcmp(second, "rdx")) address = registers.rdx;
 										else if (!strcmp(second, "r8")) address = registers.r8;
+										else if (!strcmp(second, "rsi")) address = registers.rsi;
+										else if (!strcmp(second, "r14")) address = registers.r14;
 									}
 									try {
 										const auto bytes = process.read_memory(address, 0x70);
@@ -3751,6 +3825,8 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 			const auto available = [&](uint64_t base, uint64_t size) { return process.memory_available(base, size); };
 			auto &module = apart ? modules.add_data(identity + "#data" + std::to_string(++data_serial), std::move(*bytes), available) :
 				modules.add(identity, std::move(*bytes), available);
+			if (std::getenv("RAVEN_TRACE_MODULE_BASES"))
+				std::cerr << "raven: image " << identity << " base=0x" << std::hex << module.loaded.base() << " size=0x" << image.image_size << std::dec << '\n';
 			if (apart)
 				apart_modules.insert(&module);
 			module.file = origin;

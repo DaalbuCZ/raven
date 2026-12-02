@@ -259,13 +259,24 @@ std::atomic<int> shared_object_count{0};
 
 NativeObjectResult NativeObjects::set_event(uint64_t handle, bool signaled)
 {
+	static const bool traced = std::getenv("RAVEN_TRACE_HANDLES") != nullptr;
 	const auto held = object(handle);
 	// A file is a handle too, of a type that has no event state.
-	if (!held) return {0,type_name(handle) ? 0xc0000024U : invalid_handle};
-	if (held->type_name() == u"Event" && !(access_of(handle) & 2))
+	if (!held) {
+		const auto status = type_name(handle) ? 0xc0000024U : invalid_handle;
+		if (traced) std::fprintf(stderr, "handle %llx %s by %s status=%x\n", static_cast<unsigned long long>(handle), signaled ? "set" : "reset", api_in_progress, status);
+		return {0,status};
+	}
+	if (held->type_name() == u"Event" && !(access_of(handle) & 2)) {
+		if (traced) std::fprintf(stderr, "handle %llx %s by %s status=%x type=Event\n", static_cast<unsigned long long>(handle), signaled ? "set" : "reset", api_in_progress, denied);
 		return {0,denied};
+	}
 	const auto previous = held->set_state(signaled);
-	return previous >= 0 ? NativeObjectResult{uint64_t(previous)} : NativeObjectResult{0,0xc0000024U};
+	const auto status = previous >= 0 ? 0 : 0xc0000024U;
+	if (traced) std::fprintf(stderr, "handle %llx %s by %s status=%x previous=%d type_length=%zu\n",
+		static_cast<unsigned long long>(handle), signaled ? "set" : "reset", api_in_progress, status, previous,
+		held->type_name().size());
+	return previous >= 0 ? NativeObjectResult{uint64_t(previous)} : NativeObjectResult{0,status};
 }
 
 std::optional<std::u16string> NativeObjects::type_name(uint64_t handle) const

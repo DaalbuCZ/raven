@@ -55,8 +55,11 @@ static HRESULT WINAPI tracker_query(reference_tracker_i *iface, REFIID iid, void
 	if (!out)
 		return E_POINTER;
 	*out = NULL;
-	if (equal_iid(iid, &IID_IUnknown) || equal_iid(iid, &IID_IInspectable) ||
-		equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CHosting_CIReferenceTracker)) {
+	/* Keep the tracker tear-off classic IUnknown, but preserve COM identity across faces: IUnknown
+	 * and IInspectable must come from the owner, not from this seven-plus-slot tracker vtable. */
+	if (equal_iid(iid, &IID_IUnknown) || equal_iid(iid, &IID_IInspectable))
+		return self->owner_query(self->owner, iid, out);
+	if (equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CHosting_CIReferenceTracker)) {
 		InterlockedIncrement(self->owner_refs);
 		*out = iface;
 		return S_OK;

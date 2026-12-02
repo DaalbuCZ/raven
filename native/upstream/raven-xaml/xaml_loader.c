@@ -71,7 +71,7 @@ struct load_context {
 	int tolerant; /* a framework dictionary's merge skips what the engine cannot store instead of refusing the document */
 };
 
-enum value_kind { value_none, value_string, value_bool, value_integer, value_float, value_color, value_enum };
+enum value_kind { value_none, value_string, value_bool, value_integer, value_float, value_color, value_enum, value_thickness, value_gridlength };
 struct value {
 	enum value_kind kind;
 	const WCHAR *text;
@@ -79,6 +79,8 @@ struct value {
 	int64_t integer;
 	double real;
 	uint16_t enum_type;
+	double thickness[4];
+	uint32_t grid_unit;
 };
 
 static uint16_t read_u16(const uint8_t *data) { return (uint16_t)(data[0] | (data[1] << 8)); }
@@ -371,6 +373,24 @@ static HRESULT create_reference(const struct metadata *m, uint16_t reference, II
 	UINT32 length = 0;
 	if (reference & 0x8000) {
 		const uint32_t stable = reference & 0x7FFF;
+		if (stable == 194) /* DataTemplate */
+			return raven_xaml_data_template_create(out);
+		if (stable == 380 || stable == 447 || stable == 566) {
+			static const WCHAR run_name[] = L"Windows.UI.Xaml.Documents.Run";
+		static const WCHAR hyperlink_name[] = L"Windows.UI.Xaml.Documents.Hyperlink";
+		static const WCHAR combo_name[] = L"Windows.UI.Xaml.Controls.ComboBox";
+			HSTRING key = NULL;
+			IActivationFactory *factory = NULL;
+			const WCHAR *class_name = stable == 380 ? run_name : stable == 447 ? hyperlink_name : combo_name;
+			HRESULT made = WindowsCreateString(class_name, (UINT32)lstrlenW(class_name), &key);
+			if (SUCCEEDED(made)) made = raven_xaml_elements_factory(key, &factory);
+			if (key) WindowsDeleteString(key);
+			if (SUCCEEDED(made) && factory) {
+				made = factory->lpVtbl->ActivateInstance(factory, out);
+				factory->lpVtbl->Release(factory);
+			}
+			return made;
+		}
 		const HRESULT made = raven_xaml_create_stable(stable, out);
 		if (SUCCEEDED(made))
 			return made;
@@ -380,12 +400,25 @@ static HRESULT create_reference(const struct metadata *m, uint16_t reference, II
 		if (!class_name)
 			return made;
 		const HRESULT known = create_known(class_name, (UINT32)lstrlenW(class_name), out);
+		if (stable == 380) {
+			char note[160], ascii[100] = {0};
+			WideCharToMultiByte(CP_UTF8, 0, class_name, -1, ascii, sizeof ascii - 1, NULL, NULL);
+			wsprintfA(note, "raven-xaml: stable Run type name='%s' activate=0x%08lx known=0x%08lx\n",
+				ascii, (unsigned long)made, (unsigned long)known);
+			raven_trace_note(note);
+		}
 		return known != CLASS_E_CLASSNOTAVAILABLE ? known : made;
 	}
 	if (FAILED(metadata_type_name(m, reference, buffer, MAX_NAME, &length)))
 		{ raven_trace_note("raven-xaml: E_INVALIDARG at xaml_loader.c:375\n"); { RAVEN_XAML_INVALIDARG(); return E_INVALIDARG; } }
 	{
 		const HRESULT known = create_known(buffer, length, out);
+		if (CompareStringOrdinal(buffer, (int)length, L"Windows.UI.Xaml.Documents.Run", -1, FALSE) == CSTR_EQUAL) {
+			char note[128], ascii[80] = {0};
+			WideCharToMultiByte(CP_UTF8, 0, buffer, (int)length, ascii, sizeof ascii - 1, NULL, NULL);
+			wsprintfA(note, "raven-xaml: create Run type '%s' known=0x%08lx\n", ascii, (unsigned long)known);
+			raven_trace_note(note);
+		}
 		if (known != CLASS_E_CLASSNOTAVAILABLE)
 			return known;
 	}
@@ -401,12 +434,19 @@ static HRESULT create_known(const WCHAR *name, UINT32 length, IInspectable **out
 {
 	static const WCHAR template_name[] = L"Windows.UI.Xaml.Controls.ControlTemplate";
 	static const WCHAR presenter_name[] = L"Windows.UI.Xaml.Controls.ContentPresenter";
+	static const WCHAR run_name[] = L"Windows.UI.Xaml.Documents.Run";
+	static const WCHAR hyperlink_name[] = L"Windows.UI.Xaml.Documents.Hyperlink";
+	static const WCHAR combo_name[] = L"Windows.UI.Xaml.Controls.ComboBox";
+	static const WCHAR ellipse_name[] = L"Windows.UI.Xaml.Shapes.Ellipse";
+	static const WCHAR data_template_name[] = L"Windows.UI.Xaml.DataTemplate";
 	static const WCHAR controls_resources_name[] = L"Microsoft.UI.Xaml.Controls.XamlControlsResources";
 	static const WCHAR solid_brush_name[] = L"Microsoft.UI.Xaml.Media.SolidColorBrush";
 	static const WCHAR acrylic_brush_name[] = L"Microsoft.UI.Xaml.Media.AcrylicBrush";
 	IActivationFactory *factory = NULL;
 	HRESULT result;
 	*out = NULL;
+	if (CompareStringOrdinal(name, (int)length, data_template_name, -1, FALSE) == CSTR_EQUAL)
+		return raven_xaml_data_template_create(out);
 	if (CompareStringOrdinal(name, (int)length, acrylic_brush_name, -1, FALSE) == CSTR_EQUAL) {
 		return raven_acrylic_brush_create(out);
 	} else if (CompareStringOrdinal(name, (int)length, solid_brush_name, -1, FALSE) == CSTR_EQUAL) {
@@ -416,9 +456,13 @@ static HRESULT create_known(const WCHAR *name, UINT32 length, IInspectable **out
 		return raven_solid_brush_create(out);
 	} else if (CompareStringOrdinal(name, (int)length, template_name, -1, FALSE) == CSTR_EQUAL) {
 		result = raven_xaml_control_template_factory(&factory);
-	} else if (CompareStringOrdinal(name, (int)length, presenter_name, -1, FALSE) == CSTR_EQUAL) {
+	} else if (CompareStringOrdinal(name, (int)length, presenter_name, -1, FALSE) == CSTR_EQUAL ||
+		CompareStringOrdinal(name, (int)length, run_name, -1, FALSE) == CSTR_EQUAL ||
+		CompareStringOrdinal(name, (int)length, hyperlink_name, -1, FALSE) == CSTR_EQUAL ||
+		CompareStringOrdinal(name, (int)length, combo_name, -1, FALSE) == CSTR_EQUAL ||
+		CompareStringOrdinal(name, (int)length, ellipse_name, -1, FALSE) == CSTR_EQUAL) {
 		HSTRING key = NULL;
-		result = WindowsCreateString(presenter_name, (UINT32)(ARRAYSIZE(presenter_name) - 1), &key);
+		result = WindowsCreateString(name, length, &key);
 		if (SUCCEEDED(result)) {
 			result = raven_xaml_elements_factory(key, &factory);
 			WindowsDeleteString(key);
@@ -448,6 +492,8 @@ static HRESULT read_constant(struct reader *r, const struct metadata *m, struct 
 	v->integer = 0;
 	v->real = 0;
 	v->enum_type = 0;
+	v->grid_unit = 0;
+	memset(v->thickness, 0, sizeof v->thickness);
 	switch (kind) {
 	case 0:
 		return S_OK;
@@ -478,12 +524,15 @@ static HRESULT read_constant(struct reader *r, const struct metadata *m, struct 
 	case 6:
 		if (r->end - r->at < 16)
 			{ raven_trace_note("raven-xaml: E_INVALIDARG at xaml_loader.c:469\n"); { RAVEN_XAML_INVALIDARG(); return E_INVALIDARG; } }
-		r->at += 16;
+		for (UINT32 i = 0; i < 4; ++i) v->thickness[i] = next_f32(r);
+		v->kind = value_thickness;
 		break;
 	case 7:
 		if (r->end - r->at < 8)
 			{ raven_trace_note("raven-xaml: E_INVALIDARG at xaml_loader.c:474\n"); { RAVEN_XAML_INVALIDARG(); return E_INVALIDARG; } }
-		r->at += 8;
+		v->grid_unit = (uint32_t)next_i32(r);
+		v->real = next_f32(r);
+		v->kind = value_gridlength;
 		break;
 	case 11:
 		v->enum_type = next_u16(r);
@@ -557,6 +606,11 @@ static HRESULT apply_value(IInspectable *object, const WCHAR *name, UINT32 lengt
 			HRESULT result = raven_acrylic_brush_set_float(object, name, length, (float)value->real);
 			return result != S_FALSE ? result : raven_xaml_elements_set_float(object, name, length, (float)value->real);
 		}
+	case value_thickness:
+		return raven_xaml_elements_set_thickness(object, name, length, value->thickness[0], value->thickness[1],
+			value->thickness[2], value->thickness[3]);
+	case value_gridlength:
+		return raven_xaml_elements_set_gridlength(object, name, length, value->grid_unit, value->real);
 	case value_color:
 		/* Apply packed colors to the supported brush properties. */
 		if (!object)
@@ -936,6 +990,15 @@ static HRESULT element_collection_property(IInspectable *object, const WCHAR *na
 		if (result != S_FALSE)
 			return result;
 		*out = NULL;
+	}
+	if (length == 7 && !memcmp(name, L"Inlines", 7 * sizeof(WCHAR))) {
+		__x_ABI_CWindows_CUI_CXaml_CControls_CITextBlock *textblock = NULL;
+		HRESULT result = IInspectable_QueryInterface(object,
+			&IID__x_ABI_CWindows_CUI_CXaml_CControls_CITextBlock, (void **)&textblock);
+		if (FAILED(result)) return result;
+		result = textblock->lpVtbl->get_Inlines(textblock, (uint64_t)(uintptr_t)out);
+		textblock->lpVtbl->Release(textblock);
+		return result;
 	}
 	if (length == 8 && !memcmp(name, L"Children", 8 * sizeof(WCHAR))) {
 		__x_ABI_CWindows_CUI_CXaml_CControls_CIPanel *panel = NULL;
@@ -1434,8 +1497,18 @@ static HRESULT read_custom_runtime_data(struct reader *r, const struct metadata 
 		next_vint(r);
 		complete = !r->invalid;
 		break;
+	case 1: case 2: case 3: case 4: case 5: case 420:
+		/* VisualStateGroupCollection custom runtime data is consumed for templates the renderer does not model. */
+		complete = skip_visual_state_group_collection(r, m, type);
+		break;
 	default:
-		{ raven_trace_not_implemented(__func__); return E_NOTIMPL; }
+		{
+			char note[128];
+			wsprintfA(note, "raven-xaml: unsupported custom runtime data type=%u offset=%u\n", type, (unsigned)r->at);
+			raven_trace_note(note);
+			raven_trace_not_implemented(__func__);
+			return E_NOTIMPL;
+		}
 	}
 	if (complete && (type == 10 || type == 12))
 		complete = skip_predicates(r);
@@ -1747,6 +1820,7 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 	 * (RavenXamlLastFailure below); a nested Source load overwrites the outer document's record, which is the evidence
 	 * the caller wants — the deepest failure is the one that propagates. */
 	size_t node_at = begin;
+	uint8_t failed_kind = 0;
 	if (!entry_frame) {
 		status = resource_map_init(resource_map, m, map_start, map_limit, end - begin);
 		if (FAILED(status)) { if (status == E_INVALIDARG) RAVEN_XAML_INVALIDARG(); return status; }
@@ -1767,6 +1841,7 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 	g_current_effective_theme_length = effective_theme_length;
 	while (r.at < r.end) {
 		const uint8_t kind = next_byte(&r);
+		failed_kind = kind;
 		node_at = r.at - 1;
 		if (resource_map->capacity) {
 			uint32_t token = (uint32_t)(node_at - stream_begin) + 1;
@@ -1790,7 +1865,7 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 		/* A pushed constant is the value of the dictionary entry the next keyed insertion consumes; any other node in
 		 * between leaves it unused, the way an ignored PushConstant always behaved. A provided resource reference is
 		 * consumed the same way. */
-		if (kind != 4 && kind != 10)
+		if (kind != 4 && kind != 8 && kind != 10)
 			pending_value_valid = FALSE;
 		if (kind != 4 && kind != 10 && kind != 34 && kind != 35) pending_token = 0;
 		if (kind != 10 && kind != 34 && kind != 35 && pending_object) {
@@ -1906,6 +1981,16 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 			}
 			break;
 		case 8:
+			if (!last_object && depth && stack[depth - 1].kind == 3 && pending_value_valid &&
+				pending_value.kind == value_string) {
+				status = raven_xaml_elements_inline_append_string(stack[depth - 1].object,
+					pending_value.text, pending_value.length);
+				pending_value_valid = FALSE;
+				if (status == S_OK)
+					break;
+				if (status != S_FALSE)
+					goto done;
+			}
 			if (!depth || stack[depth - 1].kind != 3 || !last_object) {
 				/* With a target the document must hand the collection its value; without one the skip convention
 				 * applies (an object whose creation was skipped leaves nothing to append, and a scope pushed
@@ -1989,6 +2074,12 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 				*target_used = TRUE;
 			} else {
 				status = create_reference(m, reference, &object);
+				if (FAILED(status)) {
+					char note[128];
+					wsprintfA(note, "raven-xaml: create type ref=0x%04x kind=%u hr=0x%08lx object=%p\n",
+						reference, kind, (unsigned long)status, object);
+					raven_trace_note(note);
+				}
 				/* A Windows.UI.Color struct (stable 42, the index the stable table names) is not activatable: the
 				 * kind-8 constant beside the node is the colour, so it boxes into the engine's colour value — the
 				 * same object the dictionary then keys it under. Any other failed create keeps the skip. */
@@ -2291,6 +2382,7 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 				(length == 14 && !memcmp(name, L"RowDefinitions", 14 * sizeof(WCHAR))) ||
 				(length == 17 && !memcmp(name, L"ColumnDefinitions", 17 * sizeof(WCHAR))) ||
 				(length == 17 && !memcmp(name, L"VisualStateGroups", 17 * sizeof(WCHAR))) ||
+				(length == 7 && !memcmp(name, L"Inlines", 7 * sizeof(WCHAR))) ||
 				(length == 6 && !memcmp(name, L"States", 6 * sizeof(WCHAR))) ||
 				(length == 7 && !memcmp(name, L"Setters", 7 * sizeof(WCHAR)))) {
 					/* The element collections a compiled page pushes: the panel's children and the grid's layout
@@ -2345,6 +2437,12 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 				pending_token = (uint32_t)(node_at - stream_begin) + 1;
 				break;
 			}
+			if (kind == 12 || kind == 14) {
+				char note[160];
+				wsprintfA(note, "raven-xaml: SetConnectionId id=%d target=%p depth=%u tolerant=%d\n",
+					(INT32)value.integer, target, (unsigned)depth, context->tolerant);
+				raven_trace_note(note);
+			}
 			if (target && !context->tolerant) {
 				/* Kinds 12 and 14 are SetConnectionId: the compiled page's hook into the generated
 				 * IComponentConnector. The node rides the element scope it sits in (the traced
@@ -2355,6 +2453,8 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 				 * (shapr3d.dll+282c07f, the c0000005 reading this->[0x60] when the field was never bound).
 				 * The binding connector the projected IComponentConnector2 may return takes precedence, the
 				 * way the runtime reads it. */
+				static const GUID IID_WinUIComponentConnector = {0xad401812, 0xb091, 0x51d0,
+					{0xb9, 0x15, 0x2d, 0x68, 0x2c, 0xd2, 0xaf, 0x10}};
 				static const GUID IID_IComponentConnector = {0xf6790987, 0xe6e5, 0x47f2,
 					{0x92, 0xc6, 0xec, 0xcc, 0xe4, 0xba, 0x15, 0x9a}};
 				static const GUID IID_IComponentConnector2 = {0xdc8f368b, 0xeccc, 0x498e,
@@ -2364,29 +2464,156 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 				IInspectable *connect_target = depth ? stack[depth - 1].object : target;
 				if (value.kind != value_integer) { status = E_NOTIMPL; goto done; }
 				if (connect_target) {
+					{
+						HSTRING runtime_name = NULL;
+						if (SUCCEEDED(IInspectable_GetRuntimeClassName(connect_target, &runtime_name)) && runtime_name) {
+							UINT32 n = 0; const WCHAR *w = WindowsGetStringRawBuffer(runtime_name, &n);
+							char ascii[128] = {0}, detail[192];
+							WideCharToMultiByte(CP_UTF8, 0, w, n, ascii, sizeof ascii - 1, NULL, NULL);
+							wsprintfA(detail, "raven-xaml: connector element id=%d class=%s ptr=%08lx%08lx\n",
+								(INT32)value.integer, ascii, (unsigned long)((uintptr_t)connect_target >> 32),
+								(unsigned long)(uintptr_t)connect_target);
+							raven_trace_note(detail);
+							WindowsDeleteString(runtime_name);
+						}
+					}
+					if ((INT32)value.integer == 32) {
+						char flag[8] = "";
+						if (GetEnvironmentVariableA("RAVEN_TRACE_PAGE_IIDS", flag, sizeof flag)) {
+							ULONG iid_count = 0;
+							IID *iids = NULL;
+							HRESULT iid_hr = target->lpVtbl->GetIids(target, &iid_count, &iids);
+							char iid_note[128];
+							wsprintfA(iid_note, "raven-xaml: connector page GetIids hr=0x%08lx count=%u\n",
+								(unsigned long)iid_hr, (unsigned)iid_count);
+							raven_trace_note(iid_note);
+							for (ULONG index = 0; SUCCEEDED(iid_hr) && index < iid_count && index < 64; ++index) {
+								wsprintfA(iid_note, "raven-xaml: connector page IID %08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x\n",
+									(unsigned long)iids[index].Data1, iids[index].Data2, iids[index].Data3,
+									iids[index].Data4[0], iids[index].Data4[1], iids[index].Data4[2], iids[index].Data4[3],
+									iids[index].Data4[4], iids[index].Data4[5], iids[index].Data4[6], iids[index].Data4[7]);
+								raven_trace_note(iid_note);
+							}
+							if (iids) CoTaskMemFree(iids);
+						}
+					}
 					IInspectable *connector_object = NULL;
-					HRESULT held = IInspectable_QueryInterface(target, &IID_IComponentConnector, (void **)&connector_object);
+					{
+						HSTRING owner_name = NULL;
+						if (SUCCEEDED(IInspectable_GetRuntimeClassName(target, &owner_name)) && owner_name) {
+							UINT32 n = 0;
+							const WCHAR *w = WindowsGetStringRawBuffer(owner_name, &n);
+							char ascii[128] = {0}, detail[192];
+							WideCharToMultiByte(CP_UTF8, 0, w, n, ascii, sizeof ascii - 1, NULL, NULL);
+							wsprintfA(detail, "raven-xaml: connector owner id=%d class=%s ptr=%08lx%08lx\n",
+								(INT32)value.integer, ascii, (unsigned long)((uintptr_t)target >> 32),
+								(unsigned long)(uintptr_t)target);
+							raven_trace_note(detail);
+							WindowsDeleteString(owner_name);
+						}
+					}
+					HRESULT held = IInspectable_QueryInterface(target, &IID_WinUIComponentConnector,
+						(void **)&connector_object);
+					BOOL winui_connector = SUCCEEDED(held) && connector_object;
+					if (!winui_connector)
+						held = IInspectable_QueryInterface(target, &IID_IComponentConnector, (void **)&connector_object);
+					if (SUCCEEDED(held) && connector_object && (INT32)value.integer == 32) {
+						IUnknown *target_identity = NULL, *connector_identity = NULL;
+						HRESULT target_identity_hr = IInspectable_QueryInterface(target, &IID_IUnknown, (void **)&target_identity);
+						HRESULT connector_identity_hr = IInspectable_QueryInterface(connector_object, &IID_IUnknown,
+							(void **)&connector_identity);
+						char identity_note[224];
+						wsprintfA(identity_note,
+							"raven-xaml: connector identity id=32 target_hr=0x%08lx target=%08lx%08lx connector_hr=0x%08lx connector=%08lx%08lx same=%u\n",
+							(unsigned long)target_identity_hr,
+							(unsigned long)((uintptr_t)target_identity >> 32), (unsigned long)(uintptr_t)target_identity,
+							(unsigned long)connector_identity_hr,
+							(unsigned long)((uintptr_t)connector_identity >> 32), (unsigned long)(uintptr_t)connector_identity,
+							target_identity && target_identity == connector_identity);
+						raven_trace_note(identity_note);
+						if (target_identity) IUnknown_Release(target_identity);
+						if (connector_identity) IUnknown_Release(connector_identity);
+						IUnknown *element_identity = NULL;
+						HRESULT element_identity_hr = IInspectable_QueryInterface(connect_target, &IID_IUnknown,
+							(void **)&element_identity);
+						wsprintfA(identity_note,
+							"raven-xaml: connector element identity id=32 hr=0x%08lx element=%08lx%08lx\n",
+							(unsigned long)element_identity_hr,
+							(unsigned long)((uintptr_t)element_identity >> 32), (unsigned long)(uintptr_t)element_identity);
+						raven_trace_note(identity_note);
+						if (element_identity) IUnknown_Release(element_identity);
+					}
+					{
+						char note[128];
+						wsprintfA(note, "raven-xaml: connector QI id=%d flavor=%s hr=0x%08lx target=%p element=%p\n",
+							(INT32)value.integer, winui_connector ? "winui" : "uwp", (unsigned long)held, target, connect_target);
+						raven_trace_note(note);
+					}
 					if (SUCCEEDED(held)) {
-						/* The projected IComponentConnector2, when the object carries it, hands the binding
-						 * connector the connection's bindings live on; a null answer keeps the object's own
-						 * Connect. */
-						void *as_connector2 = NULL;
 						void *connector = connector_object;
-						if (SUCCEEDED(IInspectable_QueryInterface(target, &IID_IComponentConnector2, &as_connector2)) && as_connector2) {
-							void *binding_connector = NULL;
-							const HRESULT answered = ((binding_invoke)(*(void ***)as_connector2)[6])(as_connector2,
+						void *binding_connector = NULL;
+						HRESULT answered = E_NOINTERFACE;
+						if (winui_connector) {
+							/* WinUI's IComponentConnector includes GetBindingConnector after Connect. */
+							answered = ((binding_invoke)(*(void ***)connector)[7])(connector,
 								(INT32)value.integer, connect_target, &binding_connector);
-							if (SUCCEEDED(answered) && binding_connector) {
-								IUnknown_Release((IUnknown *)as_connector2);
-								IUnknown_Release((IUnknown *)connector_object);
-								connector_object = (IInspectable *)binding_connector;
-								connector = binding_connector;
-							} else {
+						} else {
+							void *as_connector2 = NULL;
+							const HRESULT connector2_hr = IInspectable_QueryInterface(target, &IID_IComponentConnector2,
+								&as_connector2);
+							if (SUCCEEDED(connector2_hr) && as_connector2) {
+								answered = ((binding_invoke)(*(void ***)as_connector2)[6])(as_connector2,
+									(INT32)value.integer, connect_target, &binding_connector);
 								IUnknown_Release((IUnknown *)as_connector2);
 							}
 						}
+							{
+								char note[128];
+							wsprintfA(note, "raven-xaml: binding connector id=%d hr=0x%08lx present=%u\n",
+								(INT32)value.integer, (unsigned long)answered, binding_connector != NULL);
+								raven_trace_note(note);
+							}
+							if (SUCCEEDED(answered) && binding_connector) {
+								IUnknown_Release((IUnknown *)connector_object);
+								connector_object = (IInspectable *)binding_connector;
+								connector = binding_connector;
+							}
+						{
+							void **vtable = *(void ***)connector;
+							HMODULE module = NULL;
+							WCHAR path[MAX_PATH] = {0};
+							char module_name[128] = "?", note[256];
+							GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+								(LPCWSTR)vtable[6], &module);
+							if (module && GetModuleFileNameW(module, path, ARRAYSIZE(path))) {
+								const WCHAR *base = path;
+								for (const WCHAR *at = path; *at; ++at) if (*at == L'\\' || *at == L'/') base = at + 1;
+								WideCharToMultiByte(CP_UTF8, 0, base, -1, module_name, sizeof module_name, NULL, NULL);
+							}
+							wsprintfA(note, "raven-xaml: connector dispatch id=%d owner=%08lx%08lx vtbl=%08lx%08lx method=%08lx%08lx module=%s\n",
+								(INT32)value.integer,
+								(unsigned long)((uintptr_t)connector >> 32), (unsigned long)(uintptr_t)connector,
+								(unsigned long)((uintptr_t)vtable >> 32), (unsigned long)(uintptr_t)vtable,
+								(unsigned long)((uintptr_t)vtable[6] >> 32), (unsigned long)(uintptr_t)vtable[6], module_name);
+							raven_trace_note(note);
+						}
 						const HRESULT called = ((connect_invoke)(*(void ***)connector)[6])(connector,
 							(INT32)value.integer, connect_target);
+						{
+							char note[96];
+							wsprintfA(note, "raven-xaml: connector Connect id=%d hr=0x%08lx\n",
+								(INT32)value.integer, (unsigned long)called);
+							raven_trace_note(note);
+						}
+		if (SUCCEEDED(called) && ((INT32)value.integer == 8 || (INT32)value.integer == 13)) {
+			const HRESULT fallback = raven_xaml_shapr_login_fallback((IInspectable *)connector,
+				connect_target, (INT32)value.integer);
+			if (FAILED(fallback)) {
+				char note[128];
+				wsprintfA(note, "raven-xaml: Shapr login fallback bind failed 0x%08lx\n", (unsigned long)fallback);
+				raven_trace_note(note);
+			}
+		}
 						IUnknown_Release((IUnknown *)connector_object);
 						if (FAILED(called)) { status = called; goto done; }
 					}
@@ -2507,8 +2734,8 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 						 * substream's root as its object, so the pop and AddToCollection that follow append the
 						 * built subtree exactly the way an inline element would ride. */
 						if (stack[depth - 1].kind == 0 && !stack[depth - 1].object) {
-							BOOL used = FALSE;
-							loaded = load_nodes(m, deferred_begin, deferred_end, &deferred, NULL, &used, context,
+							BOOL used = target ? TRUE : FALSE;
+							loaded = load_nodes(m, deferred_begin, deferred_end, &deferred, target, &used, context,
 								deferral_depth + 1, effective_theme, effective_theme_length, 0, r.end, NULL);
 							if (SUCCEEDED(loaded) && deferred) {
 								stack[depth - 1].object = deferred;
@@ -2542,7 +2769,10 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 							&into_used, context, deferral_depth + 1, effective_theme, effective_theme_length,
 							runtime_type == 10 ? runtime_data : 0, r.end);
 					} else {
-						loaded = load_nodes(m, deferred_begin, deferred_end, &deferred, NULL, NULL, context,
+						/* Deferred resources and styles create their own contents; the page connector is not
+						 * the connector for these nested resource streams. */
+						BOOL nested_target_used = FALSE;
+						loaded = load_nodes(m, deferred_begin, deferred_end, &deferred, NULL, &nested_target_used, context,
 							deferral_depth + 1, effective_theme, effective_theme_length, runtime_type == 10 ? runtime_data : 0, r.end, NULL);
 						if (SUCCEEDED(loaded) && deferred) {
 							__x_ABI_CWindows_CUI_CXaml_CIResourceDictionary *dictionary = NULL;
@@ -2587,7 +2817,9 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 				IInspectable *root = NULL;
 				BOOL used = FALSE;
 				HRESULT loaded;
-				if (!depth || !stack[depth - 1].object || !raven_xaml_object_is_control_template(stack[depth - 1].object)) {
+				if (!depth || !stack[depth - 1].object ||
+					(!raven_xaml_object_is_control_template(stack[depth - 1].object) &&
+					 !raven_xaml_object_is_data_template(stack[depth - 1].object))) {
 					status = E_NOTIMPL;
 					goto done;
 				}
@@ -2595,6 +2827,7 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 					RAVEN_XAML_INVALIDARG(); status = E_INVALIDARG;
 					goto done;
 				}
+				/* Control templates carry their own generated connector and are not page bindings. */
 				loaded = load_nodes(m, deferred_begin, deferred_end, &root, NULL, &used, context,
 					deferral_depth + 1, effective_theme, effective_theme_length, 0, r.end, NULL);
 				if (FAILED(loaded)) {
@@ -2604,7 +2837,10 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 					goto done;
 				}
 				if (root) {
-					raven_xaml_control_template_put_root(stack[depth - 1].object, root);
+					if (raven_xaml_object_is_data_template(stack[depth - 1].object))
+						raven_xaml_data_template_put_root(stack[depth - 1].object, root);
+					else
+						raven_xaml_control_template_put_root(stack[depth - 1].object, root);
 					IInspectable_Release(root);
 				}
 			}
@@ -2735,6 +2971,10 @@ done:
 	}
 	if (SUCCEEDED(status) && target && (pending_name || last_object || pending_theme_dictionary)) { RAVEN_XAML_INVALIDARG(); status = E_INVALIDARG; }
 	if (FAILED(status) && !nested_failed) {
+		char detail[128];
+		wsprintfA(detail, "raven-xaml: failed node kind=%u depth=%u scope=%u offset=%u\n",
+			(unsigned)failed_kind, (unsigned)depth, depth ? (unsigned)stack[depth - 1].kind : 0u, (unsigned)node_at);
+		raven_trace_note(detail);
 		char message[] = "raven-xaml: XBF failure at 00000000, status 00000000\n";
 		static const char hex[] = "0123456789abcdef";
 		last_failure_offset = (UINT32)node_at;

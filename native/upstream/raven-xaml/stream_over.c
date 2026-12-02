@@ -148,6 +148,18 @@ static HRESULT WINAPI over_read(IStream *iface, void *buffer, ULONG size, ULONG 
 			if (SUCCEEDED(result) && bytes) {
 				if (length > size)
 					length = size;
+				if (length >= 500 && length <= 2000) {
+					static const char hex[] = "0123456789abcdef";
+					char note[96] = "raven-stream-over: tail bytes=";
+					UINT32 i, at = 30, first = length > 20 ? length - 20 : 0;
+					for (i = first; i < length && at + 3 < sizeof(note); ++i) {
+						note[at++] = hex[bytes[i] >> 4];
+						note[at++] = hex[bytes[i] & 15];
+						note[at++] = ' ';
+					}
+					note[at] = 0;
+					raven_trace_note(note);
+				}
 				memcpy(buffer, bytes, length);
 				if (done)
 					*done = length;
@@ -162,6 +174,10 @@ static HRESULT WINAPI over_read(IStream *iface, void *buffer, ULONG size, ULONG 
 	if (operation)
 		operation->lpVtbl->Release(operation);
 	input->lpVtbl->Release(input);
+	if (FAILED(result))
+		raven_trace_note("raven-stream-over: ReadAsync failed\n");
+	else if (done && !*done && self->position == 0)
+		raven_trace_note("raven-stream-over: empty read at position zero\n");
 	return result;
 }
 

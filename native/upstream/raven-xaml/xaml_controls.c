@@ -479,10 +479,14 @@ struct frame {
 	frame_theme_iface theme;
 	struct frame_framework framework;
 	struct element_ui ui;
+	/* Routed handlers need a sender face whose direct AddRef/Release retain the frame's inner
+	 * implementation, even when the public Frame is aggregated with a managed outer. */
+	struct element_ui routed_ui;
 	struct frame_theme_handler *theme_handlers;
 	struct framework_handler *framework_handlers;
 	INT64 next_framework_token;
 	INT64 next_theme_token;
+	BOOL is_loaded;
 	/* The Navigated subscriptions the framework raises after a completed navigation; the other frame events
 	 * (Navigating, NavigationFailed, NavigationStopped) remain accepted without raising. */
 	struct raven_event_list navigated;
@@ -575,6 +579,7 @@ struct page {
 };
 
 static HRESULT frame_query_any(struct frame *self, REFIID iid, void **out);
+static HRESULT frame_get_public_iids(struct frame *self, ULONG *count, IID **iids);
 static ULONG frame_addref(struct frame *self);
 static ULONG frame_release(struct frame *self);
 static HRESULT WINAPI frame_iids(frame1 *This, ULONG *count, IID **iids);
@@ -645,7 +650,7 @@ static ULONG WINAPI frame_page_overrides_release(__x_ABI_CWindows_CUI_CXaml_CCon
 
 #define FRAME_INSPECTABLE(iface, prefix, text) \
 	static HRESULT WINAPI prefix##_iids(iface *This, ULONG *count, IID **iids) \
-	{ (void)This; return inspectable_iids(count, iids); } \
+	{ struct frame *self = *(struct frame **)((char *)This + sizeof(void *)); return frame_get_public_iids(self, count, iids); } \
 	static HRESULT WINAPI prefix##_trust(iface *This, TrustLevel *level) \
 	{ (void)This; return inspectable_trust(level); } \
 	static HRESULT WINAPI prefix##_name(iface *This, HSTRING *name) \
@@ -786,7 +791,7 @@ static HRESULT WINAPI framework_get_null(IInspectable *self, void **out)
 static HRESULT WINAPI framework_put_nop(IInspectable *self, void *value)
 { (void)self; (void)value; return E_NOTIMPL; }
 static HRESULT WINAPI framework_find_binding(IInspectable *self, void *dp, void *binding)
-{ (void)self; (void)dp; (void)binding; return E_NOTIMPL; }
+{ (void)self; (void)dp; (void)binding; raven_trace_note("raven-xaml: FrameworkElement SetBinding called\n"); return E_NOTIMPL; }
 static HRESULT WINAPI framework_name_get(IInspectable *iface, HSTRING *out)
 {
  if (!out) return E_POINTER;
@@ -894,7 +899,28 @@ static HRESULT WINAPI framework_get_object(IInspectable *iface, void **out, void
 		self->field = (IInspectable *)value; return S_OK; \
 	}
 FRAMEWORK_OBJECT_PROPERTY(Tag, Tag, tag)
-FRAMEWORK_OBJECT_PROPERTY(DataContext, DataContext, data_context)
+static HRESULT WINAPI framework_get_DataContext(IInspectable *iface, IInspectable **out)
+{
+	static volatile LONG trace_count;
+	struct frame *self = ((struct frame_framework *)iface)->owner;
+	HRESULT hr = framework_get_object(iface, (void **)out, self->data_context);
+	if (InterlockedIncrement(&trace_count) <= 32) {
+		char note[128];
+		wsprintfA(note, "raven-xaml: FrameworkElement DataContext read owner=%08lx%08lx present=%u\n",
+			(unsigned long)((uintptr_t)self >> 32), (unsigned long)(uintptr_t)self, self->data_context != NULL);
+		raven_trace_note(note);
+	}
+	return hr;
+}
+static HRESULT WINAPI framework_put_DataContext(IInspectable *iface, IInspectable *value)
+{
+	struct frame *self = ((struct frame_framework *)iface)->owner;
+	raven_trace_note(value ? "raven-xaml: FrameworkElement DataContext assigned\n" : "raven-xaml: FrameworkElement DataContext cleared\n");
+	if (value) IInspectable_AddRef(value);
+	if (self->data_context) IInspectable_Release(self->data_context);
+	self->data_context = value;
+	return S_OK;
+}
 FRAMEWORK_OBJECT_PROPERTY(Style, Style, style)
 #undef FRAMEWORK_OBJECT_PROPERTY
 static HRESULT WINAPI framework_get_language(IInspectable *iface, HSTRING *out)
@@ -966,6 +992,7 @@ static HRESULT framework_event_add(IInspectable *iface, IUnknown *handler, INT64
 {
  struct frame *self = ((struct frame_framework *)iface)->owner;
  if (!handler || !token) return E_POINTER;
+ if (kind == 0) raven_trace_note("raven-frame: Loaded handler registered\n");
  struct framework_handler *entry = ALLOC(sizeof *entry);
  if (!entry) return E_OUTOFMEMORY;
  IUnknown_AddRef(handler); entry->handler = handler; entry->kind = kind;
@@ -1661,10 +1688,32 @@ static HRESULT WINAPI frame_contentdialog_hide(contentdialog_i *iface)
 static HRESULT WINAPI frame_contentdialog_show_async(contentdialog_i *iface, IInspectable **operation)
 {
 	struct dialog_operation *op;
-	(void)iface;
+	struct frame *self = ((struct frame_contentdialog_part *)iface)->owner;
 	if (!operation)
 		return E_POINTER;
 	*operation = NULL;
+	{
+		UINT32 primary_len = 0, secondary_len = 0, close_len = 0;
+		const WCHAR *primary = WindowsGetStringRawBuffer(self->dialog_primary_text, &primary_len);
+		const WCHAR *secondary = WindowsGetStringRawBuffer(self->dialog_secondary_text, &secondary_len);
+		const WCHAR *close = WindowsGetStringRawBuffer(self->dialog_close_text, &close_len);
+		char primary_text[48], secondary_text[48], close_text[48];
+		char *texts[] = {primary_text, secondary_text, close_text};
+		const WCHAR *values[] = {primary, secondary, close};
+		const UINT32 lengths[] = {primary_len, secondary_len, close_len};
+		for (UINT32 item = 0; item < ARRAYSIZE(texts); ++item) {
+			UINT32 copied = lengths[item] < sizeof(primary_text) - 1 ? lengths[item] : sizeof(primary_text) - 1;
+			for (UINT32 index = 0; index < copied; ++index)
+				texts[item][index] = values[item][index] >= 32 && values[item][index] < 127 ? (char)values[item][index] : '?';
+			texts[item][copied] = 0;
+		}
+		{
+			char note[256];
+			wsprintfA(note, "raven-xaml: ContentDialog.ShowAsync state content=%p title=%p primary=%s secondary=%s close=%s\n",
+				self->usercontrol_content, self->dialog_title, primary_text, secondary_text, close_text);
+			raven_trace_note(note);
+		}
+	}
 	if (!(op = dialog_operation_new()))
 		return E_OUTOFMEMORY;
 	dialog_operation_finish(op, S_OK, Completed);
@@ -2073,10 +2122,57 @@ static HRESULT frame_query_any(struct frame *self, REFIID iid, void **out)
 	return S_OK;
 }
 
+/* A managed WinRT cast can first see Frame through the IUIElement sender passed to a routed delegate, then ask
+ * the concrete Frame face for its interfaces. Keep GetIids consistent with QueryInterface on both paths. */
+static HRESULT frame_get_public_iids(struct frame *self, ULONG *count, IID **iids)
+{
+	static const IID *const candidates[] = {
+		&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIFrame,
+		&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIFrame2,
+		&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIFrame3,
+		&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIFrame4,
+		&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIFrame5,
+		&IID__x_ABI_CWindows_CUI_CXaml_CIUIElement,
+		&IID_frame_framework,
+		&IID__x_ABI_CWindows_CUI_CXaml_CIFrameworkElement2,
+		&IID__x_ABI_CWindows_CUI_CXaml_CIFrameworkElement3,
+		&IID__x_ABI_CWindows_CUI_CXaml_CIFrameworkElement4,
+		&IID_frame_theme,
+		&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIContentControl,
+		&IID___x_ABI_CWindows_CUI_CXaml_CControls_CIControl,
+		&IID___x_ABI_CWindows_CUI_CXaml_CIDependencyObject,
+		&IID_IAgileObject,
+		&IID___x_ABI_CWindows_CUI_CXaml_CHosting_CIReferenceTracker,
+	};
+	if (!count || !iids)
+		return E_POINTER;
+	*count = 0;
+	*iids = NULL;
+	if (self->outer)
+		return self->outer->lpVtbl->GetIids(self->outer, count, iids);
+	const ULONG capacity = ARRAYSIZE(candidates);
+	IID *list = CoTaskMemAlloc(capacity * sizeof *list);
+	if (!list)
+		return E_OUTOFMEMORY;
+	for (ULONG index = 0; index < capacity; ++index) {
+		void *face = NULL;
+		if (SUCCEEDED(frame_query_any(self, candidates[index], &face)) && face) {
+			list[(*count)++] = *candidates[index];
+			IUnknown_Release((IUnknown *)face);
+		}
+	}
+	if (!*count) {
+		CoTaskMemFree(list);
+		return S_OK;
+	}
+	*iids = list;
+	return S_OK;
+}
+
 static HRESULT WINAPI frame_inner_query(IInspectable *iface, REFIID iid, void **out) { return frame_query_any(((struct frame_inner_part *)iface)->owner,iid,out); }
 static ULONG WINAPI frame_inner_addref(IInspectable *iface) { return frame_addref(((struct frame_inner_part *)iface)->owner); }
 static ULONG WINAPI frame_inner_release(IInspectable *iface) { return frame_release(((struct frame_inner_part *)iface)->owner); }
-static HRESULT WINAPI frame_inner_iids(IInspectable *iface,ULONG *count,IID **out) { (void)iface; return inspectable_iids(count,out); }
+static HRESULT WINAPI frame_inner_iids(IInspectable *iface,ULONG *count,IID **out) { return frame_get_public_iids(((struct frame_inner_part *)iface)->owner,count,out); }
 static HRESULT WINAPI frame_inner_name(IInspectable *iface,HSTRING *out) {
 	struct frame *self = ((struct frame_inner_part *)iface)->owner;
 	const WCHAR *text = self->standalone_page ? page_class :
@@ -2101,9 +2197,32 @@ static HRESULT frame_ui_query(void *owner, REFIID iid, void **out)
  return self->outer ? IInspectable_QueryInterface(self->outer, iid, out) : frame_query_any(self, iid, out);
 }
 static ULONG frame_ui_addref(void *owner)
-{ struct frame *self = owner; return self->outer ? IInspectable_AddRef(self->outer) : frame_addref(self); }
+{
+	struct frame *self = owner;
+	return self->outer ? IInspectable_AddRef(self->outer) : frame_addref(self);
+}
 static ULONG frame_ui_release(void *owner)
-{ struct frame *self = owner; return self->outer ? IInspectable_Release(self->outer) : frame_release(self); }
+{
+	struct frame *self = owner;
+	return self->outer ? IInspectable_Release(self->outer) : frame_release(self);
+}
+
+static HRESULT frame_router_ui_query(void *owner, REFIID iid, void **out)
+{
+	return frame_query_any((struct frame *)owner, iid, out);
+}
+
+__x_ABI_CWindows_CUI_CXaml_CIUIElement *raven_frame_routed_ui(
+	__x_ABI_CWindows_CUI_CXaml_CIUIElement *face)
+{
+	struct element_ui *ui = (struct element_ui *)face;
+	if (!ui || !ui->owner)
+		return NULL;
+	struct frame *self = (struct frame *)ui->owner;
+	if (&self->ui != ui)
+		return NULL;
+	return (__x_ABI_CWindows_CUI_CXaml_CIUIElement *)&self->routed_ui;
+}
 
 /* ---- IDependencyObject ----
  *
@@ -2350,6 +2469,7 @@ static ULONG frame_release(struct frame *self)
 	const LONG refs = InterlockedDecrement(&self->refs);
 	if (!refs) {
 		element_ui_release(&self->ui);
+		element_ui_release(&self->routed_ui);
 		while (self->framework_handlers) {
 			struct framework_handler *entry = self->framework_handlers;
 			self->framework_handlers = entry->next; IUnknown_Release(entry->handler); FREE(entry);
@@ -2505,6 +2625,14 @@ static HRESULT WINAPI frame_put_source_type(frame1 *iface, uint64_t value)
 		return S_OK;
 	}
 	text = WindowsGetStringRawBuffer(type->Name, &length);
+	{
+		char name[192] = "";
+		char note[256];
+		if (text && length)
+			WideCharToMultiByte(CP_UTF8, 0, text, (int)(length < 160 ? length : 160), name, sizeof name - 1, NULL, NULL);
+		wsprintfA(note, "raven-xaml: frame Navigate type=%s length=%u\n", name, (unsigned)length);
+		raven_trace_note(note);
+	}
 	frame_set_source(self, text, length);
 	return S_OK;
 }
@@ -2727,6 +2855,50 @@ static void frame_navigated_deliver(struct frame *self)
 		IInspectable_Release(args);
 }
 
+/* A frame becomes Loaded the first time a page has completed navigation into it. The XAML host's layout walk follows
+ * immediately after this call; holding onto the handler snapshot lets a callback navigate without invalidating the list. */
+static void frame_loaded_deliver(struct frame *self)
+{
+	IUnknown **handlers = NULL;
+	ULONG count = 0;
+	for (struct framework_handler *entry = self->framework_handlers; entry; entry = entry->next)
+		if (entry->kind == 0)
+			++count;
+	if (!count || self->is_loaded)
+		return;
+	char loaded_note[96];
+	wsprintfA(loaded_note, "raven-frame: Loaded event dispatch handlers=%u\n", (unsigned)count);
+	raven_trace_note(loaded_note);
+	self->is_loaded = TRUE;
+	handlers = ALLOC((size_t)count * sizeof *handlers);
+	if (!handlers)
+		return;
+	ULONG copied = 0;
+	for (struct framework_handler *entry = self->framework_handlers; entry && copied < count; entry = entry->next) {
+		if (entry->kind != 0)
+			continue;
+		IUnknown_AddRef(entry->handler);
+		handlers[copied++] = entry->handler;
+	}
+	IInspectable *args = raven_xaml_routed_event_args_create();
+	typedef HRESULT (STDMETHODCALLTYPE *loaded_invoke)(IUnknown *, IInspectable *, IInspectable *);
+	for (ULONG index = 0; index < copied; ++index) {
+		if (args) {
+			loaded_invoke invoke = (loaded_invoke)(*(void ***)handlers[index])[3];
+			const HRESULT result = invoke(handlers[index], (IInspectable *)&self->first, args);
+			if (FAILED(result)) {
+				char note[96];
+				wsprintfA(note, "raven-frame: Loaded handler failed 0x%08x\n", (unsigned)result);
+				raven_trace_note(note);
+			}
+		}
+		IUnknown_Release(handlers[index]);
+	}
+	if (args)
+		IInspectable_Release(args);
+	FREE(handlers);
+}
+
 static HRESULT frame_navigate(struct frame *self, uint64_t type_address, uint64_t parameter_address, uint64_t result)
 {
 	const xaml_type_name *type = (const xaml_type_name *)(uintptr_t)type_address;
@@ -2736,23 +2908,66 @@ static HRESULT frame_navigate(struct frame *self, uint64_t type_address, uint64_
 	const WCHAR *text;
 	if (navigated)
 		*navigated = FALSE;
-	if (!type || !type->Name)
+	if (!type || !type->Name) {
+		raven_trace_note("raven-xaml: frame Navigate received an empty type\n");
 		return S_OK;
+	}
 	text = WindowsGetStringRawBuffer(type->Name, &length);
-	if (FAILED(raven_xaml_create_named(text, length, &page_object)) || !page_object) {
+	{
+		char name[192] = "";
+		if (text && length)
+			WideCharToMultiByte(CP_UTF8, 0, text, (int)(length < 160 ? length : 160), name, sizeof name - 1, NULL, NULL);
+		char note[256];
+		wsprintfA(note, "raven-xaml: frame Navigate type=%s length=%u\n", name, (unsigned)length);
+		raven_trace_note(note);
+	}
+	/* A compiled application's Navigate(Type) arrives as an assembly-qualified TypeName. Resolve that
+	 * through the app's IXamlMetadataProvider before consulting the framework name table: the provider's
+	 * string overload can return a fallback XamlType (often IDependencyObject) for an unknown name, which
+	 * looks like success but cannot receive the page's generated IComponentConnector calls. */
+	BOOL app_type = FALSE;
+	for (UINT32 i = 0; i < length; ++i) {
+		if (text[i] == L',') { app_type = TRUE; break; }
+	}
+	HRESULT create_result = CLASS_E_CLASSNOTAVAILABLE;
+	if (app_type)
+		create_result = raven_xaml_create_from_type(type, &page_object);
+	if (FAILED(create_result) || !page_object) {
 		if (page_object)
 			IInspectable_Release(page_object);
 		page_object = NULL;
-		/* The framework table does not carry application page types: the app's own IXamlMetadataProvider (the
-		 * XamlTypeInfo provider on its Application CCW) is the documented creation path — GetXamlType with the
-		 * TypeName exactly as navigated, then the type's ActivateInstance. */
-		if (FAILED(raven_xaml_create_from_type(type, &page_object)) || !page_object) {
-			if (page_object)
-				IInspectable_Release(page_object);
-			raven_trace_note("raven-xaml: frame navigate found no page\n");
-			return S_OK;
+		create_result = raven_xaml_create_named(text, length, &page_object);
+	}
+	if ((FAILED(create_result) || !page_object) && !app_type) {
+		if (page_object)
+			IInspectable_Release(page_object);
+		page_object = NULL;
+		create_result = raven_xaml_create_from_type(type, &page_object);
+	}
+	if (GetEnvironmentVariableA("RAVEN_TRACE_FRAME_CREATE", NULL, 0)) {
+		char note[128];
+		wsprintfA(note, "raven-xaml: frame Navigate activation hr=0x%08lx page=%p app_type=%u\n",
+			(unsigned long)create_result, page_object, (unsigned)app_type);
+		raven_trace_note(note);
+	}
+	if (FAILED(create_result) || !page_object) {
+		if (page_object)
+			IInspectable_Release(page_object);
+		raven_trace_note("raven-xaml: frame navigate found no page\n");
+		return S_OK;
+	}
+	{
+		HSTRING page_name = NULL;
+		if (SUCCEEDED(IInspectable_GetRuntimeClassName(page_object, &page_name)) && page_name) {
+			UINT32 n = 0;
+			const WCHAR *w = WindowsGetStringRawBuffer(page_name, &n);
+			char ascii[128] = {0}, note[192];
+			WideCharToMultiByte(CP_UTF8, 0, w, n, ascii, sizeof ascii - 1, NULL, NULL);
+			wsprintfA(note, "raven-xaml: frame Navigate page class=%s ptr=%08lx%08lx\n", ascii,
+				(unsigned long)((uintptr_t)page_object >> 32), (unsigned long)(uintptr_t)page_object);
+			raven_trace_note(note);
+			WindowsDeleteString(page_name);
 		}
-		raven_trace_note("raven-xaml: frame navigate page created through the app metadata provider\n");
 	}
 	frame_set_source(self, text, length);
 	/* Hold the caller's parameter the way Windows does: it reaches the Navigated handlers and the page's
@@ -2769,7 +2984,23 @@ static HRESULT frame_navigate(struct frame *self, uint64_t type_address, uint64_
 	if (navigated)
 		*navigated = TRUE;
 	frame_navigated_deliver(self);
+	frame_loaded_deliver(self);
+	if (self->page) {
+		page_content_control *content_iface = NULL;
+		IInspectable *content = NULL;
+		if (SUCCEEDED(self->page->lpVtbl->QueryInterface(self->page,
+			&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIContentControl, (void **)&content_iface)) && content_iface) {
+			content_iface->lpVtbl->get_Content(content_iface, (uint64_t)(uintptr_t)&content);
+			content_iface->lpVtbl->Release(content_iface);
+		}
+		if (content) {
+			raven_xaml_element_loaded_tree(content);
+			IInspectable_Release(content);
+		}
+	}
 	raven_render_changed();
+	if (GetEnvironmentVariableA("RAVEN_TRACE_FRAME_CREATE", NULL, 0))
+		raven_trace_note("raven-xaml: frame Navigate completed\n");
 	return S_OK;
 }
 
@@ -2940,6 +3171,8 @@ static struct frame *create_frame(void)
 	InitializeCriticalSection(&frame->is_enabled_changed.lock);
 	raven_tracker_part_init(&frame->tracker, frame, &frame->refs, frame_owner_query);
 	element_ui_init(&frame->ui, frame, frame_ui_query, frame_ui_addref, frame_ui_release, frame_class);
+	element_ui_init(&frame->routed_ui, frame, frame_router_ui_query,
+		(element_reference_function)frame_addref, (element_reference_function)frame_release, frame_class);
 	frame->framework.lpVtbl = &frame_framework_table;
 	frame->framework.owner = frame;
 	frame->theme.lpVtbl = &frame_theme_table;
@@ -2992,6 +3225,11 @@ static struct frame *create_frame(void)
 		frame->vertical_alignment = 3;
 		frame->requested_theme = 1;
 		frame->allow_focus_on_interaction = 1;
+	}
+	{
+		char enabled[8] = "";
+		if (GetEnvironmentVariableA("RAVEN_TRACE_FRAME_CREATE", enabled, sizeof enabled) && enabled[0] && enabled[0] != '0')
+			raven_trace_note("raven-xaml: frame object initialized\n");
 	}
 	InterlockedIncrement(&raven_xaml_objects);
 	return frame;
@@ -4472,6 +4710,7 @@ HRESULT raven_xaml_frame_render_child(IInspectable *object, IInspectable **out)
 {
 	frame1 *frame = NULL;
 	IInspectable *templated = NULL;
+	static volatile LONG trace_count;
 	if (!out)
 		return E_POINTER;
 	*out = NULL;
@@ -4479,13 +4718,30 @@ HRESULT raven_xaml_frame_render_child(IInspectable *object, IInspectable **out)
 		*out = templated;
 		return S_OK;
 	}
-	if (FAILED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIFrame, (void **)&frame)) || !frame)
+	const HRESULT queried = object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIFrame, (void **)&frame);
+	if (FAILED(queried) || !frame) {
+		if (InterlockedIncrement(&trace_count) <= 32) {
+			char note[128];
+			wsprintfA(note, "raven-render: frame child QueryInterface hr=%08lx frame=%p\n", (unsigned long)queried, frame);
+			raven_trace_note(note);
+		}
 		return S_FALSE;
+	}
 	if (frame->lpVtbl != &frame1_table) {
+		if (InterlockedIncrement(&trace_count) <= 32) {
+			char note[128];
+			wsprintfA(note, "raven-render: frame child unexpected vtbl=%p expected=%p\n", frame->lpVtbl, &frame1_table);
+			raven_trace_note(note);
+		}
 		frame->lpVtbl->Release(frame);
 		return S_FALSE;
 	}
 	struct frame *self = ((struct frame1_part *)frame)->owner;
+	if (InterlockedIncrement(&trace_count) <= 32) {
+		char note[128];
+		wsprintfA(note, "raven-render: frame child frame=%p page=%p\n", self, self->page);
+		raven_trace_note(note);
+	}
 	if (self->page) {
 		*out = self->page;
 		(*out)->lpVtbl->AddRef(*out);

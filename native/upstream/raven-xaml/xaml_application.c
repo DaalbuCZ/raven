@@ -661,6 +661,54 @@ static const __x_ABI_CWindows_CUI_CXaml_CIWindowCreatedEventArgsVtbl window_args
 	window_args_trust, window_args_window
 };
 
+/* A packaged protocol launch arrives as the executable's first guest argument. Keep the opaque URI in activation args,
+ * without tracing it: account callbacks can contain short-lived credentials. */
+static HRESULT protocol_arguments_from_command_line(IInspectable **out)
+{
+	const WCHAR *line = GetCommandLineW(), *argument, *end;
+	UINT32 length;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!line) { raven_trace_note("raven-startup: no command line for protocol activation\n"); return S_FALSE; }
+	/* The runtime quotes argv[0] and leaves a simple URI argument unquoted. */
+	if (*line == L'"') {
+		++line;
+		while (*line && *line != L'"') ++line;
+		if (*line == L'"') ++line;
+	} else {
+		while (*line && *line != L' ' && *line != L'\t') ++line;
+	}
+	for (;;) {
+		while (*line == L' ' || *line == L'\t') ++line;
+		/* Raven's run-process CLI may leave its argument delimiter in the guest command line. */
+		if (line[0] == L'-' && line[1] == L'-' && (line[2] == L' ' || line[2] == L'\t'))
+			line += 2;
+		else
+			break;
+	}
+	if (!*line) { raven_trace_note("raven-startup: no activation argument\n"); return S_FALSE; }
+	if (*line == L'"') {
+		argument = ++line;
+		while (*line && *line != L'"') ++line;
+		end = line;
+	} else {
+		argument = line;
+		while (*line && *line != L' ' && *line != L'\t') ++line;
+		end = line;
+	}
+	length = (UINT32)(end - argument);
+	if (length < 8 || argument[0] != L's' || argument[1] != L'h' || argument[2] != L'a' || argument[3] != L'p' ||
+		argument[4] != L'r' || argument[5] != L'3' || argument[6] != L'd' || argument[7] != L':') {
+		raven_trace_note("raven-startup: activation argument is not a shapr3d URI\n");
+		return S_FALSE;
+	}
+	{
+		HRESULT result = raven_protocol_arguments_create(argument, length, out);
+		if (SUCCEEDED(result)) raven_trace_note("raven-startup: protocol activation URI recognized\n");
+		return result;
+	}
+}
+
 static HRESULT start_application(void)
 {
 	IInspectable *application = NULL, *window = NULL, *launch = NULL;
@@ -669,8 +717,11 @@ static HRESULT start_application(void)
 	ICoreDispatcher *dispatcher = NULL;
 	struct window_created_args *args = NULL;
 	HRESULT result = raven_xaml_application_current(&application);
+	if (GetEnvironmentVariableA("RAVEN_TRACE_STARTUP", NULL, 0)) {
+		char line[160]; wsprintfA(line, "raven-startup: current application hr=0x%08lx object=%p\n", (unsigned long)result, application); OutputDebugStringA(line);
+	}
 	if (FAILED(result) || !application) return result;
-	if (!((struct application1_part *)application)->owner->outer) { result = S_OK; goto done; }
+	if (!((struct application1_part *)application)->owner->outer) { if (GetEnvironmentVariableA("RAVEN_TRACE_STARTUP", NULL, 0)) OutputDebugStringA("raven-startup: current application has no outer; launch skipped\n"); result = S_OK; goto done; }
 	result = IInspectable_QueryInterface(application, &IID__x_ABI_CWindows_CUI_CXaml_CIApplicationOverrides, (void **)&overrides);
 	if (FAILED(result)) goto done;
 	result = raven_xaml_window_current(&window);
@@ -684,11 +735,22 @@ static HRESULT start_application(void)
 	raven_weak_source_init(&args->weak, args, &args->refs, (raven_weak_query_fn)window_args_query);
 	InterlockedIncrement(&raven_xaml_objects);
 	result = overrides->lpVtbl->OnWindowCreated(overrides, (uintptr_t)&args->iface);
-	if (SUCCEEDED(result)) result = raven_launch_arguments_create(&launch);
-	if (SUCCEEDED(result)) result = overrides->lpVtbl->OnLaunched(overrides, (uintptr_t)launch);
+	if (GetEnvironmentVariableA("RAVEN_TRACE_STARTUP", NULL, 0)) { char line[128]; wsprintfA(line, "raven-startup: OnWindowCreated hr=0x%08lx\n", (unsigned long)result); OutputDebugStringA(line); }
+	HRESULT protocol_result = SUCCEEDED(result) ? protocol_arguments_from_command_line(&launch) : result;
+	if (protocol_result == S_FALSE)
+		result = raven_launch_arguments_create(&launch);
+	else
+		result = protocol_result;
+	if (GetEnvironmentVariableA("RAVEN_TRACE_STARTUP", NULL, 0)) {
+		char line[128]; wsprintfA(line, "raven-startup: activation args hr=0x%08lx protocol=%u\n", (unsigned long)result, protocol_result != S_FALSE); OutputDebugStringA(line);
+	}
+	if (protocol_result != S_FALSE) raven_trace_note("raven-startup: invoking OnActivated\n");
+	if (SUCCEEDED(result)) result = protocol_result != S_FALSE ? overrides->lpVtbl->OnActivated(overrides, (uintptr_t)launch) : overrides->lpVtbl->OnLaunched(overrides, (uintptr_t)launch);
+	if (protocol_result != S_FALSE) { char line[128]; wsprintfA(line, "raven-startup: OnActivated hr=0x%08lx\n", (unsigned long)result); raven_trace_note(line); }
 	if (SUCCEEDED(result)) result = raven_current_window(&core);
 	if (SUCCEEDED(result)) result = ICoreWindow_get_Dispatcher(core, &dispatcher);
 	if (SUCCEEDED(result)) result = ICoreDispatcher_ProcessEvents(dispatcher, CoreProcessEventsOption_ProcessUntilQuit);
+	if (GetEnvironmentVariableA("RAVEN_TRACE_STARTUP", NULL, 0)) { char line[128]; wsprintfA(line, "raven-startup: ProcessEvents hr=0x%08lx\n", (unsigned long)result); OutputDebugStringA(line); }
 done:
 	if (dispatcher) ICoreDispatcher_Release(dispatcher);
 	if (core) ICoreWindow_Release(core);
@@ -708,6 +770,9 @@ static HRESULT WINAPI statics_Start(xaml_application_statics *iface, uint64_t ca
 	void *vtable;
 	HRESULT result;
 	(void)iface;
+	if (GetEnvironmentVariableA("RAVEN_TRACE_STARTUP", NULL, 0)) {
+		char line[128]; wsprintfA(line, "raven-startup: Application.Start callback=%p\n", (void *)(uintptr_t)callback); OutputDebugStringA(line);
+	}
 
 	if (!callback)
 		return E_POINTER;
@@ -723,7 +788,9 @@ static HRESULT WINAPI statics_Start(xaml_application_statics *iface, uint64_t ca
 	result = raven_application_enter_xaml();
 	if (SUCCEEDED(result)) {
 		result = invoke((void *)(uintptr_t)callback, (IInspectable *)parameters);
+		if (GetEnvironmentVariableA("RAVEN_TRACE_STARTUP", NULL, 0)) { char line[128]; wsprintfA(line, "raven-startup: initialization callback hr=0x%08lx\n", (unsigned long)result); OutputDebugStringA(line); }
 		if (SUCCEEDED(result)) result = start_application();
+		if (GetEnvironmentVariableA("RAVEN_TRACE_STARTUP", NULL, 0)) { char line[128]; wsprintfA(line, "raven-startup: start_application hr=0x%08lx\n", (unsigned long)result); OutputDebugStringA(line); }
 		raven_application_leave_xaml();
 	}
 	params_release((application_params *)parameters);
@@ -898,6 +965,7 @@ static HRESULT WINAPI factory_activate(IActivationFactory *iface, IInspectable *
 	*out = NULL;
 	if (!(application = create_application(NULL)))
 		return E_OUTOFMEMORY;
+	if (GetEnvironmentVariableA("RAVEN_TRACE_STARTUP", NULL, 0)) OutputDebugStringA("raven-startup: Application.ActivateInstance\n");
 	*out = (IInspectable *)&application->first;
 	set_current(&application->first);
 	return S_OK;
@@ -916,6 +984,9 @@ static HRESULT WINAPI factory_create(xaml_application_factory *iface, uint64_t o
 		return E_POINTER;
 	if (inner)
 		*(void **)(uintptr_t)inner = NULL;
+	if (GetEnvironmentVariableA("RAVEN_TRACE_STARTUP", NULL, 0)) {
+		char line[160]; wsprintfA(line, "raven-startup: Application.CreateInstance outer=%p inner=%p\n", (void *)(uintptr_t)outer, (void *)(uintptr_t)inner); OutputDebugStringA(line);
+	}
 	if (!(application = create_application((IInspectable *)(uintptr_t)outer)))
 		return E_OUTOFMEMORY;
 	if (outer) {

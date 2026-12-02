@@ -116,6 +116,7 @@ static const struct metadata_entry entries[] = {
 	 * types — the template value and the presenter inside it. ContentPresenter is not in the runtime catalog, so its
 	 * activation falls to the loader's engine-internal factory path, not RoActivateInstance. */
 	{191, L"ControlTemplate", L"Windows.UI.Xaml.Controls.ControlTemplate"},
+	{194, L"DataTemplate", L"Windows.UI.Xaml.DataTemplate"},
 	{296, L"ContentPresenter", L"Windows.UI.Xaml.Controls.ContentPresenter"},
 	/* The media brush the compiled theme dictionaries build: the XBFs' xmlns is "using:Microsoft.UI.Xaml.Media" (the
 	 * WinUI namespace), so that is the runtime class the stable index carries; activation lands on the loader's
@@ -125,6 +126,7 @@ static const struct metadata_entry entries[] = {
 	 * stable 470, verified against the generated xbf_type_names table): the catalog carries the class and the
 	 * engine's element factory serves it. */
 	{470, L"Rectangle", L"Windows.UI.Xaml.Shapes.Rectangle"},
+	{438, L"Ellipse", L"Windows.UI.Xaml.Shapes.Ellipse"},
 };
 
 const WCHAR *raven_xaml_class_by_stable(uint32_t stable)
@@ -146,6 +148,42 @@ const WCHAR *raven_xaml_property_by_stable(uint32_t stable)
 static int same_text(const WCHAR *text, UINT32 length, const WCHAR *name)
 {
 	return text && CompareStringOrdinal(text, (int)length, name, -1, FALSE) == CSTR_EQUAL;
+}
+
+static int trace_welcome_page_name(const WCHAR *text, UINT32 length)
+{
+	static const WCHAR prefix[] = L"Shapr3D.App.WelcomePage";
+	return text && length >= ARRAYSIZE(prefix) - 1 &&
+		CompareStringOrdinal(text, ARRAYSIZE(prefix) - 1, prefix, ARRAYSIZE(prefix) - 1, FALSE) == CSTR_EQUAL;
+}
+
+static void trace_provider_type(__x_ABI_CWindows_CUI_CXaml_CMarkup_CIXamlType *type,
+	const WCHAR *requested, UINT32 requested_length, const char *overload)
+{
+	HSTRING resolved = NULL;
+	boolean constructible = FALSE;
+	HRESULT name_result, constructible_result;
+	char wanted[144] = "?", actual[144] = "?", note[384];
+	if (!type || !trace_welcome_page_name(requested, requested_length))
+		return;
+	if (requested && requested_length)
+		WideCharToMultiByte(CP_UTF8, 0, requested, (int)(requested_length < 120 ? requested_length : 120),
+			wanted, sizeof(wanted) - 1, NULL, NULL);
+	name_result = type->lpVtbl->get_FullName(type, (uint64_t)(uintptr_t)&resolved);
+	constructible_result = type->lpVtbl->get_IsConstructible(type, (uint64_t)(uintptr_t)&constructible);
+	if (SUCCEEDED(name_result) && resolved) {
+		UINT32 length = 0;
+		const WCHAR *text = WindowsGetStringRawBuffer(resolved, &length);
+		if (text && length)
+			WideCharToMultiByte(CP_UTF8, 0, text, (int)(length < 120 ? length : 120),
+				actual, sizeof(actual) - 1, NULL, NULL);
+	}
+	wsprintfA(note, "raven-xaml: metadata type overload=%s request=%s resolved=%s name_hr=0x%08lx constructible=%u constructible_hr=0x%08lx\n",
+		overload, wanted, actual, (unsigned long)name_result, (unsigned)constructible,
+		(unsigned long)constructible_result);
+	raven_trace_note(note);
+	if (resolved)
+		WindowsDeleteString(resolved);
 }
 
 /* The application's XAML metadata provider: the XamlTypeInfo provider .NET Native generates for every compiled XAML app,
@@ -186,16 +224,32 @@ static HRESULT provider_type_by_name(__x_ABI_CWindows_CUI_CXaml_CMarkup_CIXamlMe
 	*out = NULL;
 	if (original && original->Name) {
 		result = provider->lpVtbl->GetXamlType(provider, (uint64_t)(uintptr_t)original, (uint64_t)(uintptr_t)out);
-		if (SUCCEEDED(result) && *out)
+		if (SUCCEEDED(result) && *out) {
+			trace_provider_type(*out, name, length, "TypeName");
 			return S_OK;
+		}
+		if (trace_welcome_page_name(name, length)) {
+			char note[128];
+			wsprintfA(note, "raven-xaml: metadata lookup overload=TypeName hr=0x%08lx type=%p\n",
+				(unsigned long)result, *out);
+			raven_trace_note(note);
+		}
 	}
 	result = WindowsCreateString(name, length, &full_name);
 	if (FAILED(result))
 		return result;
 	result = provider->lpVtbl->GetXamlType2(provider, (uint64_t)(uintptr_t)full_name, (uint64_t)(uintptr_t)out);
 	WindowsDeleteString(full_name);
-	if (SUCCEEDED(result) && *out)
+	if (SUCCEEDED(result) && *out) {
+		trace_provider_type(*out, name, length, "String-full");
 		return S_OK;
+	}
+	if (trace_welcome_page_name(name, length)) {
+		char note[128];
+		wsprintfA(note, "raven-xaml: metadata lookup overload=String-full hr=0x%08lx type=%p\n",
+			(unsigned long)result, *out);
+		raven_trace_note(note);
+	}
 	UINT32 plain = 0;
 	for (UINT32 index = 0; index < length; ++index) {
 		if (name[index] == L',')
@@ -209,6 +263,14 @@ static HRESULT provider_type_by_name(__x_ABI_CWindows_CUI_CXaml_CMarkup_CIXamlMe
 		return result;
 	result = provider->lpVtbl->GetXamlType2(provider, (uint64_t)(uintptr_t)full_name, (uint64_t)(uintptr_t)out);
 	WindowsDeleteString(full_name);
+	if (SUCCEEDED(result) && *out)
+		trace_provider_type(*out, name, length, "String-plain");
+	else if (trace_welcome_page_name(name, length)) {
+		char note[128];
+		wsprintfA(note, "raven-xaml: metadata lookup overload=String-plain hr=0x%08lx type=%p\n",
+			(unsigned long)result, *out);
+		raven_trace_note(note);
+	}
 	return result;
 }
 
@@ -219,6 +281,12 @@ static HRESULT provider_activate(__x_ABI_CWindows_CUI_CXaml_CMarkup_CIXamlType *
 	const WCHAR *name, UINT32 length, IInspectable **out)
 {
 	HRESULT result = type->lpVtbl->ActivateInstance(type, (uint64_t)(uintptr_t)out);
+	if (trace_welcome_page_name(name, length)) {
+		char note[192];
+		wsprintfA(note, "raven-xaml: metadata activate WelcomePage hr=0x%08lx object=%p\n",
+			(unsigned long)result, *out);
+		raven_trace_note(note);
+	}
 	if (FAILED(result)) {
 		char note[96];
 		if (name) {

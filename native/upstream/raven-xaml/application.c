@@ -33,6 +33,7 @@ typedef __x_ABI_CWindows_CApplicationModel_CCore_CICoreApplicationViewTitleBar t
 static const WCHAR application_name[] = L"Windows.ApplicationModel.Core.CoreApplication";
 static const WCHAR view_name[] = L"Windows.ApplicationModel.Core.CoreApplicationView";
 static const WCHAR launch_name[] = L"Windows.ApplicationModel.Activation.LaunchActivatedEventArgs";
+static const WCHAR protocol_name[] = L"Windows.ApplicationModel.Activation.ProtocolActivatedEventArgs";
 
 /* engine-internal, package.c: the package-relative application id the manifest beside the image declares, or nothing
  * when the process carries no manifest identity */
@@ -259,11 +260,26 @@ struct prelaunch_vtable {
 	HRESULT (WINAPI *get_PrelaunchActivated)(struct prelaunch_interface *, boolean *);
 };
 struct prelaunch_interface { const struct prelaunch_vtable *lpVtbl; };
+static const IID protocol_iid = {0x6095f4dd, 0xb7c0, 0x46ab, {0x81,0xfe,0xd9,0x0f,0x36,0xd0,0x0d,0x24}};
+struct protocol_interface;
+struct protocol_vtable {
+	HRESULT (WINAPI *QueryInterface)(struct protocol_interface *, REFIID, void **);
+	ULONG (WINAPI *AddRef)(struct protocol_interface *);
+	ULONG (WINAPI *Release)(struct protocol_interface *);
+	HRESULT (WINAPI *GetIids)(struct protocol_interface *, ULONG *, IID **);
+	HRESULT (WINAPI *GetRuntimeClassName)(struct protocol_interface *, HSTRING *);
+	HRESULT (WINAPI *GetTrustLevel)(struct protocol_interface *, TrustLevel *);
+	HRESULT (WINAPI *get_Uri)(struct protocol_interface *, IInspectable **);
+};
+struct protocol_interface { const struct protocol_vtable *lpVtbl; };
 struct launch_args {
 	IActivatedEventArgs iface;
 	LONG refs;
 	struct launch_interface launch;
 	struct prelaunch_interface prelaunch;
+	struct protocol_interface protocol;
+	IInspectable *uri;
+	ActivationKind kind;
 	struct raven_weak_source weak;
 };
 static HRESULT WINAPI args_query(IActivatedEventArgs *iface, REFIID iid, void **out)
@@ -273,9 +289,11 @@ static HRESULT WINAPI args_query(IActivatedEventArgs *iface, REFIID iid, void **
 	if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_IInspectable) || IsEqualIID(iid, &IID_IActivatedEventArgs))
 		*out = iface;
 	else if (IsEqualIID(iid, &launch_iid))
-		*out = &((struct launch_args *)iface)->launch;
+		{ if (((struct launch_args *)iface)->kind != ActivationKind_Launch) return E_NOINTERFACE; *out = &((struct launch_args *)iface)->launch; }
 	else if (IsEqualIID(iid, &prelaunch_iid))
-		*out = &((struct launch_args *)iface)->prelaunch;
+		{ if (((struct launch_args *)iface)->kind != ActivationKind_Launch) return E_NOINTERFACE; *out = &((struct launch_args *)iface)->prelaunch; }
+	else if (IsEqualIID(iid, &protocol_iid))
+		{ if (((struct launch_args *)iface)->kind != ActivationKind_Protocol) return E_NOINTERFACE; *out = &((struct launch_args *)iface)->protocol; }
 	else if (IsEqualIID(iid, &IID_IWeakReferenceSource))
 		*out = &((struct launch_args *)iface)->weak;
 	else return E_NOINTERFACE;
@@ -289,18 +307,20 @@ static ULONG WINAPI args_release(IActivatedEventArgs *iface)
 	LONG refs = InterlockedDecrement(&self->refs);
 	if (!refs) {
 		raven_weak_source_disconnect(&self->weak);
+		if (self->uri) IInspectable_Release(self->uri);
 		FREE(self);
 		InterlockedDecrement(&raven_xaml_objects);
 	}
 	return refs;
 }
 static HRESULT WINAPI args_iids(IActivatedEventArgs *iface, ULONG *count, IID **iids) { return no_iids(count, iids); }
-static HRESULT WINAPI args_class(IActivatedEventArgs *iface, HSTRING *out) { return class_string(launch_name, out); }
+static HRESULT WINAPI args_class(IActivatedEventArgs *iface, HSTRING *out)
+{ return class_string(((struct launch_args *)iface)->kind == ActivationKind_Protocol ? protocol_name : launch_name, out); }
 static HRESULT WINAPI args_trust(IActivatedEventArgs *iface, TrustLevel *out) { return base_trust(out); }
 static HRESULT WINAPI args_kind(IActivatedEventArgs *iface, ActivationKind *out)
 {
 	if (!out) return E_POINTER;
-	*out = ActivationKind_Launch;
+	*out = ((struct launch_args *)iface)->kind;
 	return S_OK;
 }
 static HRESULT WINAPI args_state(IActivatedEventArgs *iface, ApplicationExecutionState *out)
@@ -317,6 +337,31 @@ static HRESULT WINAPI args_splash(IActivatedEventArgs *iface, ISplashScreen **ou
 }
 static const IActivatedEventArgsVtbl args_table = {
 	args_query, args_addref, args_release, args_iids, args_class, args_trust, args_kind, args_state, args_splash
+};
+static struct launch_args *protocol_owner(struct protocol_interface *iface)
+{ return CONTAINING_RECORD(iface, struct launch_args, protocol); }
+static HRESULT WINAPI protocol_query(struct protocol_interface *iface, REFIID iid, void **out)
+{ return args_query(&protocol_owner(iface)->iface, iid, out); }
+static ULONG WINAPI protocol_addref(struct protocol_interface *iface)
+{ return args_addref(&protocol_owner(iface)->iface); }
+static ULONG WINAPI protocol_release(struct protocol_interface *iface)
+{ return args_release(&protocol_owner(iface)->iface); }
+static HRESULT WINAPI protocol_iids(struct protocol_interface *iface, ULONG *count, IID **iids)
+{ return no_iids(count, iids); }
+static HRESULT WINAPI protocol_class(struct protocol_interface *iface, HSTRING *out)
+{ return class_string(protocol_name, out); }
+static HRESULT WINAPI protocol_trust(struct protocol_interface *iface, TrustLevel *out)
+{ return base_trust(out); }
+static HRESULT WINAPI protocol_uri(struct protocol_interface *iface, IInspectable **out)
+{
+	struct launch_args *self = protocol_owner(iface);
+	if (!out) return E_POINTER;
+	*out = self->uri;
+	if (*out) IInspectable_AddRef(*out);
+	return *out ? S_OK : E_UNEXPECTED;
+}
+static const struct protocol_vtable protocol_table = {
+	protocol_query, protocol_addref, protocol_release, protocol_iids, protocol_class, protocol_trust, protocol_uri
 };
 static struct launch_args *launch_owner(struct launch_interface *iface) { return CONTAINING_RECORD(iface, struct launch_args, launch); }
 static HRESULT WINAPI launch_query(struct launch_interface *iface, REFIID iid, void **out) { return args_query(&launch_owner(iface)->iface, iid, out); }
@@ -361,11 +406,33 @@ HRESULT raven_launch_arguments_create(IInspectable **out)
 	if (!args) return E_OUTOFMEMORY;
 	args->iface.lpVtbl = &args_table;
 	args->refs = 1;
+	args->kind = ActivationKind_Launch;
 	args->launch.lpVtbl = &launch_table;
 	args->prelaunch.lpVtbl = &prelaunch_table;
 	raven_weak_source_init(&args->weak, args, &args->refs, (raven_weak_query_fn)args_query);
 	InterlockedIncrement(&raven_xaml_objects);
 	*out = (IInspectable *)&args->launch;
+	return S_OK;
+}
+
+HRESULT raven_protocol_arguments_create(const WCHAR *uri_text, UINT32 uri_length, IInspectable **out)
+{
+	struct launch_args *args;
+	HRESULT result;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!uri_text || !uri_length) return E_INVALIDARG;
+	args = ALLOC(sizeof *args);
+	if (!args) return E_OUTOFMEMORY;
+	args->iface.lpVtbl = &args_table;
+	args->refs = 1;
+	args->kind = ActivationKind_Protocol;
+	args->protocol.lpVtbl = &protocol_table;
+	result = raven_xaml_uri_create(uri_text, uri_length, &args->uri);
+	if (FAILED(result)) { FREE(args); return result; }
+	raven_weak_source_init(&args->weak, args, &args->refs, (raven_weak_query_fn)args_query);
+	InterlockedIncrement(&raven_xaml_objects);
+	*out = (IInspectable *)&args->iface;
 	return S_OK;
 }
 

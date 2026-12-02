@@ -30,6 +30,16 @@ namespace {
 
 constexpr uint64_t current_process = UINT64_MAX, current_thread = UINT64_MAX - 1;
 
+static uint32_t available_processor_count(uint32_t maximum)
+{
+	uint32_t count = std::thread::hardware_concurrency();
+	cpu_set_t allowed;
+	CPU_ZERO(&allowed);
+	if (::sched_getaffinity(0, sizeof allowed, &allowed) == 0 && CPU_COUNT(&allowed) > 0)
+		count = std::min(count, static_cast<uint32_t>(CPU_COUNT(&allowed)));
+	return std::max(1U, std::min(maximum, count));
+}
+
 // Civil date from days since 1970-01-01 (proleptic Gregorian), after Howard Hinnant's public-domain algorithm.
 struct Civil {
 	int year;
@@ -134,7 +144,7 @@ std::map<std::u16string, std::pair<std::u16string, std::u16string>> default_envi
 	add(u"HOMEDRIVE", u"C:");
 	add(u"HOMEPATH", u"\\Users\\" + user);
 	add(u"LOCALAPPDATA", profile + u"\\AppData\\Local");
-	add(u"NUMBER_OF_PROCESSORS", widen_ascii(std::to_string(std::max(1U, std::min(64U, std::thread::hardware_concurrency())))));
+	add(u"NUMBER_OF_PROCESSORS", widen_ascii(std::to_string(available_processor_count(64))));
 	add(u"OS", u"Windows_NT");
 	add(u"Path", u"C:\\Windows\\system32;C:\\Windows;C:\\Windows\\System32\\Wbem");
 	add(u"PATHEXT", u".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC");
@@ -594,7 +604,7 @@ void register_system_api(ApiRegistry &registry, KernelContext &context)
 	const auto system_information = [](ApiCall &call) {
 		// A 32-bit program sees the 36-byte layout and its own address range; GetNativeSystemInfo still names the x64 processor.
 		if (call.pointer_width() == 4) {
-			const uint32_t processors = std::max(1U, std::min(32U, std::thread::hardware_concurrency()));
+			const uint32_t processors = available_processor_count(32);
 			const uint32_t mask = processors >= 32 ? ~0U : (1U << processors) - 1;
 			const uint32_t fields[9] = {9, 4096, 0x10000, 0x7ffeffff, mask, processors, 8664, 65536, 6};
 			std::vector<uint8_t> bytes(36);
@@ -605,7 +615,7 @@ void register_system_api(ApiRegistry &registry, KernelContext &context)
 		std::vector<uint8_t> bytes(48);
 		const uint16_t architecture = 9;
 		std::memcpy(bytes.data(), &architecture, 2);
-		const uint32_t page = 4096, granularity = 65536, processors = std::max(1U, std::min(64U, std::thread::hardware_concurrency())), type = 8664;
+		const uint32_t page = 4096, granularity = 65536, processors = available_processor_count(64), type = 8664;
 		const uint64_t minimum = 0x10000, maximum = native_user_limit - 1, mask = processors >= 64 ? ~0ULL : (1ULL << processors) - 1;
 		std::memcpy(bytes.data() + 4, &page, 4);
 		std::memcpy(bytes.data() + 8, &minimum, 8);

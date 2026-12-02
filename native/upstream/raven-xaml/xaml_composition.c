@@ -138,7 +138,26 @@ struct composition_target {
 	__x_ABI_CWindows_CUI_CCore_CICoreWindow *window;
 	visual1 *root;
 	struct composition_visual *root_data;
+	HWND overlay;
 };
+
+static const WCHAR composition_overlay_class[] = L"Raven.Xaml.CompositionOverlay";
+static LRESULT CALLBACK composition_overlay_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
+{
+	if (message == WM_NCHITTEST) return HTTRANSPARENT;
+	if (message == WM_ERASEBKGND) return 1;
+	return DefWindowProcW(hwnd, message, wparam, lparam);
+}
+
+static BOOL composition_overlay_register(void)
+{
+	WNDCLASSW definition;
+	ZeroMemory(&definition, sizeof definition);
+	definition.lpfnWndProc = composition_overlay_proc;
+	definition.hInstance = GetModuleHandleW(NULL);
+	definition.lpszClassName = composition_overlay_class;
+	return RegisterClassW(&definition) != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
+}
 
 enum composition_kind { composition_container, composition_sprite };
 
@@ -173,6 +192,8 @@ struct composition_sprite {
 	float text_font_size;
 	COLORREF text_color;
 	BYTE text_alpha;
+	BYTE *image_pixels;
+	UINT32 image_width, image_height, image_stride;
 };
 
 struct composition_brush {
@@ -1262,6 +1283,10 @@ static ULONG visual_release(struct composition_visual *self)
 				HeapFree(GetProcessHeap(), 0, sprite->text);
 				sprite->text = NULL;
 			}
+			if (sprite->image_pixels) {
+				HeapFree(GetProcessHeap(), 0, sprite->image_pixels);
+				sprite->image_pixels = NULL;
+			}
 		} else {
 			struct composition_container *container = (struct composition_container *)
 				((char *)self - offsetof(struct composition_container, base));
@@ -1794,6 +1819,7 @@ static ULONG target_release(struct composition_target *self)
 	const LONG refs = InterlockedDecrement(&self->refs);
 	if (!refs) {
 		targets_detach(self);
+		if (self->overlay) DestroyWindow(self->overlay);
 		if (self->root)
 			self->root->lpVtbl->Release(self->root);
 		if (self->window)
@@ -2023,8 +2049,12 @@ HRESULT raven_composition_text_extent(const WCHAR *text, UINT32 length, float fo
 	if (!text || !length)
 		return S_OK;
 	text_fonts_init();
-	if (text_fonts.state != 2 || !text_fonts.font)
+	if (text_fonts.state != 2 || !text_fonts.font) {
+		/* Keep Auto rows and columns usable when the host font service has no face to open. */
+		*width = (float)length * font_size * 0.6f;
+		*height = font_size * 1.35f;
 		return S_OK;
+	}
 	const int px = (int)(font_size * scale + 0.5f);
 	if (px <= 0 || px > 4096)
 		return S_OK;
@@ -2051,8 +2081,24 @@ static void paint_sprite_text(HDC dc, struct composition_sprite *sprite, float x
 	float scale)
 {
 	text_fonts_init();
-	if (text_fonts.state != 2 || !text_fonts.font)
+	if (text_fonts.state != 2 || !text_fonts.font) {
+		const int px = (int)(sprite->text_font_size * scale + 0.5f);
+		if (px <= 0 || px > 4096 || !sprite->text || !sprite->text_length)
+			return;
+		HFONT font = CreateFontW(px, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+			OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Arial");
+		HGDIOBJ previous_font = font ? SelectObject(dc, font) : NULL;
+		const int previous_mode = SetBkMode(dc, TRANSPARENT);
+		const COLORREF previous_color = SetTextColor(dc, sprite->text_color);
+		TextOutW(dc, (int)(x + 0.5f), (int)(y + 0.5f), sprite->text, (int)sprite->text_length);
+		SetTextColor(dc, previous_color);
+		SetBkMode(dc, previous_mode);
+		if (previous_font)
+			SelectObject(dc, previous_font);
+		if (font)
+			DeleteObject(font);
 		return;
+	}
 	/* The em size is the pixel size the 16.16 fixed point of the service wants; the bound keeps a runaway size from
 	 * reaching the shift or the allocation. */
 	const int px = (int)(sprite->text_font_size * scale + 0.5f);
@@ -2109,10 +2155,12 @@ static void paint_sprite_text(HDC dc, struct composition_sprite *sprite, float x
 			!text_fonts.metrics(text_fonts.font, glyph, metrics))
 			break;
 		INT32 bounds[4];
-		const DWORD size = text_fonts.render(text_fonts.font, glyph, px << 16, NULL, 0, NULL, 0, bounds, 0, 0);
+		/* Request grayscale coverage: this path consumes one coverage byte per pixel. Mode 0 is packed monochrome
+		 * and makes the same byte indexing treat bit groups as pixels, dropping or corrupting small glyphs. */
+		const DWORD size = text_fonts.render(text_fonts.font, glyph, px << 16, NULL, 1, NULL, 0, bounds, 0, 0);
 		if (size) {
 			BYTE *coverage = ALLOC(size);
-			if (coverage && text_fonts.render(text_fonts.font, glyph, px << 16, NULL, 0, coverage, size, bounds, 0, 0) == size) {
+			if (coverage && text_fonts.render(text_fonts.font, glyph, px << 16, NULL, 1, coverage, size, bounds, 0, 0) == size) {
 				/* The bounds are the ink box around the glyph origin on the baseline, y downward; the pixels the run
 				 * bound does not carry are skipped. */
 				const int left = (int)(pen + 0.5f) + bounds[0];
@@ -2124,12 +2172,15 @@ static void paint_sprite_text(HDC dc, struct composition_sprite *sprite, float x
 						continue;
 					for (int column = 0; column < columns; ++column) {
 						const int x = left + column;
-						if ((x < 0 || x >= run_width) || coverage[(size_t)row * columns + column] != 255)
+						if (x < 0 || x >= run_width)
 							continue;
 						BYTE *pixel = pixels + ((size_t)y * run_width + x) * 4;
-						pixel[0] = GetBValue(sprite->text_color);
-						pixel[1] = GetGValue(sprite->text_color);
-						pixel[2] = GetRValue(sprite->text_color);
+						const unsigned coverage_alpha = (unsigned)coverage[(size_t)row * columns + column] * sprite->text_alpha / 255;
+						if (!coverage_alpha)
+							continue;
+						const BYTE color[3] = {GetBValue(sprite->text_color), GetGValue(sprite->text_color), GetRValue(sprite->text_color)};
+						for (unsigned channel = 0; channel < 3; ++channel)
+							pixel[channel] = (BYTE)(((unsigned)color[channel] * coverage_alpha + (unsigned)pixel[channel] * (255 - coverage_alpha) + 127) / 255);
 						pixel[3] = 255;
 					}
 				}
@@ -2143,6 +2194,25 @@ static void paint_sprite_text(HDC dc, struct composition_sprite *sprite, float x
 	SelectObject(memory, previous);
 	DeleteObject(bitmap);
 	DeleteDC(memory);
+}
+
+static void paint_sprite_image(HDC dc, struct composition_sprite *sprite, float x, float y, float width, float height,
+	float scale)
+{
+	BITMAPINFO info;
+	LONG left = (LONG)(x + 0.5f), top = (LONG)(y + 0.5f);
+	LONG right = (LONG)(x + width * scale + 0.5f), bottom = (LONG)(y + height * scale + 0.5f);
+	if (!sprite->image_pixels || !sprite->image_width || !sprite->image_height || right <= left || bottom <= top)
+		return;
+	memset(&info, 0, sizeof info);
+	info.bmiHeader.biSize = sizeof info.bmiHeader;
+	info.bmiHeader.biWidth = (LONG)sprite->image_width;
+	info.bmiHeader.biHeight = -(LONG)sprite->image_height;
+	info.bmiHeader.biPlanes = 1;
+	info.bmiHeader.biBitCount = 32;
+	info.bmiHeader.biCompression = BI_RGB;
+	StretchDIBits(dc, left, top, right - left, bottom - top, 0, 0, sprite->image_width, sprite->image_height,
+		sprite->image_pixels, &info, DIB_RGB_COLORS, SRCCOPY);
 }
 
 static void paint_visual(struct composition_visual *visual, HDC dc, float origin_x, float origin_y, float scale)
@@ -2162,6 +2232,8 @@ static void paint_visual(struct composition_visual *visual, HDC dc, float origin
 			rect.bottom = (LONG)(y + visual->size.Y * scale + 0.5f);
 			FillRect(dc, &rect, brush_fill(sprite->brush_data));
 		}
+		if (sprite->image_pixels)
+			paint_sprite_image(dc, sprite, x, y, visual->size.X, visual->size.Y, scale);
 		/* The text payload draws above the background fill, at the sprite's origin; the font service section above carries
 		 * the constraints of the path. */
 		if (sprite->text && sprite->text_length && sprite->text_alpha)
@@ -2180,18 +2252,38 @@ static void present_target(struct composition_target *target)
 {
 	HWND hwnd = NULL;
 	float scale = 1.0f;
-	if (raven_window_composition_surface(target->window, &hwnd, &scale) != S_OK || !hwnd)
+	const HRESULT surface_result = raven_window_composition_surface(target->window, &hwnd, &scale);
+	const BOOL trace = GetEnvironmentVariableA("RAVEN_TRACE_COMPOSITION", NULL, 0) != 0;
+	if (FAILED(surface_result) || !hwnd) {
+		if (trace) { char line[128]; wsprintfA(line, "raven-composition: no surface hr=%08lx have-hwnd=%d\n", (unsigned long)surface_result, hwnd != NULL); OutputDebugStringA(line); }
 		return;
-	HDC dc = GetDC(hwnd);
+	}
 	RECT client;
-	if (dc && GetClientRect(hwnd, &client)) {
+	if (GetClientRect(hwnd, &client)) {
+		if (!target->overlay && composition_overlay_register())
+			target->overlay = CreateWindowExW(WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
+				composition_overlay_class, L"", WS_CHILD | WS_VISIBLE,
+				0, 0, client.right - client.left, client.bottom - client.top, hwnd, NULL, GetModuleHandleW(NULL), NULL);
+		if (target->overlay)
+			SetWindowPos(target->overlay, HWND_TOP, 0, 0, client.right - client.left,
+				client.bottom - client.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+		HDC dc = target->overlay ? GetDC(target->overlay) : NULL;
+		if (dc) {
 		/* The CPU fallback repaints the whole surface; a damage-tracked or GPU path replaces this. */
-		FillRect(dc, &client, GetStockObject(BLACK_BRUSH));
+		RECT overlay_client;
+		GetClientRect(target->overlay, &overlay_client);
+		FillRect(dc, &overlay_client, GetStockObject(WHITE_BRUSH));
 		if (target->root_data)
 			paint_visual(target->root_data, dc, 0, 0, scale);
+		if (trace) { char line[160]; wsprintfA(line, "raven-composition: target have-overlay=%d have-root=%d client=%ldx%ld pixel=%06lx\n", target->overlay != NULL, target->root_data != NULL, client.right-client.left, client.bottom-client.top, (unsigned long)GetPixel(dc, 10, 10)); OutputDebugStringA(line); }
+		ReleaseDC(target->overlay, dc);
+		/* The host presents GDI child-window pixels to Wayland while presenting their parent. This CPU
+		 * composition surface paints directly through GetDC, so explicitly finish a paint on the overlay
+		 * to publish the updated child bitmap with its parent frame. */
+		InvalidateRect(target->overlay, NULL, FALSE);
+		UpdateWindow(target->overlay);
+		} else if (trace) { char line[128]; wsprintfA(line, "raven-composition: no dc have-overlay=%d client=%ldx%ld\n", target->overlay != NULL, client.right-client.left, client.bottom-client.top); OutputDebugStringA(line); }
 	}
-	if (dc)
-		ReleaseDC(hwnd, dc);
 }
 
 static void compositor_dirty(struct compositor_state *compositor)
@@ -2461,6 +2553,42 @@ HRESULT raven_composition_sprite_text(visual1 *visual, const WCHAR *text, UINT32
 	sprite->text_font_size = font_size;
 	sprite->text_color = color;
 	sprite->text_alpha = alpha;
+	compositor_dirty(self->compositor);
+	return S_OK;
+}
+
+HRESULT raven_composition_sprite_image(IInspectable *visual, const BYTE *pixels, UINT32 width, UINT32 height, UINT32 stride)
+{
+	visual1 *part = NULL;
+	BYTE *copy = NULL;
+	struct composition_visual *self;
+	struct composition_sprite *sprite;
+	if (!visual || (!pixels && width && height) || (width && stride < width * 4u))
+		return E_INVALIDARG;
+	if (width && height) {
+		if (height > SIZE_MAX / stride || (size_t)stride * height > 64u * 1024u * 1024u)
+			return E_INVALIDARG;
+		copy = HeapAlloc(GetProcessHeap(), 0, (size_t)stride * height);
+		if (!copy)
+			return E_OUTOFMEMORY;
+		memcpy(copy, pixels, (size_t)stride * height);
+	}
+	if (FAILED(visual->lpVtbl->QueryInterface(visual, &IID___x_ABI_CWindows_CUI_CComposition_CIVisual, (void **)&part)) || !part) {
+		if (copy) HeapFree(GetProcessHeap(), 0, copy);
+		return E_NOINTERFACE;
+	}
+	self = visual_of_part(part, offsetof(struct composition_visual, first));
+	part->lpVtbl->Release(part);
+	if (self->kind != composition_sprite) {
+		if (copy) HeapFree(GetProcessHeap(), 0, copy);
+		return E_INVALIDARG;
+	}
+	sprite = (struct composition_sprite *)((char *)self - offsetof(struct composition_sprite, base));
+	if (sprite->image_pixels) HeapFree(GetProcessHeap(), 0, sprite->image_pixels);
+	sprite->image_pixels = copy;
+	sprite->image_width = copy ? width : 0;
+	sprite->image_height = copy ? height : 0;
+	sprite->image_stride = copy ? stride : 0;
 	compositor_dirty(self->compositor);
 	return S_OK;
 }

@@ -1331,7 +1331,7 @@ __asm__(
 #ifdef __x86_64__
 __asm__(
 	".section .drectve\n"
-	".ascii \" -export:__intrinsic_setjmp -export:longjmp\"\n"
+	".ascii \" -export:__intrinsic_setjmp -export:__intrinsic_setjmpex=__intrinsic_setjmp -export:longjmp\"\n"
 	".text\n"
 	".globl __intrinsic_setjmp\n"
 	"__intrinsic_setjmp:\n"

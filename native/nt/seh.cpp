@@ -284,6 +284,28 @@ public:
 					if (offset != 0x98)
 						std::fprintf(stderr, " %llx", (unsigned long long)load64(origin, offset));
 				std::fprintf(stderr, "\n");
+				if (std::getenv("RAVEN_TRACE_EXCEPTION_MEMORY")) {
+					// Optional native-fault aid: preserve the few object/table words around the faulting
+					// register values. This lets a guest DLL's corrupted lookup chain be distinguished
+					// from a null COM argument without logging broad process memory by default.
+					for (const auto &[name, offset] : {std::pair{"rcx", size_t(0x80)}, std::pair{"rdx", size_t(0x88)},
+						std::pair{"rsi", size_t(0xa8)}, std::pair{"rdi", size_t(0xb0)}, std::pair{"r8", size_t(0xb8)},
+						std::pair{"r14", size_t(0xe8)}, std::pair{"rsp", size_t(0x98)}}) {
+						const uint64_t address = load64(origin, offset);
+						if (address < 0x10000) continue;
+						try {
+							const auto bytes = context.process.read_memory(address, 0x40);
+							std::fprintf(stderr, "raven:   fault memory %s=%llx", name, (unsigned long long)address);
+							for (size_t at = 0; at + sizeof(uint64_t) <= bytes.size(); at += sizeof(uint64_t)) {
+								uint64_t value = 0;
+								std::memcpy(&value, bytes.data() + at, sizeof value);
+								std::fprintf(stderr, " +%02zx=%016llx", at, (unsigned long long)value);
+							}
+							std::fprintf(stderr, "\n");
+						} catch (const std::exception &) {
+						}
+					}
+				}
 				// The .NET dead-reference marker (0xBAADF00D at object+0x10) dereferenced: show the dead object itself.
 				if (load64(origin, 0x80) == 0xffffffffbaadf00dULL) {
 					try {

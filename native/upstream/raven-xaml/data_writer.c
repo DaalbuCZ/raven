@@ -1826,6 +1826,7 @@ struct __x_ABI_CWindows_Security_CCryptography_CCore_CIHashAlgorithmProviderStat
 interface __x_ABI_CWindows_Security_CCryptography_CCore_CIHashAlgorithmProviderStatics { CONST_VTBL hash_statics_vtbl *lpVtbl; };
 
 static const WCHAR hash_class_name[] = L"Windows.Security.Cryptography.Core.HashAlgorithmProvider";
+static const WCHAR hash_names_class_name[] = L"Windows.Security.Cryptography.Core.HashAlgorithmNames";
 static HRESULT WINAPI hash_statics_query(hash_statics_i *iface, REFIID iid, void **out)
 {
 	(void)iface;
@@ -1888,6 +1889,73 @@ static const hash_statics_vtbl hash_statics_table = {
 };
 static hash_statics_i hash_statics_instance = {&hash_statics_table};
 
+/* HashAlgorithmNames exposes the algorithm identifiers as WinRT static HSTRING properties. Its
+ * interface is separate from HashAlgorithmProvider's statics even though both live in this file. */
+typedef struct __x_ABI_CWindows_Security_CCryptography_CCore_CIHashAlgorithmNamesStatics hash_names_i;
+typedef struct __x_ABI_CWindows_Security_CCryptography_CCore_CIHashAlgorithmNamesStaticsVtbl hash_names_vtbl;
+struct __x_ABI_CWindows_Security_CCryptography_CCore_CIHashAlgorithmNamesStaticsVtbl {
+	BEGIN_INTERFACE
+	HRESULT (WINAPI *QueryInterface)(hash_names_i *This, REFIID riid, void **object);
+	ULONG (WINAPI *AddRef)(hash_names_i *This);
+	ULONG (WINAPI *Release)(hash_names_i *This);
+	HRESULT (WINAPI *GetIids)(hash_names_i *This, ULONG *count, IID **iids);
+	HRESULT (WINAPI *GetRuntimeClassName)(hash_names_i *This, HSTRING *name);
+	HRESULT (WINAPI *GetTrustLevel)(hash_names_i *This, TrustLevel *level);
+	HRESULT (WINAPI *get_Md5)(hash_names_i *This, HSTRING *value);
+	HRESULT (WINAPI *get_Sha1)(hash_names_i *This, HSTRING *value);
+	HRESULT (WINAPI *get_Sha256)(hash_names_i *This, HSTRING *value);
+	HRESULT (WINAPI *get_Sha384)(hash_names_i *This, HSTRING *value);
+	HRESULT (WINAPI *get_Sha512)(hash_names_i *This, HSTRING *value);
+	END_INTERFACE
+};
+interface __x_ABI_CWindows_Security_CCryptography_CCore_CIHashAlgorithmNamesStatics { CONST_VTBL hash_names_vtbl *lpVtbl; };
+DEFINE_GUID(IID___x_ABI_CWindows_Security_CCryptography_CCore_CIHashAlgorithmNamesStatics,
+	0x6b5e0516, 0xde96, 0x4f0a, 0x8d, 0x57, 0xdc, 0xc9, 0xda, 0xe3, 0x6c, 0x76);
+
+static HRESULT WINAPI hash_names_query(hash_names_i *iface, REFIID iid, void **out)
+{
+	if (!out)
+		return E_POINTER;
+	*out = NULL;
+	if (equal_iid(iid, &IID_IUnknown) || equal_iid(iid, &IID_IInspectable) ||
+		equal_iid(iid, &IID_IAgileObject) || equal_iid(iid, &IID_IActivationFactory) ||
+		equal_iid(iid, &IID___x_ABI_CWindows_Security_CCryptography_CCore_CIHashAlgorithmNamesStatics)) {
+		*out = iface;
+		return S_OK;
+	}
+	return E_NOINTERFACE;
+}
+static ULONG WINAPI hash_names_addref(hash_names_i *iface) { (void)iface; return 2; }
+static ULONG WINAPI hash_names_release(hash_names_i *iface) { (void)iface; return 1; }
+static HRESULT WINAPI hash_names_iids(hash_names_i *iface, ULONG *count, IID **iids)
+{ (void)iface; return inspectable_iids(count, iids); }
+static HRESULT WINAPI hash_names_name(hash_names_i *iface, HSTRING *out)
+{
+	(void)iface;
+	if (!out) return E_POINTER;
+	return WindowsCreateString(hash_names_class_name, (UINT32)lstrlenW(hash_names_class_name), out);
+}
+static HRESULT WINAPI hash_names_trust(hash_names_i *iface, TrustLevel *out)
+{ (void)iface; if (!out) return E_POINTER; *out = BaseTrust; return S_OK; }
+static HRESULT hash_names_value(HSTRING *out, const WCHAR *text)
+{ if (!out) return E_POINTER; *out = NULL; return WindowsCreateString(text, (UINT32)lstrlenW(text), out); }
+static HRESULT WINAPI hash_names_md5(hash_names_i *iface, HSTRING *out)
+{ (void)iface; return hash_names_value(out, L"MD5"); }
+static HRESULT WINAPI hash_names_sha1(hash_names_i *iface, HSTRING *out)
+{ (void)iface; return hash_names_value(out, L"SHA1"); }
+static HRESULT WINAPI hash_names_sha256(hash_names_i *iface, HSTRING *out)
+{ (void)iface; return hash_names_value(out, L"SHA256"); }
+static HRESULT WINAPI hash_names_sha384(hash_names_i *iface, HSTRING *out)
+{ (void)iface; return hash_names_value(out, L"SHA384"); }
+static HRESULT WINAPI hash_names_sha512(hash_names_i *iface, HSTRING *out)
+{ (void)iface; return hash_names_value(out, L"SHA512"); }
+static const hash_names_vtbl hash_names_table = {
+	hash_names_query, hash_names_addref, hash_names_release, hash_names_iids,
+	hash_names_name, hash_names_trust, hash_names_md5, hash_names_sha1,
+	hash_names_sha256, hash_names_sha384, hash_names_sha512,
+};
+static hash_names_i hash_names_instance = {&hash_names_table};
+
 HRESULT raven_crypto_factory(HSTRING name, IActivationFactory **out)
 {
 	UINT32 length = 0;
@@ -1895,10 +1963,15 @@ HRESULT raven_crypto_factory(HSTRING name, IActivationFactory **out)
 	if (!out)
 		return E_POINTER;
 	*out = NULL;
-	if (length != ARRAYSIZE(hash_class_name) - 1 || CompareStringOrdinal(text, (int)length, hash_class_name, -1, FALSE) != CSTR_EQUAL)
-		return CLASS_E_CLASSNOTAVAILABLE;
-	*out = (IActivationFactory *)&hash_statics_instance;
-	return S_OK;
+	if (length == ARRAYSIZE(hash_class_name) - 1 && CompareStringOrdinal(text, (int)length, hash_class_name, -1, FALSE) == CSTR_EQUAL) {
+		*out = (IActivationFactory *)&hash_statics_instance;
+		return S_OK;
+	}
+	if (length == ARRAYSIZE(hash_names_class_name) - 1 && CompareStringOrdinal(text, (int)length, hash_names_class_name, -1, FALSE) == CSTR_EQUAL) {
+		*out = (IActivationFactory *)&hash_names_instance;
+		return S_OK;
+	}
+	return CLASS_E_CLASSNOTAVAILABLE;
 }
 
 /* ---- Windows.Security.Cryptography.CryptographicBuffer ----

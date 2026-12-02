@@ -51,6 +51,12 @@ static void trace_not_implemented(const char *function)
 		OutputDebugStringW(message);
 }
 
+static void trace_storage(const WCHAR *message)
+{
+	if (GetEnvironmentVariableW(L"RAVEN_TRACE_DEBUG", NULL, 0))
+		OutputDebugStringW(message);
+}
+
 #ifndef E_ILLEGAL_METHOD_CALL
 #define E_ILLEGAL_METHOD_CALL ((HRESULT)0x8000000e)
 #endif
@@ -153,6 +159,7 @@ static BOOL ensure_application_folder(WCHAR *path /* MAX_PATH */, const WCHAR *f
 {
 	WCHAR directory[MAX_PATH];
 	DWORD attributes;
+	trace_storage(L"debug: raven-storage: folder resolve enter\n");
 	if (!executable_directory(directory))
 		return FALSE;
 	if ((UINT32)lstrlenW(directory) + 1 + (UINT32)lstrlenW(folder_name) + 1 >= MAX_PATH)
@@ -166,6 +173,7 @@ static BOOL ensure_application_folder(WCHAR *path /* MAX_PATH */, const WCHAR *f
 	if (!CreateDirectoryW(path, NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
 		return FALSE;
 	attributes = GetFileAttributesW(path);
+	trace_storage(L"debug: raven-storage: folder resolve done\n");
 	return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
 }
 
@@ -1878,6 +1886,7 @@ static HRESULT WINAPI application_data_get_local_folder(application_data_i *ifac
 	struct application_data_object *self = (struct application_data_object *)iface;
 	if (!value)
 		return E_POINTER;
+	trace_storage(L"debug: raven-storage: LocalFolder enter\n");
 	*value = NULL;
 	if (InterlockedCompareExchange(&self->local_state, 1, 0) == 0) {
 		WCHAR path[MAX_PATH];
@@ -1896,6 +1905,7 @@ static HRESULT WINAPI application_data_get_local_folder(application_data_i *ifac
 	}
 	if (FAILED(self->local_error))
 		return self->local_error;
+	trace_storage(L"debug: raven-storage: LocalFolder done\n");
 	folder_addref(&self->local_folder.iface);
 	*value = &self->local_folder.iface;
 	return S_OK;
@@ -1916,6 +1926,7 @@ static HRESULT WINAPI application_data_get_temporary_folder(application_data_i *
 	struct application_data_object *self = (struct application_data_object *)iface;
 	if (!value)
 		return E_POINTER;
+	trace_storage(L"debug: raven-storage: TemporaryFolder enter\n");
 	*value = NULL;
 	if (InterlockedCompareExchange(&self->temporary_state, 1, 0) == 0) {
 		WCHAR path[MAX_PATH];
@@ -1934,6 +1945,7 @@ static HRESULT WINAPI application_data_get_temporary_folder(application_data_i *
 	}
 	if (FAILED(self->temporary_error))
 		return self->temporary_error;
+	trace_storage(L"debug: raven-storage: TemporaryFolder done\n");
 	folder_addref(&self->temporary_folder.iface);
 	*value = &self->temporary_folder.iface;
 	return S_OK;

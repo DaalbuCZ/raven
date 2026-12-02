@@ -4381,6 +4381,7 @@ static HRESULT STDMETHODCALLTYPE device_CreateDeviceContext(void *iface, D2D1_DE
 {
 	struct device *self = iface;
 	struct target *context = make_target(self->base.factory, TARGET_CONTEXT, NULL);
+	RavenTrace(self->dxgi ? "d2d1: ID2D1Device::CreateDeviceContext with DXGI device" : "d2d1: ID2D1Device::CreateDeviceContext without DXGI device");
 	if (!context)
 		return E_OUTOFMEMORY;
 	context->device = self;
@@ -4397,6 +4398,7 @@ static HRESULT STDMETHODCALLTYPE device_FlushDeviceContexts(void *iface, ID2D1Bi
 static HRESULT STDMETHODCALLTYPE device_GetDxgiDevice(void *iface, IDXGIDevice **out)
 {
 	struct device *self = iface;
+	RavenTrace(self->dxgi ? "d2d1: ID2D1Device::GetDxgiDevice returning device" : "d2d1: ID2D1Device::GetDxgiDevice has no device");
 	*out = (IDXGIDevice *)self->dxgi;
 	if (!self->dxgi)
 		return D2DERR_INVALID_CALL;
@@ -4413,6 +4415,7 @@ static const GUID *const device_iids[] = {&IID_ID2D1Resource, &IID_ID2D1Device, 
 static HRESULT make_device(IUnknown *factory, IUnknown *dxgi, ID2D1Device **out)
 {
 	struct device *self = ALLOC(sizeof(*self));
+	RavenTrace(dxgi ? "d2d1: creating device with DXGI device" : "d2d1: creating device without DXGI device");
 	if (!self)
 		return E_OUTOFMEMORY;
 	object_init(&self->base, device_table, device_destroy, device_iids, 6, factory);
@@ -4683,6 +4686,7 @@ static HRESULT STDMETHODCALLTYPE factory_CreateDxgiSurfaceRenderTarget(void *ifa
 
 static HRESULT STDMETHODCALLTYPE factory_CreateDevice(void *iface, IDXGIDevice *dxgi, ID2D1Device **out)
 {
+	RavenTrace(dxgi ? "d2d1: ID2D1Factory::CreateDevice with DXGI device" : "d2d1: ID2D1Factory::CreateDevice without DXGI device");
 	return make_device(iface, (IUnknown *)dxgi, out);
 }
 
@@ -5195,6 +5199,7 @@ static void svg_attribute_clear(struct svg_attribute *attribute, struct svg_elem
 	attribute->pod = NULL;
 	attribute->pod_bytes = 0;
 	if (attribute->value) {
+		svg_trace_object("ID2D1SvgAttribute", "clearing value", attribute->value, 0);
 		svg_attribute_note_element(attribute->value, NULL, element);
 		object_Release(attribute->value);
 		attribute->value = NULL;
@@ -5233,8 +5238,37 @@ static void svg_document_destroy(struct object *base)
 {
 	struct svg_document *self = (struct svg_document *)base;
 	struct svg_element *element;
-	for (element = self->elements; element; element = element->document_next)
+	static const char digits[] = "0123456789abcdef";
+	UINT32 index, steps = 0;
+	for (element = self->elements; element; element = element->document_next) {
+		/* The master list spans detached elements as well as the root tree. Log its links
+		 * during teardown: a moved Win2D SVG node can outlive the document that parsed it. */
+		char text[192];
+		UINT32 at = 0, shift;
+		uintptr_t values[] = {(uintptr_t)self, (uintptr_t)element, (uintptr_t)element->document,
+			(uintptr_t)element->document_next, (uintptr_t)element->parent};
+		const char *prefix = "d2d1: SVG doc-list doc=";
+		for (index = 0; prefix[index] && at < sizeof(text) - 1; ++index) text[at++] = prefix[index];
+		for (index = 0; index < sizeof(values) / sizeof(values[0]); ++index) {
+			const char *separator = index ? "," : "";
+			if (separator[0]) text[at++] = separator[0];
+			text[at++] = '0'; text[at++] = 'x';
+			for (shift = sizeof(uintptr_t) * 2; shift; --shift)
+				text[at++] = digits[(values[index] >> ((shift - 1) * 4)) & 15];
+		}
+		text[at++] = ' ';
+		if (element->tag) {
+			for (index = 0; element->tag[index] && index < 24 && at < sizeof(text) - 1; ++index)
+				text[at++] = element->tag[index] >= 32 && element->tag[index] < 127 ? (char)element->tag[index] : '?';
+		}
+		text[at] = 0;
+		RavenTrace(text);
+		if (++steps > self->element_count + 1) {
+			RavenTrace("d2d1: SVG doc-list cycle or stale link");
+			break;
+		}
 		element->document = NULL;
+	}
 	self->elements = NULL;
 	if (self->root)
 		object_Release(&self->root->base);
@@ -5865,7 +5899,8 @@ static void svg_read_text(struct svg_parser *parser)
 		} else
 			svg_text_add(&text, *parser->at++);
 	}
-	if (text.used && !svg_whitespace_only(&text) && parser->depth)
+	if (text.used && !svg_whitespace_only(&text) && parser->depth &&
+		!svg_same(parser->stack[parser->depth - 1]->tag, L"svg"))
 		svg_attach_text(parser->stack[parser->depth - 1], text.data, text.used);
 	FREE(text.data);
 }
@@ -6063,23 +6098,35 @@ static BOOL svg_parse(struct svg_document *document, const WCHAR *xml, UINT32 co
 				break;
 			}
 			if (!svg_parse_attributes(&parser, element) || parser.at >= parser.end) {
+				object_Release(&element->base);
 				svg_fail(&parser, "a tag that does not parse");
 				break;
 			}
 			self_closing = *parser.at == '/';
 			++parser.at;
 			if (self_closing) {
-				if (!svg_finish_element(&parser, element))
+				if (!svg_finish_element(&parser, element)) {
+					object_Release(&element->base);
 					break;
+				}
+				/* A non-root element's parent now owns it. Drop the parser's construction reference. */
+				if (element->parent)
+					object_Release(&element->base);
 			} else if (parser.depth >= 128) {
+				object_Release(&element->base);
 				svg_fail(&parser, "the elements nest too deep");
 				break;
 			} else {
 				if (parser.depth) {
-					if (!svg_attach_child(parser.stack[parser.depth - 1], element))
+					if (!svg_attach_child(parser.stack[parser.depth - 1], element)) {
+						object_Release(&element->base);
 						break;
+					}
+					/* The parent now owns the element; the parser only borrows it on the stack. */
+					object_Release(&element->base);
 				} else {
 					if (parser.root_seen || document->root) {
+						object_Release(&element->base);
 						svg_fail(&parser, "more than one top-level element");
 						break;
 					}
@@ -6224,6 +6271,8 @@ static void svg_write_escaped(struct bytes *out, const WCHAR *text, UINT32 count
 static void svg_serialize_element(struct bytes *out, struct svg_element *element)
 {
 	UINT32 i;
+	if (!element)
+		return;
 	if (element->tag && element->tag[0]) {
 		bytes_add(out, "<", 1);
 		svg_write_escaped(out, element->tag, svg_len(element->tag), FALSE);
@@ -6267,7 +6316,13 @@ static void svg_serialize_element(struct bytes *out, struct svg_element *element
 		bytes_add(out, ">", 1);
 	}
 	for (i = 0; i < element->child_count; ++i) {
-		struct svg_element *child = element->children[i];
+		struct svg_element *child = element->children && i < element->child_capacity ? element->children[i] : NULL;
+		if (!child) {
+			static LONG skipped_children = 0;
+			if (InterlockedIncrement(&skipped_children) <= 8)
+				svg_trace2("ID2D1SvgDocument", "Serialize", "a null child was skipped");
+			continue;
+		}
 		if (child->text) {
 			svg_write_escaped(out, child->text, svg_len(child->text), FALSE);
 			continue;
@@ -6710,6 +6765,7 @@ static HRESULT STDMETHODCALLTYPE svg_element_SetAttributeValue_object(void *ifac
 	struct svg_element *self = iface;
 	HRESULT result;
 	svg_trace("ID2D1SvgElement", "SetAttributeValue");
+	svg_trace_object("ID2D1SvgAttribute", "SetAttributeValue argument", value, 0);
 	svg_lock_tree();
 	if (FAILED(result = svg_element_set_attribute_object(self, name, value)))
 		svg_trace2("ID2D1SvgElement", "SetAttributeValue", "the attribute object was not kept");
@@ -6728,11 +6784,13 @@ static HRESULT STDMETHODCALLTYPE svg_element_GetAttributeValue_interface(void *i
 	if (!name || !riid)
 		return E_INVALIDARG;
 	svg_lock_tree();
-	if ((attribute = svg_find_attribute(self, name)) && attribute->value)
+	if ((attribute = svg_find_attribute(self, name)) && attribute->value) {
+		svg_trace_object("ID2D1SvgAttribute", "GetAttributeValue stored", attribute->value, 0);
 		result = IUnknown_QueryInterface(attribute->value, riid, value);
-	else {
+	} else {
 		result = svg_element_materialize_attribute(self, name, riid, value);
 		if (SUCCEEDED(result) && *value) {
+			svg_trace_object("ID2D1SvgAttribute", "GetAttributeValue created", *value, 0);
 			/* the object made of the parsed value becomes the attribute, so a later get finds it */
 			if (!(attribute = svg_find_attribute(self, name)))
 				attribute = svg_add_attribute(self, name);
@@ -6877,7 +6935,7 @@ static HRESULT STDMETHODCALLTYPE svg_document_Serialize(void *iface, IStream *st
 	if (out.size) {
 		static LONG serialized = 0;
 		LONG seen = InterlockedIncrement(&serialized);
-		if (seen <= 4) {
+		if (seen <= 16) {
 			/* what the model writes back, on the trace: the round trip names its own breakage */
 			char head[64];
 			UINT32 at = 0, digits = 0;
@@ -8213,6 +8271,27 @@ static HRESULT STDMETHODCALLTYPE target_CreateSvgDocument(void *iface, IStream *
 					offset_text[at++] = digits_buffer[--digits];
 				offset_text[at] = 0;
 				svg_trace2("ID2D1DeviceContext5", "CreateSvgDocument", offset_text);
+				{
+					static const char hex[] = "0123456789abcdef";
+					char note[160] = "d2d1: SVG parse length=";
+					UINT32 pos = 23, i, first = fail_offset > 8 ? fail_offset - 8 : 0;
+					pos += svg_narrow_uint(note + pos, count);
+					memcpy(note + pos, " offset=", 8);
+					pos += 8;
+					pos += svg_narrow_uint(note + pos, fail_offset);
+					memcpy(note + pos, " units=", 7);
+					pos += 7;
+					for (i = first; i < count && i < fail_offset + 12 && pos + 6 < sizeof(note); ++i) {
+						UINT32 value = xml[i];
+						note[pos++] = hex[(value >> 12) & 15];
+						note[pos++] = hex[(value >> 8) & 15];
+						note[pos++] = hex[(value >> 4) & 15];
+						note[pos++] = hex[value & 15];
+						note[pos++] = ' ';
+					}
+					note[pos] = 0;
+					RavenTrace(note);
+				}
 				svg_trace_text("CreateSvgDocument input", "", xml, count);
 			}
 			svg_trace2("ID2D1DeviceContext5", "CreateSvgDocument", "the XML did not parse");
@@ -8592,6 +8671,7 @@ HRESULT WINAPI D2D1CreateDevice(IDXGIDevice *dxgi, const D2D1_CREATION_PROPERTIE
 	ID2D1Factory1 *factory = NULL;
 	HRESULT hr = D2D1CreateFactory(properties && properties->threadingMode == D2D1_THREADING_MODE_MULTI_THREADED ? D2D1_FACTORY_TYPE_MULTI_THREADED :
 		D2D1_FACTORY_TYPE_SINGLE_THREADED, &IID_ID2D1Factory1, NULL, (void **)&factory);
+	RavenTrace(dxgi ? "d2d1: D2D1CreateDevice with DXGI device" : "d2d1: D2D1CreateDevice without DXGI device");
 	if (FAILED(hr))
 		return hr;
 	hr = make_device((IUnknown *)factory, (IUnknown *)dxgi, out);

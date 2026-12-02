@@ -28,7 +28,17 @@ typedef struct __x_ABI_CWindows_CUI_CXaml_CIUIElement __x_ABI_CWindows_CUI_CXaml
  * no C header for; the routing hands the CoreWindow's PointerEventArgs snapshot across (one immutable snapshot per desktop
  * message, built by the CoreWindow's own event path), and the ABI is the word-sized receiver either way. */
 typedef struct __x_ABI_CWindows_CUI_CXaml_CInput_CIPointerRoutedEventArgs __x_ABI_CWindows_CUI_CXaml_CInput_CIPointerRoutedEventArgs;
+typedef struct __x_ABI_CWindows_CUI_CXaml_CInput_CITappedRoutedEventArgs __x_ABI_CWindows_CUI_CXaml_CInput_CITappedRoutedEventArgs;
+extern const IID IID_raven_ITappedRoutedEventArgs;
 typedef struct __x_ABI_CWindows_CUI_CXaml_CRoutedEventArgs __x_ABI_CWindows_CUI_CXaml_CRoutedEventArgs;
+
+/* Adapt the CoreWindow pointer snapshot to the XAML event-args ABI before invoking an element handler. */
+__x_ABI_CWindows_CUI_CXaml_CInput_CIPointerRoutedEventArgs *raven_pointer_routed_args_create(
+	__x_ABI_CWindows_CUI_CCore_CIPointerEventArgs *args, __x_ABI_CWindows_CUI_CXaml_CIUIElement *source);
+void raven_pointer_routed_args_begin_invoke(
+	__x_ABI_CWindows_CUI_CXaml_CInput_CIPointerRoutedEventArgs *args);
+void raven_pointer_routed_args_router_release(
+	__x_ABI_CWindows_CUI_CXaml_CInput_CIPointerRoutedEventArgs *args);
 
 /* TypedEventHandler<Windows.UI.Xaml.UIElement, Windows.UI.Xaml.Input.PointerRoutedEventArgs>, the delegate type of the
  * UIElement pointer events. The engine stores and invokes handlers through IUnknown, so the instantiation's IID is not
@@ -46,6 +56,18 @@ typedef struct __FITypedEventHandler_2_Windows__CUI__CXaml__CUIElement_Windows__
 struct __FITypedEventHandler_2_Windows__CUI__CXaml__CUIElement_Windows__CUI__CXaml__CInput__CPointerRoutedEventArgs {
 	CONST_VTBL __FITypedEventHandler_2_Windows__CUI__CXaml__CUIElement_Windows__CUI__CXaml__CInput__CPointerRoutedEventArgsVtbl *lpVtbl;
 };
+
+/* TypedEventHandler<UIElement, TappedRoutedEventArgs>. */
+typedef struct __FITypedEventHandler_2_Windows__CUI__CXaml__CUIElement_Windows__CUI__CXaml__CInput__CTappedRoutedEventArgs {
+	const void *lpVtbl;
+} __FITypedEventHandler_2_Windows__CUI__CXaml__CUIElement_Windows__CUI__CXaml__CInput__CTappedRoutedEventArgs;
+typedef struct {
+	HRESULT (STDMETHODCALLTYPE *QueryInterface)(void *, REFIID, void **);
+	ULONG (STDMETHODCALLTYPE *AddRef)(void *);
+	ULONG (STDMETHODCALLTYPE *Release)(void *);
+	HRESULT (STDMETHODCALLTYPE *Invoke)(void *, __x_ABI_CWindows_CUI_CXaml_CIUIElement *,
+		__x_ABI_CWindows_CUI_CXaml_CInput_CITappedRoutedEventArgs *);
+} raven_tapped_handler_vtbl;
 
 /* TypedEventHandler<Windows.Foundation.Object (IInspectable), Windows.UI.Xaml.RoutedEventArgs>, the delegate type of
  * ButtonBase.Click. The engine raises Click with a minimal IInspectable-shaped RoutedEventArgs snapshot. */
@@ -67,7 +89,8 @@ struct __FITypedEventHandler_2_Windows__CObject_Windows__CUI__CXaml__CRoutedEven
 enum raven_element_pointer {
 	RAVEN_ELEMENT_POINTER_ENTERED, RAVEN_ELEMENT_POINTER_EXITED, RAVEN_ELEMENT_POINTER_MOVED,
 	RAVEN_ELEMENT_POINTER_PRESSED, RAVEN_ELEMENT_POINTER_RELEASED, RAVEN_ELEMENT_POINTER_WHEEL,
-	RAVEN_ELEMENT_POINTER_CAPTURE_LOST, RAVEN_ELEMENT_KEY_DOWN, RAVEN_ELEMENT_KEY_UP, RAVEN_ELEMENT_POINTER_COUNT
+	RAVEN_ELEMENT_POINTER_CAPTURE_LOST, RAVEN_ELEMENT_KEY_DOWN, RAVEN_ELEMENT_KEY_UP,
+	RAVEN_ELEMENT_TAPPED, RAVEN_ELEMENT_POINTER_COUNT
 };
 
 /* Windows.UI.Xaml.Controls.ClickMode; the values follow the winmd enumeration (Release, Press, Hover). */
@@ -105,6 +128,6 @@ void raven_xaml_element_pointer(IInspectable *element, enum raven_element_pointe
  * carries no Handled property, so nothing an application handler does can stop the pass; the routing walks the whole chain
  * whatever the handlers return. */
 void raven_xaml_element_bubble(IInspectable *element, enum raven_element_pointer kind,
-	__x_ABI_CWindows_CUI_CCore_CIPointerEventArgs *args);
+	IInspectable *original_source, __x_ABI_CWindows_CUI_CCore_CIPointerEventArgs *args);
 
 #endif

@@ -61,20 +61,14 @@ struct render_root {
 
 static struct render_root *render_roots;
 static LONG render_ready;
-static LONG render_trace_checked;
-static LONG render_trace_enabled;
 static LONG render_trace_count;
+static LONG render_pass_trace_count;
+static LONG render_text_trace_count;
 
 static void render_trace(IInspectable *element, enum element_render_kind kind, COLORREF color, BYTE alpha,
 	float width, float height, UINT32 child_count, float x, float y)
 {
-	char enabled[8] = "";
-	if (!render_trace_checked) {
-		InterlockedExchange(&render_trace_enabled,
-			GetEnvironmentVariableA("RAVEN_TRACE_RENDER", enabled, sizeof enabled) && enabled[0] && enabled[0] != '0');
-		InterlockedExchange(&render_trace_checked, 1);
-	}
-	if (!render_trace_enabled || InterlockedIncrement(&render_trace_count) > 160)
+	if (InterlockedIncrement(&render_trace_count) > 160)
 		return;
 	char message[512], class_name[160] = "?";
 	HSTRING name = NULL;
@@ -106,6 +100,28 @@ HRESULT raven_render_hosted(__x_ABI_CWindows_CUI_CCore_CICoreWindow *window, IIn
 {
 	if (!window)
 		return E_POINTER;
+	/* A hosted tree may contain only controls this renderer does not know yet, so trace the root before
+	 * render_element has a chance to reject it. */
+	{
+		char line[256] = "raven-render: hosted ";
+		if (!element) {
+			lstrcatA(line, "<null>\n");
+		} else {
+			HSTRING name = NULL;
+			if (SUCCEEDED(element->lpVtbl->GetRuntimeClassName(element, &name)) && name) {
+				UINT32 length = 0;
+				const WCHAR *wide = WindowsGetStringRawBuffer(name, &length);
+				if (wide)
+					WideCharToMultiByte(CP_UTF8, 0, wide, (int)(length < 180 ? length : 180), line + lstrlenA(line),
+						sizeof line - (size_t)lstrlenA(line) - 2, NULL, NULL);
+				WindowsDeleteString(name);
+			} else {
+				lstrcatA(line, "<unknown>");
+			}
+			lstrcatA(line, "\n");
+		}
+		OutputDebugStringA(line);
+	}
 	HRESULT routed = raven_input_hosted(window, element);
 	if (FAILED(routed))
 		return routed;
@@ -227,18 +243,71 @@ done:
 	return result;
 }
 
+static HRESULT render_append_image_sprite(container1 *parent, compositor1 *compositor, const BYTE *pixels,
+	UINT32 pixel_width, UINT32 pixel_height, UINT32 pixel_stride, float x, float y, float width, float height)
+{
+	sprite1 *sprite = NULL;
+	collection1 *children = NULL;
+	HRESULT result;
+	if ((result = compositor->lpVtbl->CreateSpriteVisual(compositor, &sprite)) != S_OK || !sprite)
+		return result;
+	{
+		visual1 *part = NULL;
+		if ((result = sprite->lpVtbl->QueryInterface(sprite, &IID___x_ABI_CWindows_CUI_CComposition_CIVisual,
+			(void **)&part)) == S_OK && part) {
+			vector2 size = {width, height};
+			vector3 offset = {x, y, 0};
+			part->lpVtbl->put_Size(part, size);
+			part->lpVtbl->put_Offset(part, offset);
+			part->lpVtbl->Release(part);
+		}
+	}
+	if (result == S_OK)
+		result = raven_composition_sprite_image((IInspectable *)sprite, pixels, pixel_width, pixel_height, pixel_stride);
+	if (result != S_OK || (result = parent->lpVtbl->get_Children(parent, &children)) != S_OK || !children)
+		goto done;
+	{
+		visual1 *part = NULL;
+		if ((result = sprite->lpVtbl->QueryInterface(sprite, &IID___x_ABI_CWindows_CUI_CComposition_CIVisual,
+			(void **)&part)) == S_OK && part) {
+			result = children->lpVtbl->InsertAtTop(children, part);
+			part->lpVtbl->Release(part);
+		}
+	}
+done:
+	if (children) children->lpVtbl->Release(children);
+	if (sprite) sprite->lpVtbl->Release(sprite);
+	return result;
+}
+
 /* The single visual child of the non-panel containers: a frame shows its current page, a content control (a Page, a Button)
  * shows its content. */
 static IInspectable *render_single_child(IInspectable *element)
 {
 	IInspectable *child = NULL;
-	if (raven_xaml_frame_render_child(element, &child) == S_OK && child)
+	static volatile LONG trace_count;
+	const HRESULT frame_result = raven_xaml_frame_render_child(element, &child);
+	if (frame_result == S_OK && child) {
+		if (InterlockedIncrement(&trace_count) <= 32) {
+			char note[160];
+			wsprintfA(note, "raven-render: single child from Frame element=%p child=%p\n", element, child);
+			OutputDebugStringA(note);
+		}
 		return child;
+	}
 	__x_ABI_CWindows_CUI_CXaml_CControls_CIContentControl *content_control = NULL;
-	if (SUCCEEDED(element->lpVtbl->QueryInterface(element,
-		&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIContentControl, (void **)&content_control)) && content_control) {
-		content_control->lpVtbl->get_Content(content_control, (uint64_t)(uintptr_t)&child);
+	const HRESULT query = element->lpVtbl->QueryInterface(element,
+		&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIContentControl, (void **)&content_control);
+	HRESULT content_result = query;
+	if (SUCCEEDED(query) && content_control) {
+		content_result = content_control->lpVtbl->get_Content(content_control, (uint64_t)(uintptr_t)&child);
 		content_control->lpVtbl->Release(content_control);
+	}
+	if (InterlockedIncrement(&trace_count) <= 32) {
+		char note[192];
+		wsprintfA(note, "raven-render: single child ContentControl element=%p frame_hr=%08lx query_hr=%08lx content_hr=%08lx child=%p\n",
+			element, (unsigned long)frame_result, (unsigned long)query, (unsigned long)content_result, child);
+		OutputDebugStringA(note);
 	}
 	return child;
 }
@@ -374,6 +443,25 @@ static HRESULT measure_element(IInspectable *element, float scale, float *width,
 			wanted_width += columns[index].unit == GridUnitType_Pixel ? (float)columns[index].value : column_sizes[index];
 		for (UINT32 index = 0; index < row_count && index < RENDER_TRACKS; ++index)
 			wanted_height += rows[index].unit == GridUnitType_Pixel ? (float)rows[index].value : row_sizes[index];
+	} else if (kind == element_render_panel) {
+		struct raven_xaml_element_layout layout;
+		raven_xaml_element_render_layout(element, &layout);
+		float main_extent = 0.0f, cross_extent = 0.0f;
+		for (UINT32 index = 0; index < child_count; ++index) {
+			IInspectable *child = NULL;
+			if (raven_xaml_panel_render_child(element, index, &child) != S_OK || !child) continue;
+			float child_width = 0.0f, child_height = 0.0f;
+			measure_element(child, scale, &child_width, &child_height);
+			if (layout.orientation == 1) {
+				main_extent += child_width; if (child_height > cross_extent) cross_extent = child_height;
+			} else {
+				main_extent += child_height; if (child_width > cross_extent) cross_extent = child_width;
+			}
+			child->lpVtbl->Release(child);
+		}
+		if (child_count > 1) main_extent += layout.spacing * (float)(child_count - 1);
+		if (layout.orientation == 1) { wanted_width = main_extent; wanted_height = cross_extent; }
+		else { wanted_width = cross_extent; wanted_height = main_extent; }
 	} else {
 		const WCHAR *text = NULL;
 		UINT32 text_length = 0;
@@ -397,9 +485,41 @@ static HRESULT measure_element(IInspectable *element, float scale, float *width,
 			}
 		}
 	}
-	*width = own_width > 0 ? own_width : wanted_width;
-	*height = own_height > 0 ? own_height : wanted_height;
+	struct raven_xaml_element_layout layout;
+	raven_xaml_element_render_layout(element, &layout);
+	*width = (own_width > 0 ? own_width : wanted_width) + layout.margin_left + layout.margin_right;
+	*height = (own_height > 0 ? own_height : wanted_height) + layout.margin_top + layout.margin_bottom;
 	return S_OK;
+}
+
+static float nonnegative(float value) { return value > 0.0f ? value : 0.0f; }
+
+/* Resolve one child's arranged rectangle inside the cell its Grid or StackPanel assigned. */
+static void arrange_child(IInspectable *child, float scale, float cell_x, float cell_y, float cell_width, float cell_height,
+	float *x, float *y, float *width, float *height)
+{
+	struct raven_xaml_element_layout layout;
+	enum element_render_kind kind;
+	COLORREF color; BYTE alpha; float own_width, own_height; UINT32 count;
+	float wanted_width = 0.0f, wanted_height = 0.0f;
+	raven_xaml_element_render_layout(child, &layout);
+	raven_xaml_element_render_info(child, &kind, &color, &alpha, &own_width, &own_height, &count);
+	measure_element(child, scale, &wanted_width, &wanted_height);
+	const float inner_x = cell_x + layout.margin_left, inner_y = cell_y + layout.margin_top;
+	const float inner_width = nonnegative(cell_width - layout.margin_left - layout.margin_right);
+	const float inner_height = nonnegative(cell_height - layout.margin_top - layout.margin_bottom);
+	const float desired_width = own_width > 0.0f ? own_width : nonnegative(wanted_width - layout.margin_left - layout.margin_right);
+	const float desired_height = own_height > 0.0f ? own_height : nonnegative(wanted_height - layout.margin_top - layout.margin_bottom);
+	*width = layout.horizontal_alignment == 3 ? (own_width > 0.0f ? own_width : inner_width)
+		: (desired_width > 0.0f ? desired_width : inner_width);
+	*height = layout.vertical_alignment == 3 ? (own_height > 0.0f ? own_height : inner_height)
+		: (desired_height > 0.0f ? desired_height : inner_height);
+	if (*width > inner_width && layout.horizontal_alignment != 3) *width = inner_width;
+	if (*height > inner_height && layout.vertical_alignment != 3) *height = inner_height;
+	*x = inner_x + (layout.horizontal_alignment == 1 ? (inner_width - *width) * 0.5f :
+		layout.horizontal_alignment == 2 ? inner_width - *width : 0.0f);
+	*y = inner_y + (layout.vertical_alignment == 1 ? (inner_height - *height) * 0.5f :
+		layout.vertical_alignment == 2 ? inner_height - *height : 0.0f);
 }
 
 static HRESULT render_element(IInspectable *element, container1 *parent, compositor1 *compositor,
@@ -459,8 +579,10 @@ static HRESULT render_element(IInspectable *element, container1 *parent, composi
 				raven_xaml_element_render_slot(child, &row, &column, &row_span, &column_span);
 				track_cell(column_offsets, column_sizes, column_count, column, column_span, area_width, &offset_x, &cell_width);
 				track_cell(row_offsets, row_sizes, row_count, row, row_span, area_height, &offset_y, &cell_height);
-				render_element(child, parent, compositor, window, scale, cell_width, cell_height,
-					origin_x + offset_x, origin_y + offset_y);
+				float child_x, child_y, child_width, child_height;
+				arrange_child(child, scale, origin_x + offset_x, origin_y + offset_y, cell_width, cell_height,
+					&child_x, &child_y, &child_width, &child_height);
+				render_element(child, parent, compositor, window, scale, child_width, child_height, child_x, child_y);
 				child->lpVtbl->Release(child);
 			}
 		}
@@ -472,25 +594,48 @@ static HRESULT render_element(IInspectable *element, container1 *parent, composi
 			if (FAILED(result))
 				return result;
 		}
-		float offset_y = 0.0f;
+		struct raven_xaml_element_layout layout;
+		raven_xaml_element_render_layout(element, &layout);
+		float offset_main = 0.0f;
 		for (UINT32 index = 0; index < child_count; ++index) {
 			IInspectable *child = NULL;
 			if (raven_xaml_panel_render_child(element, index, &child) != S_OK || !child)
 				continue;
 			float child_width = 0.0f, child_height = 0.0f;
 			measure_element(child, scale, &child_width, &child_height);
-			if (child_height <= 0.0f)
-				child_height = (area_height - offset_y) / (float)(child_count - index);
-			if (child_width <= 0.0f)
-				child_width = area_width;
-			if (child_height > area_height - offset_y)
-				child_height = area_height - offset_y;
-			render_element(child, parent, compositor, window, scale, child_width, child_height,
-				origin_x, origin_y + offset_y);
-			offset_y += child_height;
+			float cell_x = origin_x, cell_y = origin_y, cell_width = area_width, cell_height = area_height;
+			if (layout.orientation == 1) {
+				cell_x += offset_main; cell_width = child_width;
+			} else {
+				cell_y += offset_main; cell_height = child_height;
+			}
+			float child_x, child_y, arranged_width, arranged_height;
+			arrange_child(child, scale, cell_x, cell_y, cell_width, cell_height, &child_x, &child_y,
+				&arranged_width, &arranged_height);
+			render_element(child, parent, compositor, window, scale, arranged_width, arranged_height, child_x, child_y);
+			offset_main += (layout.orientation == 1 ? child_width : child_height) + layout.spacing;
 			child->lpVtbl->Release(child);
 		}
 		return S_OK;
+	}
+	/* Rectangle is a leaf shape, not a panel. Its Fill is stored through the shared shape fields in xaml_elements.c;
+	 * project the colour over the arranged bounds so page backgrounds and decorative overlays remain visible. */
+	if (kind == element_render_rectangle) {
+		if (alpha)
+			return render_append_sprite(parent, compositor, color, alpha, origin_x, origin_y, area_width, area_height);
+		return S_OK;
+	}
+	if (kind == element_render_image) {
+		const BYTE *pixels = NULL;
+		UINT32 pixel_width = 0, pixel_height = 0, pixel_stride = 0;
+		if (raven_xaml_element_render_image(element, &pixels, &pixel_width, &pixel_height, &pixel_stride) == S_OK && pixels)
+			return render_append_image_sprite(parent, compositor, pixels, pixel_width, pixel_height, pixel_stride,
+				origin_x, origin_y, area_width, area_height);
+		return S_OK;
+	}
+	if (kind == element_render_button && alpha) {
+		result = render_append_sprite(parent, compositor, color, alpha, origin_x, origin_y, area_width, area_height);
+		if (FAILED(result)) return result;
 	}
 	/* A TextBlock paints its text at the top-left of the cell the layout gave it; the sprite carries the text payload and
 	 * the presentation draws it. A block without text paints nothing, and the block does not yet influence its own size —
@@ -501,10 +646,18 @@ static HRESULT render_element(IInspectable *element, container1 *parent, composi
 	COLORREF text_color = 0;
 	BYTE text_alpha = 0;
 	if (raven_xaml_element_render_text(element, &text, &text_length, &font_size, &text_color, &text_alpha) == S_OK) {
-		if (render_trace_enabled && text_length && InterlockedIncrement(&render_trace_count) <= 160) {
+		if (text_length && InterlockedIncrement(&render_trace_count) <= 160) {
 			char message[128];
 			wsprintfA(message, "raven-render: text length=%u font=%lu color=%06lx alpha=%u\n",
 				(unsigned)text_length, (unsigned long)font_size, (unsigned long)text_color, (unsigned)text_alpha);
+			OutputDebugStringA(message);
+		}
+		if (text_length && InterlockedIncrement(&render_text_trace_count) <= 160) {
+			char rendered[320] = {0}, message[512];
+			WideCharToMultiByte(CP_UTF8, 0, text, (int)(text_length < 160 ? text_length : 160), rendered,
+				sizeof rendered - 1, NULL, NULL);
+			wsprintfA(message, "raven-render: text at=%ld,%ld extent=%lux%lu: %s\n", (LONG)origin_x, (LONG)origin_y,
+				(unsigned long)area_width, (unsigned long)area_height, rendered);
 			OutputDebugStringA(message);
 		}
 		if (text_length) {
@@ -540,13 +693,16 @@ static void render_pass(struct render_root *root)
 		__x_ABI_CWindows_CUI_CCore_CICoreWindow *window = root->window;
 		__x_ABI_CWindows_CFoundation_CRect bounds;
 		float width = 0, height = 0;
-		if (__x_ABI_CWindows_CUI_CCore_CICoreWindow_get_Bounds(root->window, &bounds) == S_OK) {
+		memset(&bounds, 0, sizeof bounds);
+		const HRESULT bounds_result = __x_ABI_CWindows_CUI_CCore_CICoreWindow_get_Bounds(root->window, &bounds);
+		if (bounds_result == S_OK) {
 			width = bounds.Width;
 			height = bounds.Height;
 		}
 		float dpi_scale = 1.0f;
 		HWND surface = NULL;
-		if (raven_window_composition_surface(root->window, &surface, &dpi_scale) != S_OK)
+		const HRESULT surface_result = raven_window_composition_surface(root->window, &surface, &dpi_scale);
+		if (surface_result != S_OK)
 			dpi_scale = 1.0f;
 		/* A newly created desktop CoreWindow can report empty DIP bounds before its first resize event. The HWND already
 		 * has a client area at that point, so use it to seed the initial projection instead of laying out at 0x0. */
@@ -558,6 +714,16 @@ static void render_pass(struct render_root *root)
 				if (height <= 0.0f)
 					height = (float)(client.bottom - client.top) / dpi_scale;
 			}
+		}
+		if (InterlockedIncrement(&render_pass_trace_count) <= 24) {
+			RECT client = {0};
+			const BOOL have_client = surface && GetClientRect(surface, &client);
+			char line[256];
+			wsprintfA(line, "raven-render: pass bounds=0x%08lx %ldx%ld size=%ldx%ld hwnd=%p surface=0x%08lx scale=%ld client=%d %ldx%ld root=%p\n",
+				(unsigned long)bounds_result, (LONG)bounds.Width, (LONG)bounds.Height, (LONG)width, (LONG)height,
+				surface, (unsigned long)surface_result, (LONG)(dpi_scale * 100), have_client,
+				have_client ? client.right - client.left : 0, have_client ? client.bottom - client.top : 0, root->element);
+			OutputDebugStringA(line);
 		}
 		/* The default XAML page surface uses the light-theme page brush. With no explicit background in the tree,
 		 * keep black default TextBlock foregrounds legible instead of exposing the compositor's black clear. */

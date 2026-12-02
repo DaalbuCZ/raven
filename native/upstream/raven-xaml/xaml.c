@@ -2333,6 +2333,7 @@ HRESULT raven_display_information_factory(HSTRING name, IActivationFactory **out
 HRESULT raven_system_support_factory(HSTRING name, IActivationFactory **out);
 HRESULT raven_property_value_factory(HSTRING name, IActivationFactory **out);
 HRESULT raven_uri_factory(HSTRING name, IActivationFactory **out);
+HRESULT raven_launcher_factory(HSTRING name, IActivationFactory **out);
 /* CodecQuery lives in codec_query.c; the app's media path asks for the class before any method is on record. */
 HRESULT raven_codec_query_factory(HSTRING name, IActivationFactory **out);
 /* The thread pool lives in thread_pool.c; Win2D's async machinery schedules work through it. */
@@ -2355,11 +2356,17 @@ HRESULT raven_xaml_device_information_factory(HSTRING name, IActivationFactory *
 
 __declspec(dllexport) HRESULT WINAPI DllGetActivationFactory(HSTRING name, IActivationFactory **out)
 {
+	static const WCHAR media_player_element_class[] = L"Windows.UI.Xaml.Controls.MediaPlayerElement";
 	UINT32 length = 0;
 	if (!out)
 		return E_POINTER;
 	*out = NULL;
 	const WCHAR *text = WindowsGetStringRawBuffer(name, &length);
+	/* Shapr activates this control from its managed welcome-page code. Route it before the general factory chain so a
+	 * neighboring factory's class-not-available result cannot swallow the MediaPlayerElement implementation. */
+	if (text && length == ARRAYSIZE(media_player_element_class) - 1 &&
+		CompareStringOrdinal(text, (int)length, media_player_element_class, -1, FALSE) == CSTR_EQUAL)
+		return raven_xaml_elements_factory(name, out);
 	if (length != ARRAYSIZE(window_name) - 1 ||
 		CompareStringOrdinal(text, (int)length, window_name, -1, FALSE) != CSTR_EQUAL)
 	{
@@ -2431,6 +2438,8 @@ __declspec(dllexport) HRESULT WINAPI DllGetActivationFactory(HSTRING name, IActi
 			result = raven_property_value_factory(name, out);
 		if (result == CLASS_E_CLASSNOTAVAILABLE)
 			result = raven_uri_factory(name, out);
+		if (result == CLASS_E_CLASSNOTAVAILABLE)
+			result = raven_launcher_factory(name, out);
 		if (result == CLASS_E_CLASSNOTAVAILABLE)
 			result = raven_automation_factory(name, out);
 		if (result == CLASS_E_CLASSNOTAVAILABLE)

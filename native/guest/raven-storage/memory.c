@@ -193,16 +193,12 @@ HRESULT file_bytes_open(const WCHAR *path, DWORD mode, BOOL create, ILockBytes *
 	return S_OK;
 }
 
-/* Global memory. The bytes live in one HGLOBAL that clones share; every touch of the block's fields — the handle the
- * block stands for, the logical size, the memory itself — runs under the block's host-side spin lock, the way ole32's
- * lock bytes hold the block while a stream op runs. A write that must grow calls GlobalReAlloc inside the section:
- * while a caller holds a GlobalLock of its own on the handle, the realloc fails (a locked object does not move), and
- * the failure comes back as the medium-full error a Windows stream answers in that spot. This cannot use the guest
- * critical-section API: acquiring it from a storage callback would re-enter native callback accounting. */
+/* Global memory. Clones share the HGLOBAL, so serialize its handle, size, and bytes with inline host atomics.
+ * Using the guest SRW-lock API here would nest another callback inside the storage callback already in progress. */
 
 struct shared_block {
 	LONG refs;
-	volatile LONG lock;
+	volatile unsigned char lock;
 	HGLOBAL memory;
 	BOOL free_on_release;
 	ULONGLONG size;
@@ -210,14 +206,13 @@ struct shared_block {
 
 static void block_lock(struct shared_block *block)
 {
-	while (__atomic_exchange_n(&block->lock, 1, __ATOMIC_ACQUIRE))
-		while (__atomic_load_n(&block->lock, __ATOMIC_RELAXED))
-			;
+	while (__atomic_test_and_set(&block->lock, __ATOMIC_ACQUIRE))
+		__asm__ __volatile__("pause");
 }
 
 static void block_unlock(struct shared_block *block)
 {
-	__atomic_store_n(&block->lock, 0, __ATOMIC_RELEASE);
+	__atomic_clear(&block->lock, __ATOMIC_RELEASE);
 }
 
 static HRESULT block_create(HGLOBAL memory, BOOL free_on_release, struct shared_block **result)

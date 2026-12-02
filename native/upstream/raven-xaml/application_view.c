@@ -23,7 +23,7 @@ typedef __x_ABI_CWindows_CUI_CCore_CICoreWindow core_i;
 static const WCHAR class_name[] = L"Windows.UI.ViewManagement.ApplicationView";
 struct view3_part { const __x_ABI_CWindows_CUI_CViewManagement_CIApplicationView3Vtbl *lpVtbl; struct view *owner; };
 struct bar_part { const __x_ABI_CWindows_CUI_CViewManagement_CIApplicationViewTitleBarVtbl *lpVtbl; struct view *owner; };
-struct view { view_i iface; LONG refs; struct raven_weak_source weak, bar_weak; core_i *core; HSTRING title; struct view3_part third; struct bar_part bar; color_i *colors[12]; };
+struct view { view_i iface; LONG refs; struct raven_weak_source weak, bar_weak; struct raven_tracker_part tracker, bar_tracker; core_i *core; HSTRING title; struct view3_part third; struct bar_part bar; color_i *colors[12]; };
 static LONG view_tls = -1;
 static const __x_ABI_CWindows_CUI_CViewManagement_CIApplicationViewVtbl view_table;
 static const __x_ABI_CWindows_CUI_CViewManagement_CIApplicationView3Vtbl view3_table;
@@ -35,6 +35,7 @@ static HRESULT WINAPI view_query(struct view *self, REFIID iid, void **out)
 	if (IsEqualIID(iid,&IID_IUnknown) || IsEqualIID(iid,&IID_IInspectable) || IsEqualIID(iid,&IID___x_ABI_CWindows_CUI_CViewManagement_CIApplicationView)) *out=&self->iface;
 	else if (IsEqualIID(iid,&IID___x_ABI_CWindows_CUI_CViewManagement_CIApplicationView3)) *out=&self->third;
 	else if (IsEqualIID(iid,&IID_IWeakReferenceSource)) *out=&self->weak;
+	else if (IsEqualIID(iid,&IID___x_ABI_CWindows_CUI_CXaml_CHosting_CIReferenceTracker)) *out=&self->tracker;
 	else {
 		char line[100];
 		wsprintfA(line,"raven-xaml: ApplicationView has no interface %08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x\n",
@@ -95,6 +96,7 @@ static HRESULT WINAPI bar_query_owner(struct view *self, REFIID iid, void **out)
 	*out=NULL;
 	if (IsEqualIID(iid,&IID_IUnknown) || IsEqualIID(iid,&IID_IInspectable) || IsEqualIID(iid,&IID___x_ABI_CWindows_CUI_CViewManagement_CIApplicationViewTitleBar)) *out=&self->bar;
 	else if (IsEqualIID(iid,&IID_IWeakReferenceSource)) *out=&self->bar_weak;
+	else if (IsEqualIID(iid,&IID___x_ABI_CWindows_CUI_CXaml_CHosting_CIReferenceTracker)) *out=&self->bar_tracker;
 	else {
 		char line[104];
 		wsprintfA(line,"raven-xaml: ApplicationViewTitleBar has no interface %08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x\n",
@@ -138,6 +140,8 @@ static HRESULT WINAPI get_current(statics_i *iface,view_i **out)
 		self->iface.lpVtbl=&view_table; self->refs=1;
 		self->third.lpVtbl=&view3_table; self->third.owner=self;
 		self->bar.lpVtbl=&bar_table; self->bar.owner=self;
+		raven_tracker_part_init(&self->tracker,self,&self->refs,(raven_weak_query_fn)view_query);
+		raven_tracker_part_init(&self->bar_tracker,self,&self->refs,(raven_weak_query_fn)bar_query_owner);
 		HRESULT hr=raven_current_window(&self->core);
 		if (FAILED(hr)) { HeapFree(GetProcessHeap(),0,self); return hr; }
 		raven_weak_source_init(&self->weak,self,&self->refs,(raven_weak_query_fn)view_query);

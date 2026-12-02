@@ -1198,9 +1198,16 @@ void register_wininet_api(ApiRegistry &registry, KernelContext &context)
 			path_part = wide_pointers ? Part{72, 80} : Part{44, 48}, extra_part = wide_pointers ? Part{88, 96} : Part{52, 56};
 		const size_t scheme_number = wide_pointers ? 20 : 12, port_at = wide_pointers ? 36 : 24;
 		const auto scheme_end = url.find(u"://");
-		if (scheme_end == url.npos) { call.fail(internet_unrecognized_scheme); return; }
+		if (scheme_end == url.npos) {
+			if (tracing()) std::fprintf(stderr, "raven: url crack rejected missing scheme delimiter url=%s\n", to_utf8(url).c_str());
+			call.fail(internet_unrecognized_scheme); return;
+		}
 		const auto scheme = lower(to_utf8(url.substr(0, scheme_end)));
-		if (scheme != "http" && scheme != "https" && (!wininet || scheme != "ftp")) { call.fail(internet_unrecognized_scheme); return; }
+		if (scheme != "http" && scheme != "https" && (!wininet || scheme != "ftp")) {
+			if (tracing()) std::fprintf(stderr, "raven: url crack rejected scheme=%s url=%s wininet=%u\n",
+				scheme.c_str(), to_utf8(url).c_str(), unsigned(wininet));
+			call.fail(internet_unrecognized_scheme); return;
+		}
 		const size_t authority = scheme_end + 3;
 		size_t authority_end = url.find_first_of(u"/?#", authority);
 		if (authority_end == url.npos) authority_end = url.size();

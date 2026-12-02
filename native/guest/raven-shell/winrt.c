@@ -20,6 +20,151 @@ typedef HRESULT (WINAPI *factory_function)(HSTRING, IActivationFactory **);
 typedef HRESULT (WINAPI *package_server_function)(HSTRING, HSTRING *);
 
 static const IID activation_factory = {0x00000035, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
+static void trace_package_server(const char *text);
+
+/* Shapr3D 26.220's WelcomePage XBF has Click connector IDs which its generated
+ * connector does not handle. Wrap the account-manager
+ * statics interface so the XAML side can retain the exact manager instance the
+ * app creates with its own API URLs, device/session IDs and callbacks. */
+static const IID shapr_account_statics_iid = {0x1497b0cc, 0x4b28, 0x5e1d, {0xad, 0x28, 0x7e, 0x6e, 0x10, 0x56, 0xb6, 0xed}};
+static const IID shapr_iid_inspectable = {0xaf86e2e0, 0xb12d, 0x4c6a, {0x9c, 0x5a, 0xd7, 0xaa, 0x65, 0x10, 0x1e, 0x90}};
+static const WCHAR shapr_account_manager_name[] = L"Shapr.Account.MTAccountManager";
+static volatile PVOID shapr_account_manager;
+
+struct shapr_account_statics_proxy {
+	const void *lpVtbl;
+	LONG refs;
+	void *target;
+};
+
+typedef HRESULT (WINAPI *shapr_make_fn)(void *, HSTRING, IInspectable *, HSTRING, HSTRING, HSTRING, HSTRING,
+	HSTRING, HSTRING, HSTRING, HSTRING, boolean, HSTRING, IInspectable *, IInspectable *, IInspectable *, void **);
+typedef HRESULT (WINAPI *shapr_login_url_fn)(void *, boolean, HSTRING *);
+
+static HRESULT WINAPI shapr_statics_query(struct shapr_account_statics_proxy *, REFIID, void **);
+static ULONG WINAPI shapr_statics_addref(struct shapr_account_statics_proxy *);
+static ULONG WINAPI shapr_statics_release(struct shapr_account_statics_proxy *);
+static HRESULT WINAPI shapr_statics_iids(struct shapr_account_statics_proxy *, ULONG *, IID **);
+static HRESULT WINAPI shapr_statics_name(struct shapr_account_statics_proxy *, HSTRING *);
+static HRESULT WINAPI shapr_statics_trust(struct shapr_account_statics_proxy *, TrustLevel *);
+static HRESULT WINAPI shapr_statics_make(struct shapr_account_statics_proxy *, HSTRING, IInspectable *, HSTRING, HSTRING,
+	HSTRING, HSTRING, HSTRING, HSTRING, HSTRING, HSTRING, boolean, HSTRING, IInspectable *, IInspectable *, IInspectable *, void **);
+static HRESULT WINAPI shapr_statics_keys(struct shapr_account_statics_proxy *, HSTRING *);
+
+static const void *const shapr_account_statics_vtable[] = {
+	shapr_statics_query, shapr_statics_addref, shapr_statics_release, shapr_statics_iids,
+	shapr_statics_name, shapr_statics_trust, shapr_statics_make, shapr_statics_keys
+};
+
+static ULONG WINAPI shapr_statics_addref(struct shapr_account_statics_proxy *self)
+{
+	return InterlockedIncrement(&self->refs);
+}
+
+static ULONG WINAPI shapr_statics_release(struct shapr_account_statics_proxy *self)
+{
+	LONG refs = InterlockedDecrement(&self->refs);
+	if (!refs) {
+		IUnknown_Release((IUnknown *)self->target);
+		HeapFree(GetProcessHeap(), 0, self);
+	}
+	return (ULONG)refs;
+}
+
+static HRESULT WINAPI shapr_statics_query(struct shapr_account_statics_proxy *self, REFIID iid, void **out)
+{
+	OutputDebugStringA("raven-shell: Shapr statics QI\n");
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &shapr_iid_inspectable) || IsEqualIID(iid, &shapr_account_statics_iid)) {
+		*out = self;
+		shapr_statics_addref(self);
+		return S_OK;
+	}
+	return ((HRESULT (WINAPI *)(void *, REFIID, void **))(*(void ***)self->target)[0])(self->target, iid, out);
+}
+
+static HRESULT WINAPI shapr_statics_iids(struct shapr_account_statics_proxy *self, ULONG *count, IID **iids)
+{
+	OutputDebugStringA("raven-shell: Shapr statics GetIids\n");
+	return ((HRESULT (WINAPI *)(void *, ULONG *, IID **))(*(void ***)self->target)[3])(self->target, count, iids);
+}
+
+static HRESULT WINAPI shapr_statics_name(struct shapr_account_statics_proxy *self, HSTRING *name)
+{
+	OutputDebugStringA("raven-shell: Shapr statics GetRuntimeClassName\n");
+	return ((HRESULT (WINAPI *)(void *, HSTRING *))(*(void ***)self->target)[4])(self->target, name);
+}
+
+static HRESULT WINAPI shapr_statics_trust(struct shapr_account_statics_proxy *self, TrustLevel *level)
+{
+	OutputDebugStringA("raven-shell: Shapr statics GetTrustLevel\n");
+	return ((HRESULT (WINAPI *)(void *, TrustLevel *))(*(void ***)self->target)[5])(self->target, level);
+}
+
+static HRESULT WINAPI shapr_statics_make(struct shapr_account_statics_proxy *self, HSTRING storage, IInspectable *save_teams,
+	HSTRING api, HSTRING web, HSTRING language, HSTRING version, HSTRING device, HSTRING tracking, HSTRING session,
+	HSTRING install_type, boolean is_beta, HSTRING callback_scheme, IInspectable *user_properties_changed,
+	IInspectable *refresh_token_changed, IInspectable *mock_http, void **out)
+{
+	OutputDebugStringA("raven-shell: Shapr statics Make enter\n");
+	shapr_make_fn make = (shapr_make_fn)(*(void ***)self->target)[6];
+	HRESULT result = make(self->target, storage, save_teams, api, web, language, version, device, tracking, session,
+		install_type, is_beta, callback_scheme, user_properties_changed, refresh_token_changed, mock_http, out);
+	OutputDebugStringA(SUCCEEDED(result) ? "raven-shell: Shapr statics Make succeeded\n" : "raven-shell: Shapr statics Make failed\n");
+	if (SUCCEEDED(result) && out && *out) {
+		IUnknown_AddRef((IUnknown *)*out);
+		PVOID previous = InterlockedExchangePointer(&shapr_account_manager, *out);
+		if (previous) IUnknown_Release((IUnknown *)previous);
+		trace_package_server("shapr: captured app-created account manager");
+		OutputDebugStringA("raven-shell: captured Shapr app-created account manager\n");
+	}
+	return result;
+}
+
+static HRESULT WINAPI shapr_statics_keys(struct shapr_account_statics_proxy *self, HSTRING *keys)
+{
+	OutputDebugStringA("raven-shell: Shapr statics GetProperties\n");
+	return ((HRESULT (WINAPI *)(void *, HSTRING *))(*(void ***)self->target)[7])(self->target, keys);
+}
+
+static HRESULT shapr_account_statics_wrap(void **out)
+{
+	struct shapr_account_statics_proxy *proxy;
+	void *target;
+	if (!out || !(target = *out)) return E_POINTER;
+	proxy = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*proxy));
+	if (!proxy) {
+		IUnknown_Release((IUnknown *)target);
+		*out = NULL;
+		return E_OUTOFMEMORY;
+	}
+	proxy->lpVtbl = shapr_account_statics_vtable;
+	proxy->refs = 1;
+	proxy->target = target; /* take the QueryInterface reference */
+	*out = proxy;
+	return S_OK;
+}
+
+/* Called by the XAML compatibility handler on a user click. LoginURL belongs
+ * to the manager returned by the app's own Make call, so its auth challenge and
+ * callback scheme remain consistent with the normal Shapr flow. */
+__declspec(dllexport) HRESULT WINAPI RavenShaprLoginURL(boolean is_signup, HSTRING *url)
+{
+	void *manager = InterlockedCompareExchangePointer(&shapr_account_manager, NULL, NULL);
+	if (!url) return E_POINTER;
+	*url = NULL;
+	if (!manager) {
+		OutputDebugStringA("raven-shell: Shapr LoginURL requested before account manager creation\n");
+		return CO_E_NOTINITIALIZED;
+	}
+	IUnknown_AddRef((IUnknown *)manager);
+	shapr_login_url_fn get_url = (shapr_login_url_fn)(*(void ***)manager)[8];
+	HRESULT result = get_url(manager, is_signup, url);
+	IUnknown_Release((IUnknown *)manager);
+	OutputDebugStringA(SUCCEEDED(result) ? "raven-shell: Shapr LoginURL succeeded\n" : "raven-shell: Shapr LoginURL failed\n");
+	return result;
+}
 
 /* Package-server diagnostics are intentionally separate from the normal activation trace. */
 static void trace_package_server(const char *text)
@@ -117,6 +262,8 @@ static void trace_unregistered(HSTRING name, REFIID iid)
 	for (UINT32 index = 0; index < length && at < ARRAYSIZE(line) - 1; ++index)
 		line[at++] = text[index] < 0x80 ? (char)text[index] : '?';
 	line[at] = 0;
+	/* OutputDebugString is the launch trace path; the class name is enough to identify this failure. */
+	OutputDebugStringA(line);
 	raven_trace(line);
 	{
 		char guid[64];
@@ -223,6 +370,17 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING name, REFIID iid, void **out)
 	trace_iid(iid);
 	result = IActivationFactory_QueryInterface(factory, iid, out);
 	IActivationFactory_Release(factory);
+	if (SUCCEEDED(result) && *out && IsEqualIID(iid, &shapr_account_statics_iid)) {
+		UINT32 length = 0;
+		const WCHAR *class_name = WindowsGetStringRawBuffer(name, &length);
+		if (length == ARRAYSIZE(shapr_account_manager_name) - 1 &&
+			CompareStringOrdinal(class_name, (int)length, shapr_account_manager_name, (int)length, FALSE) == CSTR_EQUAL) {
+			OutputDebugStringA("raven-shell: Shapr account statics factory matched\n");
+			result = shapr_account_statics_wrap(out);
+			if (SUCCEEDED(result))
+				trace_package_server("shapr: account statics fallback proxy installed");
+		}
+	}
 	trace_activation(name, FAILED(result) ? L"query failed" : (*out ? L"served" : L"null factory"));
 	return result;
 }

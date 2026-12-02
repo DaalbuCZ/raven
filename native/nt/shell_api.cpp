@@ -4,8 +4,10 @@
 #include "text.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstring>
 #include <filesystem>
+#include <fcntl.h>
 #include <iostream>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -601,13 +603,40 @@ void register_shell_api(ApiRegistry &registry, KernelContext &context)
 		} else {
 			argument = to_utf8(target);
 		}
+		int exec_status[2];
+		if (::pipe(exec_status) < 0)
+			return 31;
+		if (::fcntl(exec_status[1], F_SETFD, FD_CLOEXEC) < 0) {
+			::close(exec_status[0]);
+			::close(exec_status[1]);
+			return 31;
+		}
 		const pid_t child = ::fork();
 		if (child == 0) {
+			::close(exec_status[0]);
 			::setsid();
 			::execlp("xdg-open", "xdg-open", argument.c_str(), static_cast<char *>(nullptr));
+			const int failure = errno;
+			(void)::write(exec_status[1], &failure, sizeof(failure));
 			::_exit(127);
 		}
-		return child < 0 ? 0 : 42;
+		::close(exec_status[1]);
+		if (child < 0) {
+			::close(exec_status[0]);
+			return 31;
+		}
+		int failure = 0;
+		ssize_t read_size;
+		do {
+			read_size = ::read(exec_status[0], &failure, sizeof(failure));
+		} while (read_size < 0 && errno == EINTR);
+		::close(exec_status[0]);
+		if (read_size > 0) {
+			int status = 0;
+			while (::waitpid(child, &status, 0) < 0 && errno == EINTR) {}
+			return 31;
+		}
+		return read_size == 0 ? 42 : 31;
 	};
 	registry.add("ShellExecuteW", 6, [open_target](ApiCall &call) {
 		std::shared_ptr<ProcessObject> started;

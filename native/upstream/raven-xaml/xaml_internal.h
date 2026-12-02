@@ -93,6 +93,7 @@ const WCHAR *raven_xaml_class_by_stable(uint32_t stable);
 const WCHAR *raven_xaml_property_by_stable(uint32_t stable);
 HRESULT raven_xaml_create_named(const WCHAR *name, UINT32 length, IInspectable **out);
 HRESULT raven_xaml_create_stable(uint32_t stable, IInspectable **out);
+HRESULT raven_uri_factory(HSTRING name, IActivationFactory **out);
 /* Frame.Navigate's application page types: the TypeName the app passed rides the Application object's managed
  * IXamlMetadataProvider (GetXamlType(TypeName) with the struct unchanged, then ActivateInstance). */
 struct __x_ABI_CWindows_CUI_CXaml_CInterop_CTypeName;
@@ -130,10 +131,20 @@ HRESULT raven_xaml_application_languages_factory(HSTRING name, IActivationFactor
 HRESULT raven_xaml_globalization_preferences_factory(HSTRING name, IActivationFactory **out);
 HRESULT raven_xaml_resource_context_factory(HSTRING name, IActivationFactory **out);
 HRESULT raven_xaml_memory_manager_factory(HSTRING name, IActivationFactory **out);
+/* Launch an app-generated sign-in URI through the same host-browser path as Launcher.LaunchUriAsync. */
+HRESULT raven_xaml_launch_uri_text(HSTRING text);
+/* Shapr3D 26.220 compatibility for its two WelcomePage buttons whose XBF
+ * connection IDs are missing from the generated IComponentConnector switch. */
+HRESULT raven_xaml_shapr_login_fallback(IInspectable *connector, IInspectable *button, INT32 connection_id);
 /* SystemDiagnosticInfo lives in system_diagnostics.c beside the usage and report objects its statics hand out. */
 HRESULT raven_xaml_system_diagnostics_factory(HSTRING name, IActivationFactory **out);
 /* BitmapTransform lives in imaging.c with the transform object its factory activates. */
 HRESULT raven_xaml_imaging_factory(HSTRING name, IActivationFactory **out);
+HRESULT raven_xaml_image_decode_uri(const WCHAR *uri, UINT32 uri_length, BYTE **pixels, UINT32 *width,
+	UINT32 *height, UINT32 *stride);
+HRESULT raven_xaml_element_render_image(IInspectable *object, const BYTE **pixels, UINT32 *width, UINT32 *height,
+	UINT32 *stride);
+HRESULT raven_composition_sprite_image(IInspectable *visual, const BYTE *pixels, UINT32 width, UINT32 height, UINT32 stride);
 /* DisplayMonitor lives in display_monitor.c beside the monitor object its statics resolve and the boxed size
  * PhysicalSizeInInches hands out. */
 HRESULT raven_xaml_display_monitor_factory(HSTRING name, IActivationFactory **out);
@@ -167,6 +178,7 @@ HRESULT raven_xaml_elements_set_name(IInspectable *object, const WCHAR *text, UI
 HRESULT raven_xaml_elements_named_collection(IInspectable *object, const WCHAR *name, UINT32 length, IInspectable **out);
 HRESULT raven_xaml_elements_set_text(IInspectable *object, const WCHAR *name, UINT32 length, const WCHAR *text, UINT32 text_length);
 HRESULT raven_xaml_elements_set_object(IInspectable *object, const WCHAR *name, UINT32 length, IInspectable *value);
+HRESULT raven_xaml_elements_inline_append_string(IInspectable *collection, const WCHAR *text, UINT32 length);
 /* The engine's SolidColorBrush (xaml_styles.c) and its colour reader: the loader creates the class the compiled theme
  * dictionaries name and applies the kind-8 colour constants to it, and the element side reads the colour back. */
 HRESULT raven_solid_brush_create(IInspectable **out);
@@ -194,6 +206,7 @@ HRESULT raven_xaml_dictionary_defer(IInspectable *dictionary, const WCHAR *key, 
 HRESULT raven_xaml_application_current(IInspectable **out);
 HRESULT raven_xaml_window_current(IInspectable **out);
 HRESULT raven_launch_arguments_create(IInspectable **out);
+HRESULT raven_protocol_arguments_create(const WCHAR *uri, UINT32 length, IInspectable **out);
 HRESULT raven_xaml_load_into(const void *data, uint32_t size, IInspectable *target);
 /* The tolerant form: the framework dictionary's merge skips what the engine cannot apply instead of refusing. */
 HRESULT raven_xaml_load_into_tolerant(const void *data, uint32_t size, IInspectable *target);
@@ -236,12 +249,23 @@ HRESULT raven_composition_attach(__x_ABI_CWindows_CUI_CCore_CICoreWindow *window
 HRESULT raven_render_hosted(__x_ABI_CWindows_CUI_CCore_CICoreWindow *window, IInspectable *element);
 void raven_render_changed(void);
 HRESULT raven_xaml_elements_set_float(IInspectable *object, const WCHAR *name, UINT32 length, float value);
+HRESULT raven_xaml_elements_set_thickness(IInspectable *object, const WCHAR *name, UINT32 length,
+	double left, double top, double right, double bottom);
+HRESULT raven_xaml_elements_set_gridlength(IInspectable *object, const WCHAR *name, UINT32 length, UINT32 unit, double value);
 
 /* What the rendering pass reads from an element: the grids fill their area, the frames show their page, the content controls
  * show their content. */
-enum element_render_kind { element_render_none, element_render_grid, element_render_frame, element_render_page, element_render_panel };
+enum element_render_kind { element_render_none, element_render_grid, element_render_frame, element_render_page, element_render_panel,
+	element_render_button, element_render_rectangle, element_render_image };
+struct raven_xaml_element_layout {
+	UINT32 horizontal_alignment, vertical_alignment, orientation;
+	float spacing, margin_left, margin_top, margin_right, margin_bottom;
+};
 HRESULT raven_xaml_element_render_info(IInspectable *object, enum element_render_kind *kind, COLORREF *color, BYTE *alpha,
 	float *width, float *height, UINT32 *child_count);
+HRESULT raven_xaml_element_render_layout(IInspectable *object, struct raven_xaml_element_layout *layout);
+IInspectable *raven_xaml_routed_event_args_create(void);
+void raven_xaml_element_loaded_tree(IInspectable *root);
 HRESULT raven_xaml_grid_render_child(IInspectable *object, UINT32 index, IInspectable **out);
 HRESULT raven_xaml_panel_render_child(IInspectable *object, UINT32 index, IInspectable **out);
 HRESULT raven_xaml_frame_render_child(IInspectable *object, IInspectable **out);
@@ -255,6 +279,9 @@ HRESULT raven_xaml_control_template_root(IInspectable *template_object, IInspect
 HRESULT raven_xaml_control_template_put_root(IInspectable *template_object, IInspectable *root);
 int raven_xaml_object_is_control_template(IInspectable *object);
 HRESULT raven_xaml_control_template_factory(IActivationFactory **out);
+HRESULT raven_xaml_data_template_create(IInspectable **out);
+int raven_xaml_object_is_data_template(IInspectable *object);
+HRESULT raven_xaml_data_template_put_root(IInspectable *object, IInspectable *root);
 /* The templated control's single visual child, what the render walk consults first: the root of the applied
  * ControlTemplate, and — for an engine ContentPresenter — the templated parent's Content, which is how a template
  * shows the control's logical content. */

@@ -586,6 +586,22 @@ void NativeThreads::serve()
 {
 	for (const auto &service : services)
 		service();
+	static const char *dump_trigger = std::getenv("RAVEN_DUMP_THREADS_ON");
+	static timespec last_dump{};
+	if (dump_trigger) {
+		struct stat touched{};
+		if (::stat(dump_trigger, &touched) == 0 && (touched.st_mtim.tv_sec != last_dump.tv_sec || touched.st_mtim.tv_nsec != last_dump.tv_nsec)) {
+			last_dump = touched.st_mtim;
+			static constexpr const char *states[] = {"ready", "running", "waiting", "done"};
+			for (const auto &thread : threads) {
+				std::fprintf(stderr, "raven: thread %u %s", thread->id, states[size_t(thread->state)]);
+				if (thread->state == GuestThread::State::waiting && thread->waiting_in)
+					std::fprintf(stderr, " in %s for %lld ms", thread->waiting_in,
+						(long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - thread->waiting_since).count());
+				std::fprintf(stderr, " start %llx\n", (unsigned long long)thread->start);
+			}
+		}
+	}
 	// RAVEN_DUMP_THREADS_ON names a file: whenever it is touched every process lists its threads with their state and the wait each
 	// is in. A program that stops answering shows which thread waits for what.
 	static const char *trigger = std::getenv("RAVEN_DUMP_THREADS_ON");
@@ -607,6 +623,18 @@ void NativeThreads::serve()
 		if (thread->suspend_count)
 			std::fprintf(stderr, " suspended %d", thread->suspend_count);
 		std::fprintf(stderr, " rip %llx rsp %llx\n", (unsigned long long)thread->snapshot.context.registers.rip, (unsigned long long)thread->snapshot.context.registers.rsp);
+		if (std::getenv("RAVEN_DUMP_THREAD_STACKS") && thread->snapshot.context.registers.rsp) {
+			try {
+				const auto stack = process.read_memory(thread->snapshot.context.registers.rsp, 24 * sizeof(uint64_t));
+				std::fprintf(stderr, "raven: thread-stack %u", thread->id);
+				for (size_t at = 0; at + sizeof(uint64_t) <= stack.size(); at += sizeof(uint64_t)) {
+					uint64_t value;
+					std::memcpy(&value, stack.data() + at, sizeof(value));
+					std::fprintf(stderr, " %llx", (unsigned long long)value);
+				}
+				std::fprintf(stderr, "\n");
+			} catch (...) {}
+		}
 	}
 }
 

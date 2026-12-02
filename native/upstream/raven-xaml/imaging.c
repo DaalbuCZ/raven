@@ -427,6 +427,157 @@ static IWICBitmapDecoder *decode_stream(IUnknown *stream)
 	return decoder;
 }
 
+/* Decode the package-relative raster assets used by XAML Image.Source. WIC owns the codec work; the returned top-down
+ * BGRA pixels are copied into the composition sprite by the caller. The CPU XAML surface is white, so transparent
+ * pixels are composited onto white here until the compositor supports alpha surfaces. */
+BOOL raven_package_root(WCHAR *path, UINT32 capacity);
+HRESULT raven_xaml_image_decode_uri(const WCHAR *uri, UINT32 uri_length, BYTE **pixels, UINT32 *width,
+	UINT32 *height, UINT32 *stride)
+{
+	static const WCHAR prefix[] = L"ms-appx:///";
+	static const WCHAR image_directory[] = L"\\Assets\\Images\\";
+	static const WCHAR scale_directory[] = L"scale-200\\";
+	IWICImagingFactory *factory;
+	IWICBitmapDecoder *decoder = NULL;
+	IWICBitmapFrameDecode *frame = NULL;
+	IWICFormatConverter *converter = NULL;
+	WCHAR path[MAX_PATH];
+	UINT32 root_length = 0, decoded_width = 0, decoded_height = 0, decoded_stride;
+	BYTE *decoded = NULL;
+	HRESULT result;
+	if (!uri || !pixels || !width || !height || !stride)
+		return E_POINTER;
+	*pixels = NULL;
+	*width = *height = *stride = 0;
+	if (uri_length < ARRAYSIZE(prefix) - 1 ||
+		CompareStringOrdinal(uri, ARRAYSIZE(prefix) - 1, prefix, ARRAYSIZE(prefix) - 1, TRUE) != CSTR_EQUAL)
+		return E_NOTIMPL;
+	if (!raven_package_root(path, ARRAYSIZE(path)))
+		return HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+	root_length = (UINT32)lstrlenW(path);
+	if (root_length + 1 >= ARRAYSIZE(path) || root_length + 1 + uri_length - (ARRAYSIZE(prefix) - 1) >= ARRAYSIZE(path))
+		return HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW);
+	path[root_length++] = L'\\';
+	for (UINT32 index = ARRAYSIZE(prefix) - 1; index < uri_length; ++index) {
+		WCHAR character = uri[index];
+		path[root_length++] = character == L'/' ? L'\\' : character;
+	}
+	path[root_length] = 0;
+	factory = wic_factory();
+	if (!factory)
+		return E_NOINTERFACE;
+	result = IWICImagingFactory_CreateDecoderFromFilename(factory, path, NULL, GENERIC_READ,
+		WICDecodeMetadataCacheOnDemand, &decoder);
+	if (FAILED(result)) {
+		/* PRI-resolved image resources can live under their scale-qualified directory even when XBF carries the
+		 * logical URI. Try the installed 200% asset variant before treating the source as unavailable. */
+		for (UINT32 at = 0; at + ARRAYSIZE(image_directory) - 1 < root_length; ++at) {
+			if (CompareStringOrdinal(path + at, ARRAYSIZE(image_directory) - 1, image_directory,
+				ARRAYSIZE(image_directory) - 1, TRUE) == CSTR_EQUAL) {
+				WCHAR scaled[MAX_PATH];
+				const UINT32 insert = at + ARRAYSIZE(image_directory) - 1;
+				const UINT32 tail = root_length - insert;
+				if (root_length + ARRAYSIZE(scale_directory) - 1 < ARRAYSIZE(scaled)) {
+					memcpy(scaled, path, (size_t)insert * sizeof(WCHAR));
+					memcpy(scaled + insert, scale_directory, (ARRAYSIZE(scale_directory) - 1) * sizeof(WCHAR));
+					memcpy(scaled + insert + ARRAYSIZE(scale_directory) - 1, path + insert,
+						(size_t)(tail + 1) * sizeof(WCHAR));
+					result = IWICImagingFactory_CreateDecoderFromFilename(factory, scaled, NULL, GENERIC_READ,
+						WICDecodeMetadataCacheOnDemand, &decoder);
+				}
+				/* MRT package files may carry both a theme and scale qualifier in their filename. Probe both
+				 * variants using the URI's base name before reporting a missing image. */
+				if (FAILED(result)) {
+					const WCHAR *filename = path + insert;
+					const WCHAR *dot = NULL;
+					for (const WCHAR *scan = filename; *scan; ++scan)
+						if (*scan == L'.') dot = scan;
+					if (dot) {
+						static const WCHAR *themes[] = {L"theme-dark\\", L"theme-light\\"};
+						for (UINT32 theme = 0; theme < ARRAYSIZE(themes) && FAILED(result); ++theme) {
+							UINT32 out = insert;
+							const UINT32 theme_length = (UINT32)lstrlenW(themes[theme]);
+							const UINT32 base_length = (UINT32)(dot - filename);
+							const UINT32 suffix_length = (UINT32)(lstrlenW(dot) + ARRAYSIZE(scale_directory) - 1);
+							if (out + theme_length + base_length + suffix_length >= ARRAYSIZE(scaled))
+								continue;
+							memcpy(scaled, path, (size_t)out * sizeof(WCHAR));
+							memcpy(scaled + out, themes[theme], (size_t)theme_length * sizeof(WCHAR));
+							out += theme_length;
+							memcpy(scaled + out, filename, (size_t)base_length * sizeof(WCHAR));
+							out += base_length;
+							memcpy(scaled + out, L".scale-200", 10 * sizeof(WCHAR));
+							out += 10;
+							lstrcpyW(scaled + out, dot);
+							result = IWICImagingFactory_CreateDecoderFromFilename(factory, scaled, NULL, GENERIC_READ,
+								WICDecodeMetadataCacheOnDemand, &decoder);
+						}
+					}
+					if (FAILED(result)) {
+						char trace[512], utf8[384];
+						WideCharToMultiByte(CP_UTF8, 0, scaled, -1, utf8, sizeof utf8, NULL, NULL);
+						wsprintfA(trace, "raven-xaml: image decode path=%s hr=%08lx attr=%08lx\n", utf8,
+							(unsigned long)result, (unsigned long)GetFileAttributesW(scaled));
+						OutputDebugStringA(trace);
+					}
+				}
+				break;
+		}
+	}
+	}
+	if (FAILED(result))
+		goto done;
+	result = IWICBitmapDecoder_GetFrame(decoder, 0, &frame);
+	if (FAILED(result))
+		goto done;
+	result = IWICBitmapFrameDecode_GetSize(frame, &decoded_width, &decoded_height);
+	if (FAILED(result) || !decoded_width || !decoded_height || decoded_width > 8192 || decoded_height > 8192 ||
+		(size_t)decoded_width * decoded_height > 64u * 1024u * 1024u / 4u) {
+		if (SUCCEEDED(result)) result = E_INVALIDARG;
+		goto done;
+	}
+	if (decoded_width > UINT32_MAX / 4) {
+		result = E_OUTOFMEMORY;
+		goto done;
+	}
+	decoded_stride = decoded_width * 4;
+	result = IWICImagingFactory_CreateFormatConverter(factory, &converter);
+	if (FAILED(result))
+		goto done;
+	result = IWICFormatConverter_Initialize(converter, (IWICBitmapSource *)frame, &GUID_WICPixelFormat32bppBGRA,
+		WICBitmapDitherTypeNone, NULL, 0.0, WICBitmapPaletteTypeCustom);
+	if (FAILED(result))
+		goto done;
+	decoded = HeapAlloc(GetProcessHeap(), 0, (SIZE_T)decoded_stride * decoded_height);
+	if (!decoded) {
+		result = E_OUTOFMEMORY;
+		goto done;
+	}
+	result = IWICBitmapSource_CopyPixels((IWICBitmapSource *)converter, NULL, decoded_stride,
+		decoded_stride * decoded_height, decoded);
+	if (FAILED(result))
+		goto done;
+	for (size_t offset = 0, count = (size_t)decoded_width * decoded_height; offset < count; ++offset) {
+		BYTE *pixel = decoded + offset * 4;
+		const unsigned alpha = pixel[3];
+		pixel[0] = (BYTE)((pixel[0] * alpha + 255u * (255u - alpha) + 127u) / 255u);
+		pixel[1] = (BYTE)((pixel[1] * alpha + 255u * (255u - alpha) + 127u) / 255u);
+		pixel[2] = (BYTE)((pixel[2] * alpha + 255u * (255u - alpha) + 127u) / 255u);
+		pixel[3] = 255;
+	}
+	*pixels = decoded;
+	*width = decoded_width;
+	*height = decoded_height;
+	*stride = decoded_stride;
+	decoded = NULL;
+	done:
+	if (decoded) HeapFree(GetProcessHeap(), 0, decoded);
+	if (converter) IWICFormatConverter_Release(converter);
+	if (frame) IWICBitmapFrameDecode_Release(frame);
+	if (decoder) IWICBitmapDecoder_Release(decoder);
+	return result;
+}
+
 #ifndef E_ILLEGAL_METHOD_CALL
 #define E_ILLEGAL_METHOD_CALL ((HRESULT)0x8000000e)
 #endif

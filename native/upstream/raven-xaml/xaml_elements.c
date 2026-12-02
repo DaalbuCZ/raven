@@ -31,6 +31,7 @@
 #include <windows.ui.composition.h>
 #include "events.h"
 #include "windows_ui_xaml_elements.h"
+#include "windows_ui_xaml_controls.h"
 #include "windows_ui_xaml_layout.h"
 #include "xaml_element_ui.h"
 #include "windows_ui_xaml_buttonbase.h"
@@ -39,6 +40,9 @@
 #include "windows_ui_xaml_dictionary.h" /* the boxed string __FIReference_1_HSTRING; mingw precomputes no instantiation */
 #include "windows_ui_xaml_style.h" /* the Style interface the BasedOn assignment stores through */
 #include "xaml_styles.h"
+
+extern __x_ABI_CWindows_CUI_CXaml_CIUIElement *raven_frame_routed_ui(
+	__x_ABI_CWindows_CUI_CXaml_CIUIElement *face);
 
 #define ALLOC(size) HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (size))
 #define FREE(block) HeapFree(GetProcessHeap(), 0, (block))
@@ -67,7 +71,12 @@ DEFINE_GUID(IID___FIVector_1_ColumnDefinition, 0xcaf7c66c, 0x1ccb, 0x5ada, 0xaf,
 
 static const WCHAR grid_class[] = L"Windows.UI.Xaml.Controls.Grid";
 static const WCHAR textblock_class[] = L"Windows.UI.Xaml.Controls.TextBlock";
+static const WCHAR run_class[] = L"Windows.UI.Xaml.Documents.Run";
+static const WCHAR hyperlink_class[] = L"Windows.UI.Xaml.Documents.Hyperlink";
+static const WCHAR combobox_class[] = L"Windows.UI.Xaml.Controls.ComboBox";
 static const WCHAR button_class[] = L"Windows.UI.Xaml.Controls.Button";
+static const WCHAR media_player_element_class[] = L"Windows.UI.Xaml.Controls.MediaPlayerElement";
+static const WCHAR media_source_class[] = L"Windows.Media.Core.MediaSource";
 static const WCHAR row_definition_class[] = L"Windows.UI.Xaml.Controls.RowDefinition";
 static const WCHAR column_definition_class[] = L"Windows.UI.Xaml.Controls.ColumnDefinition";
 static const WCHAR vector_class_name[] = L"Windows.Foundation.Collections.IVector`1<Windows.UI.Xaml.IUIElement>";
@@ -117,17 +126,30 @@ extern const IID IID_frame_theme;       /* 792a5d91-62a1-40bf-a0ce-f9c131fcb7a7,
 extern const IID IID__x_ABI_CWindows_CUI_CXaml_CIFrameworkElement2;   /* f19104be-422a-4904-a52f-ee72010429e5 (xaml_controls.c) */
 extern const IID IID__x_ABI_CWindows_CUI_CXaml_CIFrameworkElement3;   /* c81c2720-5c52-4bbe-a199-2b1e34f00f70 (xaml_controls.c) */
 extern const IID IID__x_ABI_CWindows_CUI_CXaml_CIFrameworkElement4;   /* 6b765bb3-fba3-4404-bdee-1a45d1ca5f21 (xaml_controls.c) */
+extern const IID IID_frame_framework; /* Windows.UI.Xaml.IFrameworkElement */
+/* Windows.UI.Xaml.Controls.Primitives.ISelector, inherited by ComboBox. */
+static const IID iid_selector = {0xe30eb3a5, 0xb36b, 0x42dc, {0x85,0x27,0xcd,0x25,0x13,0x6c,0x08,0x3c}};
 static const IID *const element_family_iids[] = {
 	&IID__x_ABI_CWindows_CUI_CXaml_CIUIElement,
+	&IID___x_ABI_CWindows_CUI_CXaml_CHosting_CIReferenceTracker,
 	&IID_frame_framework,
 	&IID__x_ABI_CWindows_CUI_CXaml_CIFrameworkElement2,
 	&IID__x_ABI_CWindows_CUI_CXaml_CIFrameworkElement3,
 	&IID__x_ABI_CWindows_CUI_CXaml_CIFrameworkElement4,
 	&IID_frame_theme,
+	/* Routed-event delegates receive the UIElement face, but the managed app casts its sender back to
+	 * Frame. Include the concrete Frame faces in that same face's IInspectable::GetIids list so the
+	 * .NET Native projection can see the implemented casts before it calls QueryInterface. */
+	&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIFrame,
+	&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIFrame2,
+	&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIFrame3,
+	&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIFrame4,
+	&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIFrame5,
 	&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIGrid,
 	&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIPanel,
 	&IID__x_ABI_CWindows_CUI_CXaml_CControls_CITextBlock,
 	&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIButton,
+	&iid_selector,
 	&IID__x_ABI_CWindows_CUI_CXaml_CControls_CPrimitives_CIButtonBase,
 	&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIContentControl,
 	&IID___x_ABI_CWindows_CUI_CXaml_CControls_CIControl,
@@ -140,7 +162,8 @@ static HRESULT element_honest_iids(HRESULT (*query)(void *, REFIID, void **), vo
 	*count = 0;
 	*iids = NULL;
 	const ULONG cap = sizeof element_family_iids / sizeof element_family_iids[0];
-	IID *list = (IID *)HeapAlloc(GetProcessHeap(), 0, cap * sizeof *list);
+	/* IInspectable::GetIids returns a CoTaskMem-owned array. */
+	IID *list = (IID *)CoTaskMemAlloc(cap * sizeof *list);
 	if (!list)
 		return E_OUTOFMEMORY;
 	ULONG found = 0;
@@ -152,7 +175,7 @@ static HRESULT element_honest_iids(HRESULT (*query)(void *, REFIID, void **), vo
 		}
 	}
 	if (!found) {
-		HeapFree(GetProcessHeap(), 0, list);
+		CoTaskMemFree(list);
 		return S_OK;
 	}
 	*count = found;
@@ -177,6 +200,7 @@ static int equal_iid(REFIID left, const IID *right)
 		left->Data4[6] == right->Data4[6] && left->Data4[7] == right->Data4[7];
 }
 
+
 #define STUB1(iface, name) static HRESULT WINAPI name(iface *This, uint64_t a1) \
 	{ (void)This; if (a1) *(void **)(uintptr_t)a1 = NULL; { raven_trace_not_implemented(__func__); return E_NOTIMPL; } }
 #define STUB1_SET(iface, name) static HRESULT WINAPI name(iface *This, uint64_t a1) \
@@ -193,7 +217,14 @@ static int equal_iid(REFIID left, const IID *right)
 static HRESULT WINAPI ui_query(__x_ABI_CWindows_CUI_CXaml_CIUIElement *This, REFIID iid, void **out)
 {
 	struct element_ui *self = (struct element_ui *)This;
-	return self->owner_query(self->owner, iid, out);
+	HRESULT hr = self->owner_query(self->owner, iid, out);
+	if (FAILED(hr)) {
+		char note[192];
+		wsprintfA(note, "raven-xaml: IUIElement QueryInterface class=%s iid=%08lx hr=0x%08lx out=%p\n",
+			self->class_name ? "set" : "unset", (unsigned long)iid->Data1, (unsigned long)hr, out ? *out : NULL);
+		raven_trace_note(note);
+	}
+	return hr;
 }
 static ULONG WINAPI ui_addref(__x_ABI_CWindows_CUI_CXaml_CIUIElement *This)
 {
@@ -215,6 +246,7 @@ static HRESULT WINAPI ui_name(__x_ABI_CWindows_CUI_CXaml_CIUIElement *This, HSTR
 	const WCHAR *text = ((struct element_ui *)This)->class_name;
 	if (!name)
 		return E_POINTER;
+	raven_trace_note("raven-xaml: IUIElement GetRuntimeClassName\n");
 	return WindowsCreateString(text, (UINT32)lstrlenW(text), name);
 }
 static HRESULT WINAPI ui_trust(__x_ABI_CWindows_CUI_CXaml_CIUIElement *This, TrustLevel *level)
@@ -279,6 +311,7 @@ UI_POINTER_ADDREMOVE(pointer_entered, RAVEN_ELEMENT_POINTER_ENTERED)
 UI_POINTER_ADDREMOVE(pointer_exited, RAVEN_ELEMENT_POINTER_EXITED)
 UI_POINTER_ADDREMOVE(pointer_capture_lost, RAVEN_ELEMENT_POINTER_CAPTURE_LOST)
 UI_POINTER_ADDREMOVE(pointer_wheel_changed, RAVEN_ELEMENT_POINTER_WHEEL)
+UI_POINTER_ADDREMOVE(tapped, RAVEN_ELEMENT_TAPPED)
 
 static HRESULT WINAPI ui_get_hit_test_visible(__x_ABI_CWindows_CUI_CXaml_CIUIElement *This, uint64_t out)
 {
@@ -304,9 +337,40 @@ static HRESULT WINAPI ui_add_handler(ui_element *iface, IInspectable *event, IUn
  if (kind < 0) return E_NOTIMPL;
  struct routed_registration *entry = ALLOC(sizeof *entry);
  if (!entry) return E_OUTOFMEMORY;
- HRESULT hr = IUnknown_QueryInterface(handler, &IID_IUnknown, (void **)&entry->identity);
- if (SUCCEEDED(hr)) hr = raven_event_add(&self->events[kind], handler, &entry->token);
- if (FAILED(hr)) { if (entry->identity) IUnknown_Release(entry->identity); FREE(entry); return hr; }
+  IUnknown *typed_handler = NULL;
+  HRESULT hr = IUnknown_QueryInterface(handler, &IID_IUnknown, (void **)&entry->identity);
+  char note[160];
+  wsprintfA(note, "raven-xaml: AddHandler pointer kind=%d handler=%p identity-hr=0x%08lx\n", kind, handler, (unsigned long)hr);
+  raven_trace_note(note);
+  ULONG iid_count = 0;
+  IID *iids = NULL;
+  HRESULT iid_hr = ((IInspectable *)handler)->lpVtbl->GetIids((IInspectable *)handler, &iid_count, &iids);
+  wsprintfA(note, "raven-xaml: AddHandler handler GetIids hr=0x%08lx count=%u", (unsigned long)iid_hr, (unsigned)iid_count);
+  raven_trace_note(note);
+  if (SUCCEEDED(iid_hr)) {
+   for (ULONG i = 0; i < iid_count; ++i) {
+    wsprintfA(note, "raven-xaml: AddHandler iid[%u]=%08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x\n",
+     (unsigned)i, (unsigned long)iids[i].Data1, iids[i].Data2, iids[i].Data3,
+     iids[i].Data4[0], iids[i].Data4[1], iids[i].Data4[2], iids[i].Data4[3],
+     iids[i].Data4[4], iids[i].Data4[5], iids[i].Data4[6], iids[i].Data4[7]);
+    raven_trace_note(note);
+    /* .NET Native exposes these multicast delegates as ICustomPropertyProvider,
+     * a signature-specific delegate interface, and IPropertyValue. The object
+     * pointer passed as Object is not the callable delegate face; find the
+     * signature-specific interface advertised by GetIids and store that face. */
+    if (iids[i].Data1 == 0x7c925755 || iids[i].Data1 == 0x4bd682dd)
+     continue;
+    hr = IUnknown_QueryInterface(handler, &iids[i], (void **)&typed_handler);
+    wsprintfA(note, "raven-xaml: AddHandler delegate face iid[%u] hr=0x%08lx", (unsigned)i, (unsigned long)hr);
+    raven_trace_note(note);
+    if (SUCCEEDED(hr)) break;
+   }
+  }
+  if (iids) CoTaskMemFree(iids);
+  if (!typed_handler) hr = raven_event_add(&self->events[kind], handler, &entry->token);
+  else hr = raven_event_add(&self->events[kind], typed_handler, &entry->token);
+  if (typed_handler) IUnknown_Release(typed_handler);
+  if (FAILED(hr)) { if (entry->identity) IUnknown_Release(entry->identity); FREE(entry); return hr; }
  entry->kind = kind; entry->next = self->routed_handlers; self->routed_handlers = entry;
  (void)handled_events_too; return S_OK;
 }
@@ -400,8 +464,8 @@ static const __x_ABI_CWindows_CUI_CXaml_CIUIElementVtbl uielement_table = {
 	.remove_PointerCanceled = ui_stub1_set,
 	.add_PointerWheelChanged = ui_add_pointer_wheel_changed,
 	.remove_PointerWheelChanged = ui_remove_pointer_wheel_changed,
-	.add_Tapped = ui_stub2,
-	.remove_Tapped = ui_stub1_set,
+	.add_Tapped = ui_add_tapped,
+	.remove_Tapped = ui_remove_tapped,
 	.add_DoubleTapped = ui_stub2,
 	.remove_DoubleTapped = ui_stub1_set,
 	.add_Holding = ui_stub2,
@@ -462,18 +526,107 @@ void element_ui_release(struct element_ui *self)
  * caller; the routing stays alive whatever it returns. Both the target delivery and the bubbling pass reach the handlers
  * through here. */
 static void element_deliver_handlers(struct element_ui *self, __x_ABI_CWindows_CUI_CXaml_CIUIElement *ui,
-	enum raven_element_pointer kind, __x_ABI_CWindows_CUI_CCore_CIPointerEventArgs *args)
+	enum raven_element_pointer kind, IInspectable *original_source,
+	__x_ABI_CWindows_CUI_CCore_CIPointerEventArgs *args)
 {
 	IUnknown **handlers = NULL;
 	ULONG count = 0;
 	if (raven_event_snapshot(&self->events[kind], &handlers, &count) == S_OK) {
+		char note[192];
+		char sender_class[80] = {0};
+		if (self->class_name) {
+			int length = lstrlenW(self->class_name);
+			WideCharToMultiByte(CP_UTF8, 0, self->class_name, length, sender_class, sizeof sender_class - 1, NULL, NULL);
+		}
+		wsprintfA(note, "raven-xaml: routed handlers begin kind=%u count=%u sender-class=%s\n",
+			(unsigned)kind, (unsigned)count, sender_class);
+		raven_trace_note(note);
+		__x_ABI_CWindows_CUI_CXaml_CInput_CIPointerRoutedEventArgs *routed_args =
+			raven_pointer_routed_args_create(args,
+				(__x_ABI_CWindows_CUI_CXaml_CIUIElement *)(original_source ? original_source : (IInspectable *)ui));
+		__x_ABI_CWindows_CUI_CXaml_CInput_CITappedRoutedEventArgs *tapped_args = NULL;
+		if (routed_args && kind == RAVEN_ELEMENT_TAPPED)
+			((IInspectable *)routed_args)->lpVtbl->QueryInterface((IInspectable *)routed_args,
+				&IID_raven_ITappedRoutedEventArgs, (void **)&tapped_args);
+		char trace_contract[8];
+		const BOOL trace_routed_contract = GetEnvironmentVariableA("RAVEN_TRACE_ROUTED_ARGS", trace_contract,
+			sizeof trace_contract) != 0 && trace_contract[0] && trace_contract[0] != '0';
 		for (ULONG index = 0; index < count; ++index) {
-			__FITypedEventHandler_2_Windows__CUI__CXaml__CUIElement_Windows__CUI__CXaml__CInput__CPointerRoutedEventArgs *handler =
-				(void *)handlers[index];
-			handler->lpVtbl->Invoke(handler, ui, (__x_ABI_CWindows_CUI_CXaml_CInput_CIPointerRoutedEventArgs *)args);
+			if (routed_args) {
+				if (trace_routed_contract) {
+					IInspectable *objects[] = {(IInspectable *)ui, (IInspectable *)routed_args};
+					const char *labels[] = {"sender", "args"};
+					for (unsigned object_index = 0; object_index < ARRAYSIZE(objects); ++object_index) {
+						HSTRING runtime_name = NULL;
+						ULONG interface_count = 0;
+						IID *interfaces = NULL;
+						HRESULT name_hr = objects[object_index]->lpVtbl->GetRuntimeClassName(objects[object_index], &runtime_name);
+						HRESULT iid_hr = objects[object_index]->lpVtbl->GetIids(objects[object_index], &interface_count, &interfaces);
+						UINT32 name_length = 0;
+						const WCHAR *name = SUCCEEDED(name_hr) ? WindowsGetStringRawBuffer(runtime_name, &name_length) : NULL;
+						char class_name[128] = {0};
+						if (name && name_length)
+							WideCharToMultiByte(CP_UTF8, 0, name, (int)name_length, class_name, sizeof class_name - 1, NULL, NULL);
+						char contract_note[256];
+						wsprintfA(contract_note, "raven-xaml: routed contract %s name-hr=0x%08lx class=%s iid-hr=0x%08lx count=%u\n",
+							labels[object_index], (unsigned long)name_hr, class_name, (unsigned long)iid_hr,
+							(unsigned)interface_count);
+						raven_trace_note(contract_note);
+						if (interfaces) CoTaskMemFree(interfaces);
+						if (runtime_name) WindowsDeleteString(runtime_name);
+					}
+				}
+				wsprintfA(note, "raven-xaml: routed handler invoke index=%u sender-class=%s handler=%p invoke=%p\n",
+					(unsigned)index, sender_class, handlers[index], (*((void ***)handlers[index]))[3]);
+				raven_trace_note(note);
+				/* The managed delegate path over-releases routed args while unwinding. Protect the
+				 * router's creation lease until Invoke returns; this keeps the object alive without
+				 * guessing from AddRef return values. The callback can also navigate away and release
+				 * the sender, so pass it independently held references and never inspect it afterward. */
+				/* A Frame's public element face delegates lifetime to its managed outer. Use the
+				 * Frame-owned routed face for callbacks so navigation cannot invalidate the face
+				 * the router is still unwinding. The routed face is embedded in the frame and is
+				 * borrowed for this synchronous dispatch; its AddRef path forwards through the
+				 * managed outer, which may already be tearing down during pointer routing. */
+				__x_ABI_CWindows_CUI_CXaml_CIUIElement *sender = ui;
+				BOOL sender_is_frame_face = FALSE;
+				if (self->class_name && lstrcmpW(self->class_name, L"Windows.UI.Xaml.Controls.Frame") == 0) {
+					sender = raven_frame_routed_ui(ui);
+					sender_is_frame_face = sender != NULL;
+					wsprintfA(note, "raven-xaml: frame routed sender public=%p stable=%p\n", ui, sender);
+					raven_trace_note(note);
+					if (!sender)
+						continue;
+				}
+				raven_pointer_routed_args_begin_invoke(routed_args);
+				if (!sender_is_frame_face)
+					sender->lpVtbl->AddRef(sender);
+				HRESULT hr;
+				if (kind == RAVEN_ELEMENT_TAPPED) {
+					raven_tapped_handler_vtbl *handler = (raven_tapped_handler_vtbl *)handlers[index];
+					hr = tapped_args ? handler->Invoke(handlers[index], sender, tapped_args) : E_NOINTERFACE;
+				} else {
+					__FITypedEventHandler_2_Windows__CUI__CXaml__CUIElement_Windows__CUI__CXaml__CInput__CPointerRoutedEventArgs *handler =
+						(void *)handlers[index];
+					hr = handler->lpVtbl->Invoke(handler, sender, routed_args);
+				}
+				wsprintfA(note, "raven-xaml: routed handler returned hr=0x%08lx\n", (unsigned long)hr);
+				raven_trace_note(note);
+				/* The managed delegate can invalidate the sender while it navigates. Keep the
+				 * held reference rather than dispatching a Release through a possibly stale face. */
+			}
 			IUnknown_Release(handlers[index]);
+			raven_trace_note("raven-xaml: routed handler released\n");
+		}
+		if (routed_args) {
+			if (tapped_args)
+				((IInspectable *)tapped_args)->lpVtbl->Release((IInspectable *)tapped_args);
+			raven_trace_note("raven-xaml: routed args release call begin\n");
+			raven_pointer_routed_args_router_release(routed_args);
+			raven_trace_note("raven-xaml: routed args released\n");
 		}
 		FREE(handlers);
+		raven_trace_note("raven-xaml: routed handlers end\n");
 	}
 }
 
@@ -518,9 +671,21 @@ void raven_xaml_element_pointer(IInspectable *element, enum raven_element_pointe
 	if (!element || !args || !element_deliverable(element, (void **)&ui, element))
 		return;
 	struct element_ui *self = (struct element_ui *)ui;
-	if (self->behavior)
+	char note[128];
+	char class_text[96] = {0};
+	if (self->class_name) {
+		int length = lstrlenW(self->class_name);
+		WideCharToMultiByte(CP_UTF8, 0, self->class_name, length, class_text, sizeof class_text - 1, NULL, NULL);
+	}
+	wsprintfA(note, "raven-xaml: pointer target=%p kind=%u behavior=%p class=%s\n", element, (unsigned)kind, self->behavior, class_text);
+	raven_trace_note(note);
+	if (self->behavior) {
+		raven_trace_note("raven-xaml: element behavior begin\n");
 		self->behavior(self->owner, element, kind, args);
-	element_deliver_handlers(self, ui, kind, args);
+		raven_trace_note("raven-xaml: element behavior end\n");
+	}
+	element_deliver_handlers(self, ui, kind, element, args);
+	raven_trace_note("raven-xaml: pointer delivery handlers complete\n");
 	ui->lpVtbl->Release(ui);
 }
 
@@ -528,12 +693,12 @@ void raven_xaml_element_pointer(IInspectable *element, enum raven_element_pointe
  * own behavior — the behavior belongs to the event's target alone, so a button under another button's press must not click
  * twice. Elements that do not answer IUIElement (the page and frame wrappers) receive nothing. */
 void raven_xaml_element_bubble(IInspectable *element, enum raven_element_pointer kind,
-	__x_ABI_CWindows_CUI_CCore_CIPointerEventArgs *args)
+	IInspectable *original_source, __x_ABI_CWindows_CUI_CCore_CIPointerEventArgs *args)
 {
 	__x_ABI_CWindows_CUI_CXaml_CIUIElement *ui = NULL;
 	if (!element || !args || !element_deliverable(element, (void **)&ui, element))
 		return;
-	element_deliver_handlers((struct element_ui *)ui, ui, kind, args);
+	element_deliver_handlers((struct element_ui *)ui, ui, kind, original_source, args);
 	ui->lpVtbl->Release(ui);
 }
 
@@ -555,6 +720,7 @@ static void store_name(HSTRING *slot, const WCHAR *text, UINT32 length)
 /* The children collection */
 
 struct children_vector;
+struct textblock;
 
 struct children_vector_vtbl {
 	HRESULT (STDMETHODCALLTYPE *QueryInterface)(struct children_vector *This, REFIID riid, void **object);
@@ -587,9 +753,13 @@ struct children_vector {
 	/* A definitions vector drives the layout pass, so an append re-renders the hosted trees; the children vector renders when
 	 * the loader has finished attaching the object, not on each append. */
 	BOOL definitions;
+	BOOL inline_text;
+	struct textblock *inline_owner;
 	ui_element **items;
 	UINT32 count, capacity;
 };
+
+static void inline_vector_changed(struct children_vector *vector, ui_element *value);
 
 static HRESULT WINAPI vector_query(struct children_vector *self, REFIID iid, void **out)
 {
@@ -741,6 +911,8 @@ static HRESULT WINAPI vector_append(struct children_vector *self, ui_element *va
 	self->items[self->count] = value;
 	((IInspectable *)value)->lpVtbl->AddRef((IInspectable *)value);
 	++self->count;
+	if (self->inline_text)
+		inline_vector_changed(self, value);
 	if (self->definitions)
 		raven_render_changed();
 	return S_OK;
@@ -758,6 +930,8 @@ static HRESULT WINAPI vector_clear(struct children_vector *self)
 		if (self->items[index])
 			((IInspectable *)self->items[index])->lpVtbl->Release((IInspectable *)self->items[index]);
 	self->count = 0;
+	if (self->inline_text)
+		inline_vector_changed(self, NULL);
 	return S_OK;
 }
 
@@ -821,6 +995,7 @@ struct grid;
 
 struct grid1_part { const __x_ABI_CWindows_CUI_CXaml_CControls_CIGridVtbl *lpVtbl; struct grid *owner; };
 struct panel_part { const __x_ABI_CWindows_CUI_CXaml_CControls_CIPanelVtbl *lpVtbl; struct grid *owner; };
+struct grid_framework_part { const void *lpVtbl; struct grid *owner; };
 
 /* What the element presents itself as: the grid's own machinery (children, the scalar sizes, the attached
  * slots, the UIElement face) covers the shape elements the compiled control XBFs declare, so Border,
@@ -829,17 +1004,66 @@ struct panel_part { const __x_ABI_CWindows_CUI_CXaml_CControls_CIPanelVtbl *lpVt
  * document declares directly, not a panel) rides the same struct too and answers the IGrid face beside the
  * Panel/UIElement ones, so the attached Grid.Row it is given stores and the layout pass reads it back — the
  * machinery bargain the other shapes already have, extended to the one face its layout needs. */
-enum grid_shape { grid_shape_grid, grid_shape_border, grid_shape_stackpanel, grid_shape_image, grid_shape_rectangle };
+enum grid_shape { grid_shape_grid, grid_shape_border, grid_shape_stackpanel, grid_shape_image, grid_shape_media_player, grid_shape_rectangle, grid_shape_ellipse };
+
+/* MediaPlayerElement is used on the welcome page as a video surface. Raven does not have a playback backend yet, so
+ * this element keeps the WinRT control ABI while rendering as an empty image-like visual. */
+static const IID iid_media_player_element = {0x3b4ca526, 0x2e25, 0x4598, {0xbc, 0x71, 0xd4, 0x91, 0xf8, 0xe8, 0xde, 0x39}};
+static const IID iid_media_player_element_factory = {0x77e525c3, 0xeb17, 0x4b8d, {0x88, 0x9d, 0x1e, 0xa8, 0xab, 0xdb, 0xd4, 0xef}};
+static const IID iid_media_player = {0x381a83cb, 0x6fff, 0x499b, {0x8d, 0x64, 0x28, 0x85, 0xdf, 0xc1, 0x24, 0x9e}};
+static const IID iid_media_player_source2 = {0x82449b9f, 0x7322, 0x4c0b, {0xb0, 0x3b, 0x3e, 0x69, 0xa4, 0x82, 0x60, 0xc5}};
+static const IID iid_media_source = {0xe7bfb599, 0xa09d, 0x4c21, {0xbc, 0xdf, 0x20, 0xaf, 0x4f, 0x86, 0xb3, 0xd9}};
+static const IID iid_media_source2 = {0x2eb61048, 0x655f, 0x4c37, {0xb8, 0x13, 0xb4, 0xe4, 0x5d, 0xfa, 0x0a, 0xbe}};
+static const IID iid_media_playback_source = {0xef9dc2bc, 0x9317, 0x4696, {0xb0, 0x51, 0x2b, 0xad, 0x64, 0x31, 0x77, 0xb5}};
+static const IID iid_media_source_statics = {0xf77d6fa4, 0x4652, 0x410e, {0xb1, 0xd8, 0xe9, 0xa5, 0xe2, 0x45, 0xa4, 0x5c}};
+struct media_player_element_part { const IInspectableVtbl *lpVtbl; struct grid *owner; };
+struct media_player_element_vtbl { IInspectableVtbl inspectable; void *slots[16]; };
+struct fake_media_player;
+struct fake_media_player_source2_vtbl {
+	IInspectableVtbl inspectable;
+	HRESULT (STDMETHODCALLTYPE *get_Source)(IInspectable *, IInspectable **);
+	HRESULT (STDMETHODCALLTYPE *put_Source)(IInspectable *, IInspectable *);
+};
+struct fake_media_player_source2 { const struct fake_media_player_source2_vtbl *lpVtbl; struct fake_media_player *owner; };
+struct fake_media_player { const void *lpVtbl; LONG refs; };
+struct fake_media_player_vtbl { IInspectableVtbl inspectable; void *slots[42]; };
+struct fake_media_source { const IInspectableVtbl *lpVtbl; LONG refs; };
+struct media_source_activation_part { const IActivationFactoryVtbl *lpVtbl; };
+struct media_source_statics_part { const IInspectableVtbl *lpVtbl; };
+struct media_source_statics_vtbl { IInspectableVtbl inspectable; void *slots[8]; };
+struct media_source_factory { struct media_source_activation_part activation; struct media_source_statics_part statics; LONG refs; };
+static struct media_source_factory media_source_factory;
+static struct fake_media_source fake_media_source_instance;
+static struct fake_media_player fake_media_player_instance;
+static struct fake_media_player_source2 fake_media_player_source2_instance;
+struct media_player_element_factory_part { const IInspectableVtbl *lpVtbl; };
+struct media_player_element_factory_vtbl {
+	IInspectableVtbl inspectable;
+	HRESULT (STDMETHODCALLTYPE *CreateInstance)(IInspectable *, IInspectable *, IInspectable **, IInspectable **);
+};
+static const struct media_player_element_factory_part media_player_element_factory;
+static struct grid *create_grid_shape(enum grid_shape shape);
+
+struct element_thickness { double left, top, right, bottom; };
 
 struct grid {
 	struct grid1_part first;
 	struct panel_part panel;
+	struct grid_framework_part framework;
 	struct element_ui ui;
+	struct raven_tracker_part tracker;
+	struct media_player_element_part media_player;
+	struct raven_event_list framework_events[4];
 	LONG refs;
 	HSTRING name;
+	HSTRING image_uri;
+	IInspectable *image_source;
+	BYTE *image_pixels;
+	UINT32 image_pixel_width, image_pixel_height, image_pixel_stride;
 	const WCHAR *class_name; /* the runtime class the parts name themselves: the grid's own or the shape's */
 	unsigned shape; /* enum grid_shape */
 	struct children_vector *children, *rows, *columns, *groups;
+	BOOL is_loaded;
 	COLORREF color;
 	BYTE alpha;
 	IInspectable *background;
@@ -855,7 +1079,11 @@ struct grid {
 	 * put, so the reference records what was applied rather than overriding the own state at read time. */
 	IInspectable *style;
 	IInspectable *resources;
+	IInspectable *data_context;
 	float width, height;
+	UINT32 horizontal_alignment, vertical_alignment, orientation;
+	float spacing;
+	struct element_thickness margin;
 	/* The attached Grid.Row and Grid.Column this element was given; children without them lay out at cell (0, 0). The spans
 	 * sit beside them in the same order the store selector uses; a child without a span reads back one track. */
 	UINT32 row, column;
@@ -865,6 +1093,157 @@ struct grid {
 static HRESULT grid_query_any(struct grid *self, REFIID iid, void **out);
 static ULONG grid_addref(struct grid *self);
 static ULONG grid_release(struct grid *self);
+
+/* IFrameworkElement is the projected base face used by the XAML connector even when the concrete class has a
+ * different default interface. The properties outside Name remain stubs until the shared layout implementation
+ * grows a complete FrameworkElement surface; preserving the real slot order lets the connector reach its
+ * inherited member without pretending that IUIElement is the same ABI. */
+struct grid_framework_vtbl { IInspectableVtbl inspectable; void *slots[47]; };
+static HRESULT WINAPI grid_framework_query(IInspectable *iface, REFIID iid, void **out)
+{ return grid_query_any(((struct grid_framework_part *)iface)->owner, iid, out); }
+static ULONG WINAPI grid_framework_addref(IInspectable *iface)
+{ return grid_addref(((struct grid_framework_part *)iface)->owner); }
+static ULONG WINAPI grid_framework_release(IInspectable *iface)
+{ return grid_release(((struct grid_framework_part *)iface)->owner); }
+static HRESULT WINAPI grid_framework_iids(IInspectable *iface, ULONG *count, IID **iids)
+{ return element_honest_iids((element_query_function)grid_query_any, ((struct grid_framework_part *)iface)->owner, count, iids); }
+static HRESULT WINAPI grid_framework_name(IInspectable *iface, HSTRING *out)
+{
+	struct grid *self = ((struct grid_framework_part *)iface)->owner;
+	if (!out) return E_POINTER;
+	return WindowsCreateString(self->class_name, (UINT32)lstrlenW(self->class_name), out);
+}
+static HRESULT WINAPI grid_framework_trust(IInspectable *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI grid_framework_get_name(IInspectable *iface, HSTRING *out)
+{
+	struct grid *self = ((struct grid_framework_part *)iface)->owner;
+	if (!out) return E_POINTER;
+	if (!self->name) { *out = NULL; return S_OK; }
+	return WindowsDuplicateString(self->name, out);
+}
+static HRESULT WINAPI grid_framework_put_name(IInspectable *iface, HSTRING value)
+{
+	struct grid *self = ((struct grid_framework_part *)iface)->owner;
+	HSTRING copy = NULL;
+	HRESULT hr = WindowsDuplicateString(value, &copy);
+	if (FAILED(hr)) return hr;
+	if (self->name) WindowsDeleteString(self->name);
+	self->name = copy;
+	{
+		UINT32 length = 0;
+		const WCHAR *text = WindowsGetStringRawBuffer(value, &length);
+		char name[96] = {0}, note[160];
+		if (text && length)
+			WideCharToMultiByte(CP_UTF8, 0, text, (int)length, name, sizeof(name) - 1, NULL, NULL);
+		wsprintfA(note, "raven-xaml: Grid Name owner=%p name=%s\n", self, name);
+		raven_trace_note(note);
+	}
+	return S_OK;
+}
+static HRESULT WINAPI grid_framework_get_data_context(IInspectable *iface, IInspectable **out)
+{
+	static volatile LONG trace_count;
+	struct grid *self = ((struct grid_framework_part *)iface)->owner;
+	if (!out) return E_POINTER;
+	*out = self->data_context;
+	if (*out) IInspectable_AddRef(*out);
+	if (InterlockedIncrement(&trace_count) <= 32) {
+		char note[128];
+		wsprintfA(note, "raven-xaml: Grid DataContext read owner=%08lx%08lx present=%u\n",
+			(unsigned long)((uintptr_t)self >> 32), (unsigned long)(uintptr_t)self, self->data_context != NULL);
+		raven_trace_note(note);
+	}
+	return S_OK;
+}
+static HRESULT WINAPI grid_framework_put_data_context(IInspectable *iface, IInspectable *value)
+{
+	struct grid *self = ((struct grid_framework_part *)iface)->owner;
+	if (value) raven_trace_note("raven-xaml: Grid DataContext assigned\n");
+	if (value) IInspectable_AddRef(value);
+	if (self->data_context) IInspectable_Release(self->data_context);
+	self->data_context = value;
+	return S_OK;
+}
+static HRESULT WINAPI grid_framework_set_binding(IInspectable *iface, void *property, void *binding)
+{ (void)iface; (void)property; (void)binding; raven_trace_note("raven-xaml: Grid SetBinding called\n"); return E_NOTIMPL; }
+static HRESULT grid_framework_event_add(IInspectable *iface, IUnknown *handler, INT64 *token, unsigned event)
+{
+	if (!token) return E_POINTER;
+	if (event == 0) raven_trace_note("raven-xaml: Grid Loaded handler registered\n");
+	return raven_event_add(&((struct grid_framework_part *)iface)->owner->framework_events[event], handler,
+		(EventRegistrationToken *)token);
+}
+static HRESULT grid_framework_event_remove(IInspectable *iface, INT64 token, unsigned event)
+{
+	EventRegistrationToken registration = { token };
+	return raven_event_remove(&((struct grid_framework_part *)iface)->owner->framework_events[event], registration);
+}
+#define GRID_FRAMEWORK_EVENT(name, event) \
+	static HRESULT WINAPI grid_framework_add_##name(IInspectable *iface, IUnknown *handler, INT64 *token) \
+	{ return grid_framework_event_add(iface, handler, token, event); } \
+	static HRESULT WINAPI grid_framework_remove_##name(IInspectable *iface, INT64 token) \
+	{ return grid_framework_event_remove(iface, token, event); }
+GRID_FRAMEWORK_EVENT(loaded, 0)
+GRID_FRAMEWORK_EVENT(unloaded, 1)
+GRID_FRAMEWORK_EVENT(size_changed, 2)
+GRID_FRAMEWORK_EVENT(layout_updated, 3)
+#undef GRID_FRAMEWORK_EVENT
+static HRESULT WINAPI grid_framework_stub(IInspectable *iface)
+{ (void)iface; return E_NOTIMPL; }
+static const struct grid_framework_vtbl grid_framework_table = {
+	{ grid_framework_query, grid_framework_addref, grid_framework_release, grid_framework_iids,
+	  grid_framework_name, grid_framework_trust },
+	{
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_get_name,
+		(void *)grid_framework_put_name,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_get_data_context,
+		(void *)grid_framework_put_data_context,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_add_loaded,
+		(void *)grid_framework_remove_loaded,
+		(void *)grid_framework_add_unloaded,
+		(void *)grid_framework_remove_unloaded,
+		(void *)grid_framework_add_size_changed,
+		(void *)grid_framework_remove_size_changed,
+		(void *)grid_framework_add_layout_updated,
+		(void *)grid_framework_remove_layout_updated,
+		(void *)grid_framework_stub,
+		(void *)grid_framework_set_binding,
+	}
+};
 
 #define GRID_PART(part, iface, prefix) \
 	static HRESULT WINAPI prefix##_query(iface *This, REFIID iid, void **out) \
@@ -898,11 +1277,349 @@ static HRESULT grid_query_any(struct grid *self, REFIID iid, void **out)
 		*out = &self->panel;
 	else if (equal_iid(iid, &IID__x_ABI_CWindows_CUI_CXaml_CIUIElement))
 		*out = &self->ui;
-	else
+	else if (equal_iid(iid, &IID_frame_framework))
+		*out = &self->framework;
+	else if (self->shape == grid_shape_media_player && equal_iid(iid, &iid_media_player_element))
+		*out = &self->media_player;
+	else if (equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CHosting_CIReferenceTracker)) {
+		/* Diagnostic A/B for Shapr3D's generated native-to-managed Button conversion. */
+		char disable_tracker[8] = "";
+		if (GetEnvironmentVariableA("RAVEN_DISABLE_BUTTON_TRACKER", disable_tracker, sizeof disable_tracker))
+			return E_NOINTERFACE;
+		*out = &self->tracker;
+	}
+	else {
+		if (self->shape == grid_shape_grid) {
+			char note[128];
+			wsprintfA(note, "raven-xaml: Grid QI miss %08lx-%04x-%04x-%02x%02x-%02x%02x-%02x%02x%02x%02x\n",
+				(unsigned long)iid->Data1, iid->Data2, iid->Data3, iid->Data4[0], iid->Data4[1], iid->Data4[2],
+				iid->Data4[3], iid->Data4[4], iid->Data4[5], iid->Data4[6], iid->Data4[7]);
+			raven_trace_note(note);
+		}
 		return E_NOINTERFACE;
+	}
 	grid_addref(self);
 	return S_OK;
 }
+
+static HRESULT WINAPI media_player_element_query(IInspectable *iface, REFIID iid, void **out)
+{ return grid_query_any(((struct media_player_element_part *)iface)->owner, iid, out); }
+static ULONG WINAPI media_player_element_addref(IInspectable *iface)
+{ return grid_addref(((struct media_player_element_part *)iface)->owner); }
+static ULONG WINAPI media_player_element_release(IInspectable *iface)
+{ return grid_release(((struct media_player_element_part *)iface)->owner); }
+static HRESULT WINAPI media_player_element_iids(IInspectable *iface, ULONG *count, IID **iids)
+{ return element_honest_iids((element_query_function)grid_query_any, ((struct media_player_element_part *)iface)->owner, count, iids); }
+static HRESULT WINAPI media_player_element_name(IInspectable *iface, HSTRING *name)
+{
+	struct grid *self = ((struct media_player_element_part *)iface)->owner;
+	if (!name) return E_POINTER;
+	return WindowsCreateString(self->class_name, (UINT32)lstrlenW(self->class_name), name);
+}
+static HRESULT WINAPI media_player_element_trust(IInspectable *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI fake_media_player_query(IInspectable *iface, REFIID iid, void **out)
+{
+	static int query_trace_gate = -1;
+	if (query_trace_gate < 0) {
+		char flag[8] = "";
+		query_trace_gate = GetEnvironmentVariableA("RAVEN_TRACE_MEDIA_PLAYER_QI", flag, sizeof flag) ? 1 : 0;
+	}
+	if (query_trace_gate) {
+		char line[176];
+		wsprintfA(line, "raven-xaml: MediaPlayer QI iid=%08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x\n",
+			(unsigned long)iid->Data1, iid->Data2, iid->Data3, iid->Data4[0], iid->Data4[1],
+			iid->Data4[2], iid->Data4[3], iid->Data4[4], iid->Data4[5], iid->Data4[6], iid->Data4[7]);
+		raven_trace_note(line);
+	}
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (equal_iid(iid, &IID_IUnknown) || equal_iid(iid, &IID_IInspectable) || equal_iid(iid, &iid_media_player)) {
+		*out = iface;
+		InterlockedIncrement(&((struct fake_media_player *)iface)->refs);
+		return S_OK;
+	}
+	if (equal_iid(iid, &iid_media_player_source2)) {
+		*out = &fake_media_player_source2_instance;
+		InterlockedIncrement(&((struct fake_media_player *)iface)->refs);
+		return S_OK;
+	}
+	return E_NOINTERFACE;
+}
+static ULONG WINAPI fake_media_player_addref(IInspectable *iface)
+{ return InterlockedIncrement(&((struct fake_media_player *)iface)->refs); }
+static ULONG WINAPI fake_media_player_release(IInspectable *iface)
+{ return InterlockedDecrement(&((struct fake_media_player *)iface)->refs); }
+static HRESULT WINAPI fake_media_player_iids(IInspectable *iface, ULONG *count, IID **iids)
+{
+	(void)iface;
+	if (!count || !iids) return E_POINTER;
+	*iids = CoTaskMemAlloc(2 * sizeof(**iids));
+	if (!*iids) return E_OUTOFMEMORY;
+	(*iids)[0] = iid_media_player;
+	(*iids)[1] = iid_media_player_source2;
+	*count = 2;
+	return S_OK;
+}
+static HRESULT WINAPI fake_media_player_name(IInspectable *iface, HSTRING *name)
+{
+	static const WCHAR class_name[] = L"Windows.Media.Playback.MediaPlayer";
+	(void)iface;
+	return name ? WindowsCreateString(class_name, ARRAYSIZE(class_name) - 1, name) : E_POINTER;
+}
+static HRESULT WINAPI fake_media_player_trust(IInspectable *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI fake_media_player_source2_query(IInspectable *iface, REFIID iid, void **out)
+{
+	struct fake_media_player *owner = ((struct fake_media_player_source2 *)iface)->owner;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (equal_iid(iid, &IID_IUnknown) || equal_iid(iid, &IID_IInspectable) || equal_iid(iid, &iid_media_player))
+		*out = &fake_media_player_instance;
+	else if (equal_iid(iid, &iid_media_player_source2))
+		*out = iface;
+	else
+		return E_NOINTERFACE;
+	InterlockedIncrement(&owner->refs);
+	return S_OK;
+}
+static ULONG WINAPI fake_media_player_source2_addref(IInspectable *iface)
+{ return InterlockedIncrement(&((struct fake_media_player_source2 *)iface)->owner->refs); }
+static ULONG WINAPI fake_media_player_source2_release(IInspectable *iface)
+{ return InterlockedDecrement(&((struct fake_media_player_source2 *)iface)->owner->refs); }
+static HRESULT WINAPI fake_media_player_source2_get_source(IInspectable *iface, IInspectable **out)
+{ (void)iface; if (!out) return E_POINTER; *out = NULL; return S_OK; }
+static HRESULT WINAPI fake_media_player_source2_put_source(IInspectable *iface, IInspectable *value)
+{ (void)iface; (void)value; return S_OK; }
+static const struct fake_media_player_source2_vtbl fake_media_player_source2_table = {
+	{fake_media_player_source2_query, fake_media_player_source2_addref, fake_media_player_source2_release,
+	 fake_media_player_iids, fake_media_player_name, fake_media_player_trust},
+	fake_media_player_source2_get_source, fake_media_player_source2_put_source
+};
+static struct fake_media_player_source2 fake_media_player_source2_instance = {
+	&fake_media_player_source2_table, &fake_media_player_instance
+};
+static HRESULT WINAPI fake_media_player_noop(IInspectable *iface, ULONG_PTR arg1, ULONG_PTR arg2, ULONG_PTR arg3)
+{ (void)iface; (void)arg1; (void)arg2; (void)arg3; return S_OK; }
+static HRESULT WINAPI fake_media_player_get_bool(IInspectable *iface, boolean *out)
+{ (void)iface; if (!out) return E_POINTER; *out = FALSE; return S_OK; }
+static HRESULT WINAPI fake_media_player_put_looping(IInspectable *iface, boolean value)
+{ (void)iface; (void)value; raven_trace_note("raven-xaml: stub IMediaPlayer IsLoopingEnabled set\n"); return S_OK; }
+static HRESULT WINAPI fake_media_player_get_i64(IInspectable *iface, INT64 *out)
+{ (void)iface; if (!out) return E_POINTER; *out = 0; return S_OK; }
+static HRESULT WINAPI fake_media_player_get_double(IInspectable *iface, DOUBLE *out)
+{ (void)iface; if (!out) return E_POINTER; *out = 0; return S_OK; }
+static HRESULT WINAPI fake_media_player_get_object(IInspectable *iface, IInspectable **out)
+{ (void)iface; if (!out) return E_POINTER; *out = NULL; return S_OK; }
+static HRESULT WINAPI fake_media_player_add_event(IInspectable *iface, IUnknown *handler, EventRegistrationToken *token)
+{ (void)iface; (void)handler; if (!token) return E_POINTER; token->value = 1; return S_OK; }
+static HRESULT WINAPI fake_media_player_remove_event(IInspectable *iface, EventRegistrationToken token)
+{ (void)iface; (void)token; return S_OK; }
+static struct fake_media_player_vtbl fake_media_player_table = {
+	{fake_media_player_query, fake_media_player_addref, fake_media_player_release,
+	 fake_media_player_iids, fake_media_player_name, fake_media_player_trust},
+	{
+		/* IMediaPlayer: property slots follow IInspectable's six ABI entries. */
+		(void *)fake_media_player_get_bool, (void *)fake_media_player_noop,
+		(void *)fake_media_player_get_i64, (void *)fake_media_player_get_i64, (void *)fake_media_player_noop,
+		(void *)fake_media_player_get_double, (void *)fake_media_player_get_i64,
+		(void *)fake_media_player_get_bool, (void *)fake_media_player_get_bool,
+		(void *)fake_media_player_get_bool, (void *)fake_media_player_put_looping,
+		(void *)fake_media_player_get_bool, (void *)fake_media_player_get_bool, (void *)fake_media_player_noop,
+		(void *)fake_media_player_get_double, (void *)fake_media_player_noop,
+		(void *)fake_media_player_get_double, (void *)fake_media_player_noop,
+		(void *)fake_media_player_get_object,
+		(void *)fake_media_player_add_event, (void *)fake_media_player_remove_event,
+		(void *)fake_media_player_add_event, (void *)fake_media_player_remove_event,
+		(void *)fake_media_player_add_event, (void *)fake_media_player_remove_event,
+		(void *)fake_media_player_add_event, (void *)fake_media_player_remove_event,
+		(void *)fake_media_player_add_event, (void *)fake_media_player_remove_event,
+		(void *)fake_media_player_add_event, (void *)fake_media_player_remove_event,
+		(void *)fake_media_player_add_event, (void *)fake_media_player_remove_event,
+		(void *)fake_media_player_add_event, (void *)fake_media_player_remove_event,
+		(void *)fake_media_player_add_event, (void *)fake_media_player_remove_event,
+		(void *)fake_media_player_add_event, (void *)fake_media_player_remove_event,
+		(void *)fake_media_player_noop, (void *)fake_media_player_noop, (void *)fake_media_player_noop
+	}
+};
+static struct fake_media_player fake_media_player_instance = {(const void *)&fake_media_player_table, 1};
+static HRESULT WINAPI fake_media_source_query(IInspectable *iface, REFIID iid, void **out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (equal_iid(iid, &IID_IUnknown) || equal_iid(iid, &IID_IInspectable) ||
+		equal_iid(iid, &iid_media_source) || equal_iid(iid, &iid_media_source2) ||
+		equal_iid(iid, &iid_media_playback_source)) {
+		*out = iface;
+		InterlockedIncrement(&((struct fake_media_source *)iface)->refs);
+		return S_OK;
+	}
+	return E_NOINTERFACE;
+}
+static ULONG WINAPI fake_media_source_addref(IInspectable *iface)
+{ return InterlockedIncrement(&((struct fake_media_source *)iface)->refs); }
+static ULONG WINAPI fake_media_source_release(IInspectable *iface)
+{ return InterlockedDecrement(&((struct fake_media_source *)iface)->refs); }
+static HRESULT WINAPI fake_media_source_iids(IInspectable *iface, ULONG *count, IID **iids)
+{
+	(void)iface;
+	if (!count || !iids) return E_POINTER;
+	*iids = CoTaskMemAlloc(3 * sizeof(**iids));
+	if (!*iids) return E_OUTOFMEMORY;
+	(*iids)[0] = iid_media_source;
+	(*iids)[1] = iid_media_source2;
+	(*iids)[2] = iid_media_playback_source;
+	*count = 3;
+	return S_OK;
+}
+static HRESULT WINAPI fake_media_source_name(IInspectable *iface, HSTRING *name)
+{ (void)iface; return name ? WindowsCreateString(media_source_class, ARRAYSIZE(media_source_class) - 1, name) : E_POINTER; }
+static HRESULT WINAPI fake_media_source_trust(IInspectable *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static const IInspectableVtbl fake_media_source_table = {
+	fake_media_source_query, fake_media_source_addref, fake_media_source_release,
+	fake_media_source_iids, fake_media_source_name, fake_media_source_trust
+};
+static struct fake_media_source fake_media_source_instance = {&fake_media_source_table, 1};
+
+static HRESULT WINAPI media_source_factory_query(IActivationFactory *iface, REFIID iid, void **out)
+{
+	struct media_source_factory *self = (struct media_source_factory *)iface;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (equal_iid(iid, &IID_IUnknown) || equal_iid(iid, &IID_IInspectable) || equal_iid(iid, &IID_IActivationFactory))
+		*out = &self->activation;
+	else if (equal_iid(iid, &iid_media_source_statics))
+		*out = &self->statics;
+	else
+		return E_NOINTERFACE;
+	InterlockedIncrement(&self->refs);
+	return S_OK;
+}
+static ULONG WINAPI media_source_factory_addref(IActivationFactory *iface)
+{ return (ULONG)InterlockedIncrement(&((struct media_source_factory *)iface)->refs); }
+static ULONG WINAPI media_source_factory_release(IActivationFactory *iface)
+{ return (ULONG)InterlockedDecrement(&((struct media_source_factory *)iface)->refs); }
+static HRESULT WINAPI media_source_factory_iids(IActivationFactory *iface, ULONG *count, IID **iids)
+{ (void)iface; return inspectable_iids(count, iids); }
+static HRESULT WINAPI media_source_factory_name(IActivationFactory *iface, HSTRING *name)
+{ (void)iface; return name ? WindowsCreateString(media_source_class, ARRAYSIZE(media_source_class) - 1, name) : E_POINTER; }
+static HRESULT WINAPI media_source_factory_trust(IActivationFactory *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI media_source_factory_activate(IActivationFactory *iface, IInspectable **out)
+{ (void)iface; if (!out) return E_POINTER; *out = NULL; return E_NOTIMPL; }
+static const IActivationFactoryVtbl media_source_activation_table = {
+	media_source_factory_query, media_source_factory_addref, media_source_factory_release,
+	media_source_factory_iids, media_source_factory_name, media_source_factory_trust,
+	media_source_factory_activate
+};
+static HRESULT WINAPI media_source_statics_query(IInspectable *iface, REFIID iid, void **out)
+{ return media_source_factory_query((IActivationFactory *)&media_source_factory.activation, iid, out); }
+static HRESULT WINAPI media_source_statics_addref(IInspectable *iface)
+{ return media_source_factory_addref((IActivationFactory *)&media_source_factory.activation); }
+static ULONG WINAPI media_source_statics_release(IInspectable *iface)
+{ return media_source_factory_release((IActivationFactory *)&media_source_factory.activation); }
+static HRESULT WINAPI media_source_statics_iids(IInspectable *iface, ULONG *count, IID **iids)
+{ (void)iface; if (!count || !iids) return E_POINTER; *count = 1; *iids = CoTaskMemAlloc(sizeof(**iids)); if (!*iids) return E_OUTOFMEMORY; **iids = iid_media_source_statics; return S_OK; }
+static HRESULT WINAPI media_source_statics_name(IInspectable *iface, HSTRING *name)
+{ (void)iface; return name ? WindowsCreateString(media_source_class, ARRAYSIZE(media_source_class) - 1, name) : E_POINTER; }
+static HRESULT WINAPI media_source_statics_trust(IInspectable *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI media_source_statics_unimplemented(IInspectable *iface, void *arg1, void *arg2, void *arg3)
+{ (void)iface; (void)arg1; (void)arg2; (void)arg3; return E_NOTIMPL; }
+static HRESULT WINAPI media_source_create_from_uri(IInspectable *iface, IInspectable *uri, IInspectable **out)
+{
+	(void)iface;
+	(void)uri;
+	if (!out) return E_POINTER;
+	*out = (IInspectable *)&fake_media_source_instance;
+	IInspectable_AddRef(*out);
+	raven_trace_note("raven-xaml: stub MediaSource.CreateFromUri\n");
+	return S_OK;
+}
+static const struct media_source_statics_vtbl media_source_statics_table = {
+	{media_source_statics_query, media_source_statics_addref, media_source_statics_release,
+	 media_source_statics_iids, media_source_statics_name, media_source_statics_trust},
+	{
+		(void *)media_source_statics_unimplemented, (void *)media_source_statics_unimplemented,
+		(void *)media_source_statics_unimplemented, (void *)media_source_statics_unimplemented,
+		(void *)media_source_statics_unimplemented, (void *)media_source_statics_unimplemented,
+		(void *)media_source_statics_unimplemented, (void *)media_source_create_from_uri
+	}
+};
+static struct media_source_factory media_source_factory = {
+	{&media_source_activation_table}, {(const IInspectableVtbl *)&media_source_statics_table}, 1
+};
+static HRESULT WINAPI media_player_get_source(IInspectable *iface, IInspectable **out)
+{ (void)iface; raven_trace_note("raven-xaml: MediaPlayerElement Source getter\n"); if (!out) return E_POINTER; *out = NULL; return S_OK; }
+static HRESULT WINAPI media_player_get_controls(IInspectable *iface, IInspectable **out)
+{ (void)iface; raven_trace_note("raven-xaml: MediaPlayerElement TransportControls getter\n"); if (!out) return E_POINTER; *out = NULL; return S_OK; }
+static HRESULT WINAPI media_player_get_poster(IInspectable *iface, IInspectable **out)
+{ (void)iface; raven_trace_note("raven-xaml: MediaPlayerElement PosterSource getter\n"); if (!out) return E_POINTER; *out = NULL; return S_OK; }
+static HRESULT WINAPI media_player_get_player(IInspectable *iface, IInspectable **out)
+{ (void)iface; raven_trace_note("raven-xaml: MediaPlayerElement MediaPlayer getter\n"); if (!out) return E_POINTER; *out = (IInspectable *)&fake_media_player_instance; IInspectable_AddRef(*out); return S_OK; }
+static HRESULT WINAPI media_player_put_object(IInspectable *iface, IInspectable *value)
+{ (void)iface; (void)value; return S_OK; }
+static HRESULT WINAPI media_player_get_bool(IInspectable *iface, boolean *out)
+{ (void)iface; if (!out) return E_POINTER; *out = FALSE; return S_OK; }
+static HRESULT WINAPI media_player_put_bool(IInspectable *iface, boolean value)
+{ (void)iface; (void)value; return S_OK; }
+static HRESULT WINAPI media_player_get_stretch(IInspectable *iface, INT32 *out)
+{ (void)iface; if (!out) return E_POINTER; *out = 0; return S_OK; }
+static HRESULT WINAPI media_player_put_stretch(IInspectable *iface, INT32 value)
+{ (void)iface; (void)value; return S_OK; }
+static const struct media_player_element_vtbl media_player_element_table = {
+	{media_player_element_query, media_player_element_addref, media_player_element_release,
+	 media_player_element_iids, media_player_element_name, media_player_element_trust},
+	{(void *)media_player_get_source, (void *)media_player_put_object,
+	 (void *)media_player_get_controls, (void *)media_player_put_object,
+	 (void *)media_player_get_bool, (void *)media_player_put_bool,
+	 (void *)media_player_get_poster, (void *)media_player_put_object,
+	 (void *)media_player_get_stretch, (void *)media_player_put_stretch,
+	 (void *)media_player_get_bool, (void *)media_player_put_bool,
+	 (void *)media_player_get_bool, (void *)media_player_put_bool,
+	 (void *)media_player_get_player, (void *)media_player_put_object}
+};
+
+static HRESULT WINAPI media_player_factory_query(IInspectable *iface, REFIID iid, void **out)
+{
+	(void)iface;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (equal_iid(iid, &IID_IUnknown) || equal_iid(iid, &IID_IInspectable) || equal_iid(iid, &iid_media_player_element_factory)) {
+		*out = (void *)&media_player_element_factory;
+		return S_OK;
+	}
+	return E_NOINTERFACE;
+}
+static ULONG WINAPI media_player_factory_addref(IInspectable *iface) { (void)iface; return 2; }
+static ULONG WINAPI media_player_factory_release(IInspectable *iface) { (void)iface; return 1; }
+static HRESULT WINAPI media_player_factory_iids(IInspectable *iface, ULONG *count, IID **iids)
+{ (void)iface; return inspectable_iids(count, iids); }
+static HRESULT WINAPI media_player_factory_name(IInspectable *iface, HSTRING *name)
+{ (void)iface; return name ? WindowsCreateString(media_player_element_class, ARRAYSIZE(media_player_element_class) - 1, name) : E_POINTER; }
+static HRESULT WINAPI media_player_factory_trust(IInspectable *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI media_player_factory_create(IInspectable *iface, IInspectable *base, IInspectable **inner, IInspectable **out)
+{
+	struct grid *element;
+	(void)iface;
+	raven_trace_note("raven-xaml: MediaPlayerElement CreateInstance\n");
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (inner) *inner = NULL;
+	if (base) return E_NOINTERFACE;
+	element = create_grid_shape(grid_shape_media_player);
+	if (!element) return E_OUTOFMEMORY;
+	*out = (IInspectable *)&element->media_player;
+	return S_OK;
+}
+static const struct media_player_element_factory_vtbl media_player_factory_table = {
+	{media_player_factory_query, media_player_factory_addref, media_player_factory_release,
+	 media_player_factory_iids, media_player_factory_name, media_player_factory_trust},
+	media_player_factory_create
+};
+static const struct media_player_element_factory_part media_player_element_factory = {(const IInspectableVtbl *)&media_player_factory_table};
 
 static ULONG grid_addref(struct grid *self)
 {
@@ -915,6 +1632,12 @@ static ULONG grid_release(struct grid *self)
 	if (!refs) {
 		if (self->name)
 			WindowsDeleteString(self->name);
+		if (self->image_uri)
+			WindowsDeleteString(self->image_uri);
+		if (self->image_source)
+			IInspectable_Release(self->image_source);
+		if (self->image_pixels)
+			HeapFree(GetProcessHeap(), 0, self->image_pixels);
 		if (self->children)
 			vector_release(self->children);
 		if (self->rows)
@@ -931,6 +1654,12 @@ static ULONG grid_release(struct grid *self)
 			self->style->lpVtbl->Release(self->style);
 		if (self->resources)
 			self->resources->lpVtbl->Release(self->resources);
+		if (self->data_context)
+			IInspectable_Release(self->data_context);
+		for (unsigned i = 0; i < 4; ++i) {
+			raven_event_close(&self->framework_events[i]);
+			DeleteCriticalSection(&self->framework_events[i].lock);
+		}
 		element_ui_release(&self->ui);
 		FREE(self);
 		InterlockedDecrement(&raven_xaml_objects);
@@ -1050,6 +1779,7 @@ static const WCHAR border_class[] = L"Windows.UI.Xaml.Controls.Border";
 static const WCHAR stackpanel_class[] = L"Windows.UI.Xaml.Controls.StackPanel";
 static const WCHAR image_class[] = L"Windows.UI.Xaml.Controls.Image";
 static const WCHAR rectangle_class[] = L"Windows.UI.Xaml.Shapes.Rectangle";
+static const WCHAR ellipse_class[] = L"Windows.UI.Xaml.Shapes.Ellipse";
 
 static struct grid *create_grid_shape(enum grid_shape shape)
 {
@@ -1058,7 +1788,9 @@ static struct grid *create_grid_shape(enum grid_shape shape)
 		[grid_shape_border] = border_class,
 		[grid_shape_stackpanel] = stackpanel_class,
 		[grid_shape_image] = image_class,
+		[grid_shape_media_player] = media_player_element_class,
 		[grid_shape_rectangle] = rectangle_class,
+		[grid_shape_ellipse] = ellipse_class,
 	};
 	const WCHAR *class_name = shape == grid_shape_grid ? grid_class : names[shape];
 	struct grid *grid = ALLOC(sizeof *grid);
@@ -1072,6 +1804,16 @@ static struct grid *create_grid_shape(enum grid_shape shape)
 		(element_reference_function)grid_release, class_name);
 	grid->class_name = class_name;
 	grid->shape = shape;
+	for (unsigned i = 0; i < 4; ++i)
+		InitializeCriticalSection(&grid->framework_events[i].lock);
+	grid->framework.lpVtbl = &grid_framework_table;
+	grid->framework.owner = grid;
+	grid->media_player.lpVtbl = (const IInspectableVtbl *)&media_player_element_table;
+	grid->media_player.owner = grid;
+	raven_tracker_part_init(&grid->tracker, grid, &grid->refs,
+		(raven_weak_query_fn)grid_query_any);
+	grid->horizontal_alignment = grid->vertical_alignment = 3; /* Stretch */
+	grid->orientation = 0; /* Vertical */
 	grid->refs = 1;
 	grid->children = create_children(&IID___FIVector_1_UIElement, vector_class_name, FALSE);
 	grid->rows = create_children(&IID___FIVector_1_RowDefinition, row_vector_class_name, TRUE);
@@ -1100,16 +1842,49 @@ static struct grid *create_grid(void)
 
 /* TextBlock */
 
+struct textblock;
+typedef struct selector_face selector_face;
+struct selector_vtbl {
+	HRESULT (WINAPI *QueryInterface)(selector_face *, REFIID, void **);
+	ULONG (WINAPI *AddRef)(selector_face *);
+	ULONG (WINAPI *Release)(selector_face *);
+	HRESULT (WINAPI *GetIids)(selector_face *, ULONG *, IID **);
+	HRESULT (WINAPI *GetRuntimeClassName)(selector_face *, HSTRING *);
+	HRESULT (WINAPI *GetTrustLevel)(selector_face *, TrustLevel *);
+	HRESULT (WINAPI *get_SelectedIndex)(selector_face *, uint64_t);
+	HRESULT (WINAPI *put_SelectedIndex)(selector_face *, INT32);
+	HRESULT (WINAPI *get_SelectedItem)(selector_face *, uint64_t);
+	HRESULT (WINAPI *put_SelectedItem)(selector_face *, IInspectable *);
+	HRESULT (WINAPI *get_SelectedValue)(selector_face *, uint64_t);
+	HRESULT (WINAPI *put_SelectedValue)(selector_face *, IInspectable *);
+	HRESULT (WINAPI *get_SelectedValuePath)(selector_face *, uint64_t);
+	HRESULT (WINAPI *put_SelectedValuePath)(selector_face *, HSTRING);
+	HRESULT (WINAPI *get_IsSynchronizedWithCurrentItem)(selector_face *, uint64_t);
+	HRESULT (WINAPI *put_IsSynchronizedWithCurrentItem)(selector_face *, IInspectable *);
+	HRESULT (WINAPI *add_SelectionChanged)(selector_face *, IUnknown *, uint64_t);
+	HRESULT (WINAPI *remove_SelectionChanged)(selector_face *, uint64_t);
+};
+struct selector_face { const struct selector_vtbl *lpVtbl; struct textblock *owner; };
+
+struct textblock_framework_part { const void *lpVtbl; struct textblock *owner; };
+struct textblock_framework_vtbl { IInspectableVtbl inspectable; void *slots[47]; };
+static const struct textblock_framework_vtbl textblock_framework_table;
+
 struct textblock {
 	const __x_ABI_CWindows_CUI_CXaml_CControls_CITextBlockVtbl *lpVtbl;
+	struct textblock_framework_part framework;
 	struct element_ui ui;
 	LONG refs;
 	HSTRING name, text;
+	IInspectable *data_context;
 	/* FontSize in DIPs (the UWP default is 14) and the Foreground colour, which accepts a composition colour brush the
 	 * way Panel.Background does plus the compiled colour-name path. The XAML default foreground is black — the light
 	 * theme's SystemControlForegroundBaseHighBrush over a light background — and the CPU presentation clears the window
 	 * to black, so a fixture checking pixels sets an explicit Foreground. */
 	float font_size;
+	INT32 character_spacing;
+	UINT32 horizontal_alignment, vertical_alignment;
+	struct element_thickness margin;
 	COLORREF foreground;
 	BYTE foreground_alpha;
 	IInspectable *foreground_brush;
@@ -1117,11 +1892,291 @@ struct textblock {
 	 * put, so the reference records what was applied rather than overriding the own state at read time. */
 	IInspectable *style;
 	IInspectable *resources;
+	/* TextBlock.Inlines is an IVector-shaped collection; the XBF loader appends through its generic vector ABI. */
+	struct children_vector *inlines;
+	HSTRING inline_text_cache;
+	BOOL hyperlink;
+	BOOL combobox;
+	IInspectable *combobox_template;
+	struct selector_face selector;
+	INT32 selected_index;
+	IInspectable *selected_item, *selected_value, *synchronized_with_current_item;
+	HSTRING selected_value_path;
+	struct raven_tracker_part tracker;
 	/* The attached Grid.Row and Grid.Column this element was given; children without them lay out at cell (0, 0). The spans
 	 * sit beside them in the same order the store selector uses; a child without a span reads back one track. */
 	UINT32 row, column;
 	UINT32 row_span, column_span;
 };
+
+/* The small Inline.Run face used by compiled pages. Run is a TextElement rather than a UIElement, but its default
+ * interface is independent and its Text property is enough for TextBlock.Inlines and page connection fields. */
+typedef struct run_iface run_iface;
+struct run_iface { const struct run_vtbl *lpVtbl; };
+struct run_vtbl {
+	HRESULT (STDMETHODCALLTYPE *QueryInterface)(run_iface *, REFIID, void **);
+	ULONG (STDMETHODCALLTYPE *AddRef)(run_iface *);
+	ULONG (STDMETHODCALLTYPE *Release)(run_iface *);
+	HRESULT (STDMETHODCALLTYPE *GetIids)(run_iface *, ULONG *, IID **);
+	HRESULT (STDMETHODCALLTYPE *GetRuntimeClassName)(run_iface *, HSTRING *);
+	HRESULT (STDMETHODCALLTYPE *GetTrustLevel)(run_iface *, TrustLevel *);
+	HRESULT (STDMETHODCALLTYPE *get_Text)(run_iface *, HSTRING *);
+	HRESULT (STDMETHODCALLTYPE *put_Text)(run_iface *, HSTRING);
+	HRESULT (STDMETHODCALLTYPE *get_FlowDirection)(run_iface *, int32_t *);
+	HRESULT (STDMETHODCALLTYPE *put_FlowDirection)(run_iface *, int32_t);
+};
+struct inline_run { run_iface iface; LONG refs; HSTRING text; int32_t flow_direction; struct children_vector *owner; };
+static const IID iid_inline_run = {0x59553c83, 0x0e14, 0x49bd, {0xb8,0x4b,0xc5,0x26,0xf3,0x03,0x43,0x49}};
+static const IID iid_inline_hyperlink = {0x0fe2363b, 0x14e9, 0x4152, {0x9e,0x58,0x5a,0xea,0x5b,0x21,0xf0,0x8d}};
+static const IID iid_combo_box = {0xb9a8d05c, 0xac97, 0x47f1, {0xa5,0xf4,0x3f,0x9f,0x4d,0x4b,0x11,0x6c}};
+static const IID iid_control_template = {0xefd2418e, 0x41e0, 0x48bb, {0x8b,0x82,0x91,0xed,0xa1,0xba,0x3f,0xe2}};
+static const IID iid_data_template = {0x9910aec7, 0x8ab5, 0x4118, {0x9b,0xc6,0x09,0xf4,0x5a,0x35,0x07,0x3d}};
+
+/* Minimal IDataTemplate for compiled page resources. The welcome page's XBF creates an empty data template
+ * before its deferred content; retaining a real IDataTemplate face lets the stream continue without fabricating
+ * a UIElement for content the page does not instantiate at startup. */
+typedef struct data_template_iface data_template_iface;
+struct data_template_vtbl {
+	HRESULT (WINAPI *QueryInterface)(data_template_iface *, REFIID, void **);
+	ULONG (WINAPI *AddRef)(data_template_iface *);
+	ULONG (WINAPI *Release)(data_template_iface *);
+	HRESULT (WINAPI *GetIids)(data_template_iface *, ULONG *, IID **);
+	HRESULT (WINAPI *GetRuntimeClassName)(data_template_iface *, HSTRING *);
+	HRESULT (WINAPI *GetTrustLevel)(data_template_iface *, TrustLevel *);
+	HRESULT (WINAPI *LoadContent)(data_template_iface *, IInspectable **);
+};
+struct data_template_iface { const struct data_template_vtbl *lpVtbl; LONG refs; IInspectable *root; };
+static HRESULT WINAPI data_template_query(data_template_iface *self, REFIID iid, void **out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!equal_iid(iid, &IID_IUnknown) && !equal_iid(iid, &IID_IInspectable) && !equal_iid(iid, &iid_data_template)) return E_NOINTERFACE;
+	InterlockedIncrement(&self->refs); *out = self; return S_OK;
+}
+static ULONG WINAPI data_template_addref(data_template_iface *self) { return (ULONG)InterlockedIncrement(&self->refs); }
+static ULONG WINAPI data_template_release(data_template_iface *self)
+{
+	LONG refs = InterlockedDecrement(&self->refs);
+	if (!refs) { if (self->root) IInspectable_Release(self->root); FREE(self); InterlockedDecrement(&raven_xaml_objects); }
+	return (ULONG)refs;
+}
+static HRESULT WINAPI data_template_iids(data_template_iface *self, ULONG *count, IID **iids)
+{
+	(void)self;
+	if (!count || !iids) return E_POINTER;
+	IID *values = HeapAlloc(GetProcessHeap(), 0, sizeof *values);
+	if (!values) return E_OUTOFMEMORY;
+	*values = iid_data_template; *count = 1; *iids = values; return S_OK;
+}
+static HRESULT WINAPI data_template_name(data_template_iface *self, HSTRING *name)
+{ (void)self; if (!name) return E_POINTER; return WindowsCreateString(L"Windows.UI.Xaml.DataTemplate", (UINT32)lstrlenW(L"Windows.UI.Xaml.DataTemplate"), name); }
+static HRESULT WINAPI data_template_trust(data_template_iface *self, TrustLevel *level)
+{ (void)self; return inspectable_trust(level); }
+static HRESULT WINAPI data_template_load_content(data_template_iface *self, IInspectable **out)
+{ if (!out) return E_POINTER; *out = self->root; if (self->root) IInspectable_AddRef(self->root); return S_OK; }
+static const struct data_template_vtbl data_template_table = {
+	data_template_query, data_template_addref, data_template_release, data_template_iids,
+	data_template_name, data_template_trust, data_template_load_content,
+};
+HRESULT raven_xaml_data_template_create(IInspectable **out)
+{
+	if (!out) return E_POINTER;
+	struct data_template_iface *self = ALLOC(sizeof *self);
+	if (!self) return E_OUTOFMEMORY;
+	self->lpVtbl = &data_template_table; self->refs = 1;
+	InterlockedIncrement(&raven_xaml_objects);
+	*out = (IInspectable *)self;
+	return S_OK;
+}
+int raven_xaml_object_is_data_template(IInspectable *object)
+{
+	void *face = NULL;
+	if (!object || FAILED(IInspectable_QueryInterface(object, &iid_data_template, &face)) || !face) return 0;
+	int result = ((data_template_iface *)face)->lpVtbl == &data_template_table;
+	IUnknown_Release((IUnknown *)face);
+	return result;
+}
+HRESULT raven_xaml_data_template_put_root(IInspectable *object, IInspectable *root)
+{
+	data_template_iface *self = NULL;
+	if (!object || FAILED(IInspectable_QueryInterface(object, &iid_data_template, (void **)&self)) || !self) return E_INVALIDARG;
+	if (self->lpVtbl != &data_template_table) { self->lpVtbl->Release(self); return E_INVALIDARG; }
+	if (root) IInspectable_AddRef(root);
+	if (self->root) IInspectable_Release(self->root);
+	self->root = root;
+	self->lpVtbl->Release(self);
+	return S_OK;
+}
+
+static HRESULT WINAPI run_query(run_iface *iface, REFIID iid, void **out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!equal_iid(iid, &IID_IUnknown) && !equal_iid(iid, &IID_IInspectable) && !equal_iid(iid, &iid_inline_run)) return E_NOINTERFACE;
+	InterlockedIncrement(&((struct inline_run *)iface)->refs);
+	*out = iface;
+	return S_OK;
+}
+static ULONG WINAPI run_addref(run_iface *iface) { return (ULONG)InterlockedIncrement(&((struct inline_run *)iface)->refs); }
+static ULONG WINAPI run_release(run_iface *iface)
+{
+	struct inline_run *self = (struct inline_run *)iface;
+	LONG refs = InterlockedDecrement(&self->refs);
+	if (!refs) { if (self->text) WindowsDeleteString(self->text); FREE(self); InterlockedDecrement(&raven_xaml_objects); }
+	return (ULONG)refs;
+}
+static HRESULT WINAPI run_iids(run_iface *iface, ULONG *count, IID **iids) { (void)iface; return inspectable_iids(count, iids); }
+static HRESULT WINAPI run_name(run_iface *iface, HSTRING *name)
+{
+	(void)iface;
+	if (!name) return E_POINTER;
+	return WindowsCreateString(run_class, (UINT32)lstrlenW(run_class), name);
+}
+static HRESULT WINAPI run_trust(run_iface *iface, TrustLevel *level) { (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI run_get_text(run_iface *iface, HSTRING *out)
+{
+	struct inline_run *self = (struct inline_run *)iface;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	return self->text ? WindowsDuplicateString(self->text, out) : S_OK;
+}
+static HRESULT WINAPI run_put_text(run_iface *iface, HSTRING text)
+{
+	struct inline_run *self = (struct inline_run *)iface;
+	HSTRING copy = NULL;
+	static volatile LONG trace_count;
+	if (InterlockedIncrement(&trace_count) <= 40) {
+		UINT32 length = 0;
+		const WCHAR *value = text ? WindowsGetStringRawBuffer(text, &length) : NULL;
+		char note[512];
+		wsprintfA(note, "raven-xaml: Run put_Text target=%p length=%lu value='%ls'\n", self, (unsigned long)length, value ? value : L"");
+		raven_trace_note(note);
+	}
+	if (text && FAILED(WindowsDuplicateString(text, &copy))) return E_OUTOFMEMORY;
+	if (self->text) WindowsDeleteString(self->text);
+	self->text = copy;
+	if (self->owner)
+		inline_vector_changed(self->owner, NULL);
+	raven_render_changed();
+	return S_OK;
+}
+static HRESULT WINAPI run_get_flow(run_iface *iface, int32_t *out)
+{
+	if (!out) return E_POINTER;
+	*out = ((struct inline_run *)iface)->flow_direction;
+	return S_OK;
+}
+static HRESULT WINAPI run_put_flow(run_iface *iface, int32_t value)
+{
+	((struct inline_run *)iface)->flow_direction = value;
+	return S_OK;
+}
+static const struct run_vtbl run_table = {run_query, run_addref, run_release, run_iids, run_name, run_trust,
+	run_get_text, run_put_text, run_get_flow, run_put_flow};
+struct inline_text_buffer { WCHAR *data; UINT32 length, capacity; };
+static HRESULT inline_text_append(struct inline_text_buffer *buffer, const WCHAR *text, UINT32 length)
+{
+	if (!length) return S_OK;
+	if (length > UINT32_MAX - buffer->length - 1) return E_OUTOFMEMORY;
+	const UINT32 needed = buffer->length + length + 1;
+	if (needed > buffer->capacity) {
+		UINT32 capacity = buffer->capacity ? buffer->capacity : 32;
+		while (capacity < needed && capacity <= UINT32_MAX / 2) capacity *= 2;
+		if (capacity < needed) capacity = needed;
+		WCHAR *data = buffer->data ? HeapReAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, buffer->data,
+			(size_t)capacity * sizeof *data) : ALLOC((size_t)capacity * sizeof *data);
+		if (!data) return E_OUTOFMEMORY;
+		buffer->data = data;
+		buffer->capacity = capacity;
+	}
+	memcpy(buffer->data + buffer->length, text, (size_t)length * sizeof *text);
+	buffer->length += length;
+	buffer->data[buffer->length] = 0;
+	return S_OK;
+}
+static HRESULT textblock_append_inlines(struct textblock *self, struct inline_text_buffer *buffer, unsigned depth)
+{
+	if (!self || !self->inlines || depth > 16) return S_OK;
+	for (UINT32 i = 0; i < self->inlines->count; ++i) {
+		IInspectable *item = (IInspectable *)self->inlines->items[i];
+		void *face = NULL;
+		if (SUCCEEDED(item->lpVtbl->QueryInterface(item, &iid_inline_run, &face)) && face) {
+			struct inline_run *run = face;
+			if (run->text) {
+				UINT32 length = 0;
+				const WCHAR *text = WindowsGetStringRawBuffer(run->text, &length);
+				HRESULT hr = inline_text_append(buffer, text, length);
+				run_release(&run->iface);
+				if (FAILED(hr)) return hr;
+			} else run_release(&run->iface);
+			continue;
+		}
+		face = NULL;
+		if (SUCCEEDED(item->lpVtbl->QueryInterface(item, &iid_inline_hyperlink, &face)) && face) {
+			HRESULT hr = textblock_append_inlines((struct textblock *)face, buffer, depth + 1);
+			((IInspectable *)face)->lpVtbl->Release((IInspectable *)face);
+			if (FAILED(hr)) return hr;
+		}
+	}
+	return S_OK;
+}
+static void textblock_refresh_inline_cache(struct textblock *self)
+{
+	struct inline_text_buffer buffer = {0};
+	if (!self) return;
+	if (FAILED(textblock_append_inlines(self, &buffer, 0))) {
+		if (buffer.data) FREE(buffer.data);
+		return;
+	}
+	HSTRING text = NULL;
+	if (buffer.length) WindowsCreateString(buffer.data, buffer.length, &text);
+	if (buffer.data) FREE(buffer.data);
+	if (self->inline_text_cache) WindowsDeleteString(self->inline_text_cache);
+	self->inline_text_cache = text;
+	raven_render_changed();
+}
+static void inline_vector_changed(struct children_vector *vector, ui_element *value)
+{
+	if (!vector) return;
+	if (value) {
+		void *face = NULL;
+		if (SUCCEEDED(((IInspectable *)value)->lpVtbl->QueryInterface((IInspectable *)value, &iid_inline_run, &face)) && face) {
+			((struct inline_run *)face)->owner = vector;
+			run_release((run_iface *)face);
+		}
+	}
+	textblock_refresh_inline_cache(vector->inline_owner);
+}
+static struct inline_run *create_inline_run(void)
+{
+	struct inline_run *run = ALLOC(sizeof *run);
+	if (!run) return NULL;
+	run->iface.lpVtbl = &run_table;
+	run->refs = 1;
+	InterlockedIncrement(&raven_xaml_objects);
+	return run;
+}
+
+HRESULT raven_xaml_elements_inline_append_string(IInspectable *collection, const WCHAR *text, UINT32 length)
+{
+	struct children_vector *vector = NULL;
+	struct inline_run *run = NULL;
+	HSTRING value = NULL;
+	HRESULT result;
+	if (!collection || (!text && length)) return E_POINTER;
+	result = IInspectable_QueryInterface(collection, &IID___FIVector_1_UIElement, (void **)&vector);
+	if (FAILED(result)) return S_FALSE;
+	if (!vector->inline_text) { vector->lpVtbl->Release(vector); return S_FALSE; }
+	run = create_inline_run();
+	if (!run) { vector->lpVtbl->Release(vector); return E_OUTOFMEMORY; }
+	result = WindowsCreateString(text, length, &value);
+	if (SUCCEEDED(result)) result = run_put_text(&run->iface, value);
+	if (value) WindowsDeleteString(value);
+	if (SUCCEEDED(result)) result = vector_append(vector, (ui_element *)run);
+	run_release(&run->iface);
+	vector->lpVtbl->Release(vector);
+	return result;
+}
 
 /* The slot words the generated ABI uses carry a float as its IEEE-754 bit pattern in the low 32 bits; every caller of
  * put_FontSize packs it the same way. */
@@ -1131,6 +2186,12 @@ static float float_of_word(uint64_t word)
 	memcpy(&value, &word, sizeof value);
 	return value;
 }
+
+static ULONG WINAPI textblock_addref(textblock1 *iface);
+static ULONG WINAPI textblock_release(textblock1 *iface);
+static HRESULT WINAPI textblock_iids(textblock1 *iface, ULONG *count, IID **iids);
+static HRESULT WINAPI textblock_name(textblock1 *iface, HSTRING *name);
+static HRESULT WINAPI textblock_trust(textblock1 *iface, TrustLevel *level);
 
 static HRESULT WINAPI textblock_query(textblock1 *iface, REFIID iid, void **out)
 {
@@ -1143,6 +2204,54 @@ static HRESULT WINAPI textblock_query(textblock1 *iface, REFIID iid, void **out)
 		*out = iface;
 		return S_OK;
 	}
+	if (((struct textblock *)iface)->hyperlink && equal_iid(iid, &iid_inline_hyperlink)) {
+		InterlockedIncrement(&((struct textblock *)iface)->refs);
+		*out = iface;
+		return S_OK;
+	}
+	if (((struct textblock *)iface)->combobox && equal_iid(iid, &iid_combo_box)) {
+		InterlockedIncrement(&((struct textblock *)iface)->refs);
+		*out = iface;
+		return S_OK;
+	}
+	if (((struct textblock *)iface)->combobox && equal_iid(iid, &iid_selector)) {
+		InterlockedIncrement(&((struct textblock *)iface)->refs);
+		*out = &((struct textblock *)iface)->selector;
+		return S_OK;
+	}
+	if (((struct textblock *)iface)->combobox && equal_iid(iid,
+		&iid_control_template)) {
+		struct textblock *self = (struct textblock *)iface;
+		if (!self->combobox_template) {
+			IActivationFactory *factory = NULL;
+			IInspectable *created = NULL;
+			HRESULT result = raven_xaml_control_template_factory(&factory);
+			if (SUCCEEDED(result)) result = IActivationFactory_ActivateInstance(factory, &created);
+			if (factory) IActivationFactory_Release(factory);
+			if (FAILED(result) || !created) return E_NOINTERFACE;
+			self->combobox_template = created;
+		}
+		return IInspectable_QueryInterface(self->combobox_template, iid, out);
+	}
+	if (equal_iid(iid, &IID_frame_framework)) {
+		struct textblock *self = (struct textblock *)iface;
+		self->framework.lpVtbl = &textblock_framework_table;
+		InterlockedIncrement(&self->refs);
+		*out = &self->framework;
+		return S_OK;
+	}
+	if (equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CHosting_CIReferenceTracker)) {
+		*out = &((struct textblock *)iface)->tracker;
+		InterlockedIncrement(&((struct textblock *)iface)->refs);
+		return S_OK;
+	}
+	if (((struct textblock *)iface)->combobox) {
+		char note[128];
+		wsprintfA(note, "raven-xaml: ComboBox QI miss %08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x\n",
+			(unsigned long)iid->Data1, iid->Data2, iid->Data3, iid->Data4[0], iid->Data4[1], iid->Data4[2],
+			iid->Data4[3], iid->Data4[4], iid->Data4[5], iid->Data4[6], iid->Data4[7]);
+		raven_trace_note(note);
+	}
 	if (equal_iid(iid, &IID__x_ABI_CWindows_CUI_CXaml_CIUIElement)) {
 		InterlockedIncrement(&((struct textblock *)iface)->refs);
 		*out = &((struct textblock *)iface)->ui;
@@ -1150,6 +2259,49 @@ static HRESULT WINAPI textblock_query(textblock1 *iface, REFIID iid, void **out)
 	}
 	return E_NOINTERFACE;
 }
+
+static HRESULT WINAPI selector_query(selector_face *iface, REFIID iid, void **out)
+{ return textblock_query((textblock1 *)iface->owner, iid, out); }
+static ULONG WINAPI selector_addref(selector_face *iface)
+{ return textblock_addref((textblock1 *)iface->owner); }
+static ULONG WINAPI selector_release(selector_face *iface)
+{ return textblock_release((textblock1 *)iface->owner); }
+static HRESULT WINAPI selector_iids(selector_face *iface, ULONG *count, IID **iids)
+{ return textblock_iids((textblock1 *)iface->owner, count, iids); }
+static HRESULT WINAPI selector_name(selector_face *iface, HSTRING *name)
+{ return textblock_name((textblock1 *)iface->owner, name); }
+static HRESULT WINAPI selector_trust(selector_face *iface, TrustLevel *level)
+{ return textblock_trust((textblock1 *)iface->owner, level); }
+static HRESULT WINAPI selector_get_index(selector_face *iface, uint64_t out)
+{ if (!out) return E_POINTER; *(INT32 *)(uintptr_t)out = iface->owner->selected_index; return S_OK; }
+static HRESULT WINAPI selector_put_index(selector_face *iface, INT32 value)
+{ iface->owner->selected_index = value; return S_OK; }
+static HRESULT WINAPI selector_get_item(selector_face *iface, uint64_t out)
+{ if (!out) return E_POINTER; *(IInspectable **)(uintptr_t)out = iface->owner->selected_item; if (iface->owner->selected_item) IInspectable_AddRef(iface->owner->selected_item); return S_OK; }
+static HRESULT WINAPI selector_put_item(selector_face *iface, IInspectable *value)
+{ if (value) IInspectable_AddRef(value); if (iface->owner->selected_item) IInspectable_Release(iface->owner->selected_item); iface->owner->selected_item = value; return S_OK; }
+static HRESULT WINAPI selector_get_value(selector_face *iface, uint64_t out)
+{ if (!out) return E_POINTER; *(IInspectable **)(uintptr_t)out = iface->owner->selected_value; if (iface->owner->selected_value) IInspectable_AddRef(iface->owner->selected_value); return S_OK; }
+static HRESULT WINAPI selector_put_value(selector_face *iface, IInspectable *value)
+{ if (value) IInspectable_AddRef(value); if (iface->owner->selected_value) IInspectable_Release(iface->owner->selected_value); iface->owner->selected_value = value; return S_OK; }
+static HRESULT WINAPI selector_get_value_path(selector_face *iface, uint64_t out)
+{ if (!out) return E_POINTER; return WindowsDuplicateString(iface->owner->selected_value_path, (HSTRING *)(uintptr_t)out); }
+static HRESULT WINAPI selector_put_value_path(selector_face *iface, HSTRING value)
+{ HSTRING copy = NULL; HRESULT hr = WindowsDuplicateString(value, &copy); if (FAILED(hr)) return hr; if (iface->owner->selected_value_path) WindowsDeleteString(iface->owner->selected_value_path); iface->owner->selected_value_path = copy; return S_OK; }
+static HRESULT WINAPI selector_get_sync(selector_face *iface, uint64_t out)
+{ if (!out) return E_POINTER; *(IInspectable **)(uintptr_t)out = iface->owner->synchronized_with_current_item; if (iface->owner->synchronized_with_current_item) IInspectable_AddRef(iface->owner->synchronized_with_current_item); return S_OK; }
+static HRESULT WINAPI selector_put_sync(selector_face *iface, IInspectable *value)
+{ if (value) IInspectable_AddRef(value); if (iface->owner->synchronized_with_current_item) IInspectable_Release(iface->owner->synchronized_with_current_item); iface->owner->synchronized_with_current_item = value; return S_OK; }
+static HRESULT WINAPI selector_add_changed(selector_face *iface, IUnknown *handler, uint64_t out)
+{ (void)iface; (void)handler; if (!out) return E_POINTER; *(uint64_t *)(uintptr_t)out = 0; return S_OK; }
+static HRESULT WINAPI selector_remove_changed(selector_face *iface, uint64_t token)
+{ (void)iface; (void)token; return S_OK; }
+static const struct selector_vtbl selector_table = {
+	selector_query, selector_addref, selector_release, selector_iids, selector_name, selector_trust,
+	selector_get_index, selector_put_index, selector_get_item, selector_put_item,
+	selector_get_value, selector_put_value, selector_get_value_path, selector_put_value_path,
+	selector_get_sync, selector_put_sync, selector_add_changed, selector_remove_changed,
+};
 
 static ULONG WINAPI textblock_addref(textblock1 *iface)
 {
@@ -1169,6 +2321,17 @@ static ULONG WINAPI textblock_release(textblock1 *iface)
 			self->style->lpVtbl->Release(self->style);
 		if (self->resources)
 			self->resources->lpVtbl->Release(self->resources);
+		if (self->data_context)
+			IInspectable_Release(self->data_context);
+		if (self->combobox_template)
+			self->combobox_template->lpVtbl->Release(self->combobox_template);
+		if (self->selected_item) IInspectable_Release(self->selected_item);
+		if (self->selected_value) IInspectable_Release(self->selected_value);
+		if (self->synchronized_with_current_item) IInspectable_Release(self->synchronized_with_current_item);
+		if (self->selected_value_path) WindowsDeleteString(self->selected_value_path);
+		if (self->inline_text_cache) WindowsDeleteString(self->inline_text_cache);
+		if (self->inlines)
+			self->inlines->lpVtbl->Release(self->inlines);
 		element_ui_release(&self->ui);
 		FREE(self);
 		InterlockedDecrement(&raven_xaml_objects);
@@ -1181,12 +2344,83 @@ static HRESULT WINAPI textblock_iids(textblock1 *iface, ULONG *count, IID **iids
 	return element_honest_iids((element_query_function)textblock_query, (struct textblock *)iface, count, iids);
 }
 
+static HRESULT WINAPI textblock_framework_query(IInspectable *iface, REFIID iid, void **out)
+{ return textblock_query((textblock1 *)((struct textblock_framework_part *)iface)->owner, iid, out); }
+static ULONG WINAPI textblock_framework_addref(IInspectable *iface)
+{ return textblock_addref((textblock1 *)((struct textblock_framework_part *)iface)->owner); }
+static ULONG WINAPI textblock_framework_release(IInspectable *iface)
+{ return textblock_release((textblock1 *)((struct textblock_framework_part *)iface)->owner); }
+static HRESULT WINAPI textblock_framework_iids(IInspectable *iface, ULONG *count, IID **iids)
+{ return textblock_iids((textblock1 *)((struct textblock_framework_part *)iface)->owner, count, iids); }
+static HRESULT WINAPI textblock_framework_name(IInspectable *iface, HSTRING *name)
+{ (void)iface; if (!name) return E_POINTER; return WindowsCreateString(textblock_class, (UINT32)lstrlenW(textblock_class), name); }
+static HRESULT WINAPI textblock_framework_trust(IInspectable *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI textblock_framework_stub(IInspectable *iface)
+{ (void)iface; return E_NOTIMPL; }
+static HRESULT WINAPI textblock_framework_get_name(IInspectable *iface, HSTRING *out)
+{
+	struct textblock *self = ((struct textblock_framework_part *)iface)->owner;
+	if (!out) return E_POINTER;
+	if (!self->name) { *out = NULL; return S_OK; }
+	return WindowsDuplicateString(self->name, out);
+}
+static HRESULT WINAPI textblock_framework_put_name(IInspectable *iface, HSTRING value)
+{
+	struct textblock *self = ((struct textblock_framework_part *)iface)->owner;
+	HSTRING copy = NULL;
+	HRESULT hr = WindowsDuplicateString(value, &copy);
+	if (FAILED(hr)) return hr;
+	if (self->name) WindowsDeleteString(self->name);
+	self->name = copy;
+	return S_OK;
+}
+static HRESULT WINAPI textblock_framework_get_data_context(IInspectable *iface, IInspectable **out)
+{
+	static volatile LONG trace_count;
+	struct textblock *self = ((struct textblock_framework_part *)iface)->owner;
+	if (!out) return E_POINTER;
+	*out = self->data_context;
+	if (*out) IInspectable_AddRef(*out);
+	if (InterlockedIncrement(&trace_count) <= 32) {
+		char note[128];
+		wsprintfA(note, "raven-xaml: TextBlock DataContext read owner=%08lx%08lx present=%u\n",
+			(unsigned long)((uintptr_t)self >> 32), (unsigned long)(uintptr_t)self, self->data_context != NULL);
+		raven_trace_note(note);
+	}
+	return S_OK;
+}
+static HRESULT WINAPI textblock_framework_put_data_context(IInspectable *iface, IInspectable *value)
+{
+	struct textblock *self = ((struct textblock_framework_part *)iface)->owner;
+	if (value) raven_trace_note("raven-xaml: TextBlock DataContext assigned\n");
+	if (value) IInspectable_AddRef(value);
+	if (self->data_context) IInspectable_Release(self->data_context);
+	self->data_context = value;
+	return S_OK;
+}
+static HRESULT WINAPI textblock_framework_set_binding(IInspectable *iface, void *property, void *binding)
+{ (void)iface; (void)property; (void)binding; raven_trace_note("raven-xaml: TextBlock SetBinding called\n"); return E_NOTIMPL; }
+static const struct textblock_framework_vtbl textblock_framework_table = {
+	.inspectable = { textblock_framework_query, textblock_framework_addref, textblock_framework_release,
+		textblock_framework_iids, textblock_framework_name, textblock_framework_trust },
+	.slots = {
+		[0 ... 46] = (void *)textblock_framework_stub,
+		[27] = (void *)textblock_framework_get_name,
+		[28] = (void *)textblock_framework_put_name,
+		[30] = (void *)textblock_framework_get_data_context,
+		[31] = (void *)textblock_framework_put_data_context,
+		[46] = (void *)textblock_framework_set_binding,
+	},
+};
+
 static HRESULT WINAPI textblock_name(textblock1 *iface, HSTRING *name)
 {
-	(void)iface;
+	struct textblock *self = (struct textblock *)iface;
+	const WCHAR *class_name = self->combobox ? combobox_class : self->hyperlink ? L"Windows.UI.Xaml.Documents.Hyperlink" : textblock_class;
 	if (!name)
 		return E_POINTER;
-	return WindowsCreateString(textblock_class, (UINT32)lstrlenW(textblock_class), name);
+	return WindowsCreateString(class_name, (UINT32)lstrlenW(class_name), name);
 }
 
 static HRESULT WINAPI textblock_trust(textblock1 *iface, TrustLevel *level)
@@ -1220,8 +2454,17 @@ STUB1(textblock1, text_font_style)
 STUB1_SET(textblock1, text_put_font_style)
 STUB1(textblock1, text_font_stretch)
 STUB1_SET(textblock1, text_put_font_stretch)
-STUB1(textblock1, text_spacing)
-STUB1_SET(textblock1, text_put_spacing)
+static HRESULT WINAPI text_spacing(textblock1 *iface, uint64_t out)
+{
+	if (!out) return E_POINTER;
+	*(INT32 *)(uintptr_t)out = ((struct textblock *)iface)->character_spacing;
+	return S_OK;
+}
+static HRESULT WINAPI text_put_spacing(textblock1 *iface, uint64_t value)
+{
+	((struct textblock *)iface)->character_spacing = (INT32)value;
+	return S_OK;
+}
 static HRESULT WINAPI text_foreground(textblock1 *iface, uint64_t out)
 {
 	struct textblock *self = (struct textblock *)iface;
@@ -1288,11 +2531,24 @@ static HRESULT WINAPI textblock_put_text(textblock1 *iface, uint64_t value)
 	HSTRING string = (HSTRING)(uintptr_t)value;
 	UINT32 length = 0;
 	const WCHAR *text = string ? WindowsGetStringRawBuffer(string, &length) : NULL;
+	static volatile LONG trace_count;
+	if (InterlockedIncrement(&trace_count) <= 40) {
+		char note[512];
+		wsprintfA(note, "raven-xaml: TextBlock put_Text target=%p length=%lu value='%ls'\n", self, (unsigned long)length, text ? text : L"");
+		raven_trace_note(note);
+	}
 	store_name(&self->text, text, length);
 	raven_render_changed();
 	return S_OK;
 }
-STUB1(textblock1, text_inlines)
+static HRESULT WINAPI text_inlines(textblock1 *iface, uint64_t out)
+{
+	struct textblock *self = (struct textblock *)iface;
+	if (!out) return E_POINTER;
+	*(IInspectable **)(uintptr_t)out = (IInspectable *)self->inlines;
+	if (self->inlines) self->inlines->lpVtbl->AddRef(self->inlines);
+	return self->inlines ? S_OK : E_OUTOFMEMORY;
+}
 STUB1(textblock1, text_padding)
 STUB1_SET(textblock1, text_put_padding)
 STUB1(textblock1, text_line_height)
@@ -1378,11 +2634,26 @@ static struct textblock *create_textblock(void)
 	if (!textblock)
 		return NULL;
 	textblock->lpVtbl = &textblock_table;
+	textblock->framework.lpVtbl = &textblock_framework_table;
+	textblock->framework.owner = textblock;
 	element_ui_init(&textblock->ui, textblock, (element_query_function)textblock_query,
 		(element_reference_function)textblock_addref, (element_reference_function)textblock_release, textblock_class);
 	textblock->refs = 1;
+	textblock->selector.lpVtbl = &selector_table;
+	textblock->selector.owner = textblock;
+	textblock->selected_index = -1;
+	raven_tracker_part_init(&textblock->tracker, textblock, &textblock->refs,
+		(raven_weak_query_fn)textblock_query);
+	textblock->horizontal_alignment = textblock->vertical_alignment = 3; /* Stretch */
 	/* The UWP defaults: FontSize 14 and the light theme's black foreground. */
 	textblock->font_size = 14.0f;
+	textblock->inlines = create_children(&IID___FIVector_1_UIElement, vector_class_name, FALSE);
+	if (!textblock->inlines) {
+		FREE(textblock);
+		return NULL;
+	}
+	textblock->inlines->inline_text = TRUE;
+	textblock->inlines->inline_owner = textblock;
 	textblock->foreground = RGB(0, 0, 0);
 	textblock->foreground_alpha = 255;
 	InterlockedIncrement(&raven_xaml_objects);
@@ -1496,7 +2767,9 @@ struct button {
 	struct content_part content;
 	struct control_part control;
 	struct element_ui ui;
+	struct raven_tracker_part tracker;
 	LONG refs;
+	BOOL is_loaded;
 	HSTRING name;
 	IInspectable *content_value;
 	/* The ControlTemplate the control carries (an owned reference): put_Template and the "Template" setter route here,
@@ -1560,9 +2833,36 @@ static ULONG button_release(struct button *self);
 	static ULONG WINAPI prefix##_addref(iface *This) { return button_addref(((struct part *)This)->owner); } \
 	static ULONG WINAPI prefix##_release(iface *This) { return button_release(((struct part *)This)->owner); } \
 	static HRESULT WINAPI prefix##_iids(iface *This, ULONG *count, IID **iids) \
-	{ return element_honest_iids((element_query_function)button_query_any, ((struct part *)This)->owner, count, iids); } \
+	{ \
+		struct button *owner = ((struct part *)This)->owner; \
+		HRESULT hr = element_honest_iids((element_query_function)button_query_any, owner, count, iids); \
+		static int trace_gate = -1; \
+		if (trace_gate < 0) { char flag[8] = ""; trace_gate = GetEnvironmentVariableA("RAVEN_TRACE_ELEMENT_QI", flag, sizeof flag) ? 1 : 0; } \
+		if (trace_gate) { \
+			char line[160]; \
+			wsprintfA(line, "raven-element: Button GetIids owner=%08lx%08lx hr=0x%08lx count=%u\\n", \
+				(unsigned long)((uintptr_t)owner >> 32), (unsigned long)(uintptr_t)owner, (unsigned long)hr, \
+				(unsigned)(count ? *count : 0)); \
+			raven_trace_note(line); \
+		} \
+		return hr; \
+	} \
 	static HRESULT WINAPI prefix##_name(iface *This, HSTRING *name) \
-	{ (void)This; if (!name) return E_POINTER; return WindowsCreateString(button_class, (UINT32)lstrlenW(button_class), name); } \
+	{ \
+		struct button *owner = ((struct part *)This)->owner; \
+		HRESULT hr; \
+		if (!name) return E_POINTER; \
+		hr = WindowsCreateString(button_class, (UINT32)lstrlenW(button_class), name); \
+		static int trace_gate = -1; \
+		if (trace_gate < 0) { char flag[8] = ""; trace_gate = GetEnvironmentVariableA("RAVEN_TRACE_ELEMENT_QI", flag, sizeof flag) ? 1 : 0; } \
+		if (trace_gate) { \
+			char line[144]; \
+			wsprintfA(line, "raven-element: Button GetRuntimeClassName owner=%08lx%08lx hr=0x%08lx\n", \
+				(unsigned long)((uintptr_t)owner >> 32), (unsigned long)(uintptr_t)owner, (unsigned long)hr); \
+			raven_trace_note(line); \
+		} \
+		return hr; \
+	} \
 	static HRESULT WINAPI prefix##_trust(iface *This, TrustLevel *level) \
 	{ (void)This; return inspectable_trust(level); }
 
@@ -1573,12 +2873,27 @@ BUTTON_PART(control_part, control1, controlp)
 
 static HRESULT button_query_any(struct button *self, REFIID iid, void **out)
 {
+	static int query_trace_gate = -1;
+	if (query_trace_gate < 0) {
+		char flag[8] = "";
+		query_trace_gate = GetEnvironmentVariableA("RAVEN_TRACE_ELEMENT_QI", flag, sizeof flag) ? 1 : 0;
+	}
+	if (query_trace_gate) {
+		char line[176];
+		wsprintfA(line, "raven-element: QI object=%08lx%08lx iid=%08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x\n",
+			(unsigned long)((uintptr_t)self >> 32), (unsigned long)(uintptr_t)self,
+			(unsigned long)iid->Data1, iid->Data2, iid->Data3, iid->Data4[0], iid->Data4[1],
+			iid->Data4[2], iid->Data4[3], iid->Data4[4], iid->Data4[5], iid->Data4[6], iid->Data4[7]);
+		raven_trace_note(line);
+	}
 	if (!out)
 		return E_POINTER;
 	*out = NULL;
 	if (equal_iid(iid, &IID_IUnknown) || equal_iid(iid, &IID_IInspectable) ||
 		equal_iid(iid, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIButton))
 		*out = &self->first;
+	else if (equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CHosting_CIReferenceTracker))
+		*out = &self->tracker;
 	else if (equal_iid(iid, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CPrimitives_CIButtonBase))
 		*out = &self->base;
 	else if (equal_iid(iid, &IID__x_ABI_CWindows_CUI_CXaml_CIUIElement))
@@ -1805,9 +3120,36 @@ static HRESULT WINAPI button_fw_put_resources(struct button_framework_part *This
 		self->field = value; return S_OK; \
 	}
 BUTTON_FW_OBJECT(Tag, fw_tag)
-BUTTON_FW_OBJECT(DataContext, fw_data_context)
 BUTTON_FW_OBJECT(Style, style)
 #undef BUTTON_FW_OBJECT
+static HRESULT WINAPI button_fw_get_DataContext(struct button_framework_part *This, IInspectable **out)
+{
+	static volatile LONG trace_count;
+	struct button *self = This->owner;
+	if (!out) return E_POINTER;
+	*out = self->fw_data_context;
+	if (*out) IInspectable_AddRef(*out);
+	if (InterlockedIncrement(&trace_count) <= 32) {
+		char note[128];
+		wsprintfA(note, "raven-xaml: Button DataContext read owner=%08lx%08lx present=%u\n",
+			(unsigned long)((uintptr_t)self >> 32), (unsigned long)(uintptr_t)self, self->fw_data_context != NULL);
+		raven_trace_note(note);
+	}
+	return S_OK;
+}
+static HRESULT WINAPI button_fw_put_DataContext(struct button_framework_part *This, IInspectable *value)
+{
+	struct button *self = This->owner;
+	char note[128];
+	wsprintfA(note, "raven-xaml: Button DataContext set present=%u owner=%08lx%08lx value=%08lx%08lx\n",
+		value != NULL, (unsigned long)((uintptr_t)self >> 32), (unsigned long)(uintptr_t)self,
+		(unsigned long)((uintptr_t)value >> 32), (unsigned long)(uintptr_t)value);
+	raven_trace_note(note);
+	if (value) IInspectable_AddRef(value);
+	if (self->fw_data_context) IInspectable_Release(self->fw_data_context);
+	self->fw_data_context = value;
+	return S_OK;
+}
 static HRESULT WINAPI button_fw_get_language(struct button_framework_part *This, HSTRING *out)
 { (void)This; if (!out) return E_POINTER; *out = NULL; return S_OK; }
 static HRESULT WINAPI button_fw_put_language(struct button_framework_part *This, HSTRING value)
@@ -1822,7 +3164,7 @@ BUTTON_FW_ACTUAL(ActualHeight, height)
 	static HRESULT WINAPI button_fw_get_##name(struct button_framework_part *This, double *out) \
 	{ if (!out) return E_POINTER; *out = This->owner->field; return S_OK; } \
 	static HRESULT WINAPI button_fw_put_##name(struct button_framework_part *This, double value) \
-	{ This->owner->field = value; return S_OK; }
+	{ This->owner->field = value; raven_render_changed(); return S_OK; }
 BUTTON_FW_DOUBLE(Width, fw_width)
 BUTTON_FW_DOUBLE(Height, fw_height)
 BUTTON_FW_DOUBLE(MinWidth, fw_min_width)
@@ -1853,6 +3195,16 @@ static HRESULT WINAPI button_fw_put_name(struct button_framework_part *This, HST
 	if (FAILED(hr)) return hr;
 	if (self->name) WindowsDeleteString(self->name);
 	self->name = copy;
+	{
+		UINT32 length = 0;
+		const WCHAR *text = WindowsGetStringRawBuffer(value, &length);
+		char name[64] = {0}, note[160];
+		if (text && length)
+			WideCharToMultiByte(CP_UTF8, 0, text, (int)length, name, sizeof(name) - 1, NULL, NULL);
+		wsprintfA(note, "raven-xaml: Button Name owner=%08lx%08lx name=%s\n",
+			(unsigned long)((uintptr_t)self >> 32), (unsigned long)(uintptr_t)self, name);
+		raven_trace_note(note);
+	}
 	return S_OK;
 }
 static HRESULT WINAPI button_fw_get_base_uri(struct button_framework_part *This, IInspectable **out)
@@ -1864,7 +3216,10 @@ static HRESULT WINAPI button_fw_get_parent(struct button_framework_part *This, I
 	{ if (!handler || !token) return E_POINTER; return raven_event_add(&This->owner->list, handler, token); } \
 	static HRESULT WINAPI button_fw_remove_##name(struct button_framework_part *This, EventRegistrationToken token) \
 	{ return raven_event_remove(&This->owner->list, token); }
-BUTTON_FW_EVENT(loaded, fw_loaded)
+static HRESULT WINAPI button_fw_add_loaded(struct button_framework_part *This, IUnknown *handler, EventRegistrationToken *token)
+{ if (!handler || !token) return E_POINTER; raven_trace_note("raven-xaml: Button Loaded handler registered\n"); return raven_event_add(&This->owner->fw_loaded, handler, token); }
+static HRESULT WINAPI button_fw_remove_loaded(struct button_framework_part *This, EventRegistrationToken token)
+{ return raven_event_remove(&This->owner->fw_loaded, token); }
 BUTTON_FW_EVENT(unloaded, fw_unloaded)
 BUTTON_FW_EVENT(size_changed, fw_size_changed)
 BUTTON_FW_EVENT(layout_updated, fw_layout_updated)
@@ -1872,7 +3227,7 @@ BUTTON_FW_EVENT(layout_updated, fw_layout_updated)
 static HRESULT WINAPI button_fw_find_name(struct button_framework_part *This, HSTRING name, IInspectable **out)
 { (void)This; (void)name; if (!out) return E_POINTER; *out = NULL; return E_NOTIMPL; }
 static HRESULT WINAPI button_fw_set_binding(struct button_framework_part *This, void *dp, void *binding)
-{ (void)This; (void)dp; (void)binding; return E_NOTIMPL; }
+{ (void)This; (void)dp; (void)binding; raven_trace_note("raven-xaml: Button SetBinding called\n"); return E_NOTIMPL; }
 /* The part's member functions take the part-typed first parameter; the IInspectable vtbl's slots cast them the
  * way the engine's part tables cast their typed handlers ((element_query_function) and friends). */
 typedef HRESULT (STDMETHODCALLTYPE *button_fw_qi_t)(IInspectable *, REFIID, void **);
@@ -1991,7 +3346,7 @@ static const IInspectableVtbl routed_table = {
 	routed_query, routed_addref, routed_release, routed_iids, routed_name, routed_trust
 };
 
-static IInspectable *create_routed_arguments(void)
+IInspectable *raven_xaml_routed_event_args_create(void)
 {
 	struct routed_arguments *args = ALLOC(sizeof *args);
 	if (!args)
@@ -2002,19 +3357,126 @@ static IInspectable *create_routed_arguments(void)
 	return (IInspectable *)args;
 }
 
+static void element_loaded_raise(struct raven_event_list *events, IInspectable *sender)
+{
+	IUnknown **handlers = NULL;
+	ULONG count = 0;
+	if (FAILED(raven_event_snapshot(events, &handlers, &count)) || !count)
+		return;
+	char note[96];
+	wsprintfA(note, "raven-xaml: element Loaded event dispatch handlers=%u\n", (unsigned)count);
+	raven_trace_note(note);
+	IInspectable *args = raven_xaml_routed_event_args_create();
+	typedef HRESULT (STDMETHODCALLTYPE *loaded_invoke)(IUnknown *, IInspectable *, IInspectable *);
+	for (ULONG index = 0; index < count; ++index) {
+		if (args) {
+			loaded_invoke invoke = (loaded_invoke)(*(void ***)handlers[index])[3];
+			invoke(handlers[index], sender, args);
+		}
+		IUnknown_Release(handlers[index]);
+	}
+	if (args)
+		IInspectable_Release(args);
+	FREE(handlers);
+}
+
+static void element_loaded_walk(IInspectable *element, unsigned depth)
+{
+	if (!element || depth > 64)
+		return;
+	__x_ABI_CWindows_CUI_CXaml_CIUIElement *ui = NULL;
+	if (SUCCEEDED(element->lpVtbl->QueryInterface(element, &IID__x_ABI_CWindows_CUI_CXaml_CIUIElement,
+		(void **)&ui)) && ui) {
+		struct element_ui *part = (struct element_ui *)ui;
+		if (part->class_name && lstrcmpW(part->class_name, button_class) == 0) {
+			struct button *button = part->owner;
+			if (!button->is_loaded) {
+				button->is_loaded = TRUE;
+				element_loaded_raise(&button->fw_loaded, (IInspectable *)&button->first);
+			}
+		} else if (part->class_name && (lstrcmpW(part->class_name, grid_class) == 0 ||
+			lstrcmpW(part->class_name, stackpanel_class) == 0 || lstrcmpW(part->class_name, border_class) == 0)) {
+			struct grid *grid = part->owner;
+			if (!grid->is_loaded) {
+				grid->is_loaded = TRUE;
+				element_loaded_raise(&grid->framework_events[0], (IInspectable *)&grid->first);
+			}
+		}
+		ui->lpVtbl->Release(ui);
+	}
+	enum element_render_kind kind = element_render_none;
+	COLORREF color = 0;
+	BYTE alpha = 0;
+	float width = 0, height = 0;
+	UINT32 child_count = 0;
+	if (FAILED(raven_xaml_element_render_info(element, &kind, &color, &alpha, &width, &height, &child_count)))
+		return;
+	for (UINT32 index = 0; index < child_count; ++index) {
+		IInspectable *child = NULL;
+		HRESULT result = E_NOINTERFACE;
+		if (kind == element_render_grid)
+			result = raven_xaml_grid_render_child(element, index, &child);
+		else if (kind == element_render_panel)
+			result = raven_xaml_panel_render_child(element, index, &child);
+		else if (kind == element_render_frame)
+			result = raven_xaml_frame_render_child(element, &child);
+		else if (kind == element_render_button && index == 0)
+			result = raven_xaml_element_template_child(element, &child);
+		if (SUCCEEDED(result) && child) {
+			element_loaded_walk(child, depth + 1);
+			IInspectable_Release(child);
+		}
+	}
+}
+
+void raven_xaml_element_loaded_tree(IInspectable *root)
+{
+	element_loaded_walk(root, 0);
+}
+
 static void button_raise_click(struct button *self)
 {
 	IUnknown **handlers = NULL;
 	ULONG count = 0;
 	if (FAILED(raven_event_snapshot(&self->click, &handlers, &count)))
 		return;
+	{
+		UINT32 name_length = 0;
+		const WCHAR *name_text = WindowsGetStringRawBuffer(self->name, &name_length);
+		char name[64] = {0}, note[192];
+		if (name_text && name_length)
+			WideCharToMultiByte(CP_UTF8, 0, name_text, (int)name_length, name, sizeof(name) - 1, NULL, NULL);
+		wsprintfA(note, "raven-xaml: Button Click target=%08lx%08lx name=%s handlers=%lu command=%08lx%08lx parameter=%08lx%08lx\n",
+			(unsigned long)((uintptr_t)self >> 32), (unsigned long)(uintptr_t)self, name, (unsigned long)count,
+			(unsigned long)((uintptr_t)self->command >> 32), (unsigned long)(uintptr_t)self->command,
+			(unsigned long)((uintptr_t)self->command_parameter >> 32), (unsigned long)(uintptr_t)self->command_parameter);
+		raven_trace_note(note);
+		IUnknown *identity = NULL;
+		HRESULT identity_hr = IInspectable_QueryInterface((IInspectable *)&self->first, &IID_IUnknown, (void **)&identity);
+		wsprintfA(note, "raven-xaml: Button Click identity hr=0x%08lx identity=%08lx%08lx\n",
+			(unsigned long)identity_hr, (unsigned long)((uintptr_t)identity >> 32), (unsigned long)(uintptr_t)identity);
+		raven_trace_note(note);
+		if (identity) IUnknown_Release(identity);
+	}
 	if (count) {
-		IInspectable *args = create_routed_arguments();
+		IInspectable *args = raven_xaml_routed_event_args_create();
 		if (args) {
 			for (ULONG index = 0; index < count; ++index) {
 				__FITypedEventHandler_2_Windows__CObject_Windows__CUI__CXaml__CRoutedEventArgs *handler =
 					(void *)handlers[index];
-				handler->lpVtbl->Invoke(handler, (IInspectable *)&self->first, (__x_ABI_CWindows_CUI_CXaml_CRoutedEventArgs *)args);
+				{
+					char note[128];
+					wsprintfA(note, "raven-xaml: Button Click Invoke target=%p handler=%p index=%lu\n",
+						self, handler, (unsigned long)index);
+					raven_trace_note(note);
+				}
+				const HRESULT invoked = handler->lpVtbl->Invoke(handler, (IInspectable *)&self->first,
+					(__x_ABI_CWindows_CUI_CXaml_CRoutedEventArgs *)args);
+				{
+					char note[128];
+					wsprintfA(note, "raven-xaml: Button Click Invoke result=0x%08lx\n", (unsigned long)invoked);
+					raven_trace_note(note);
+				}
 				IUnknown_Release(handlers[index]);
 			}
 			args->lpVtbl->Release(args);
@@ -2127,6 +3589,9 @@ static HRESULT WINAPI base_put_command(__x_ABI_CWindows_CUI_CXaml_CControls_CPri
 {
 	struct button *self = ((struct buttonbase_part *)This)->owner;
 	IInspectable *command = (IInspectable *)(uintptr_t)value;
+	char note[128];
+	wsprintfA(note, "raven-xaml: Button put_Command value=%08lx\n", (unsigned long)(uintptr_t)command);
+	raven_trace_note(note);
 	if (command)
 		IInspectable_AddRef(command);
 	if (self->command)
@@ -2158,6 +3623,11 @@ static HRESULT WINAPI base_put_command_parameter(__x_ABI_CWindows_CUI_CXaml_CCon
 static HRESULT WINAPI base_add_click(__x_ABI_CWindows_CUI_CXaml_CControls_CPrimitives_CIButtonBase *This, uint64_t handler, uint64_t token)
 {
 	struct button *self = ((struct buttonbase_part *)This)->owner;
+	char note[128];
+	wsprintfA(note, "raven-xaml: Button add_Click target=%08lx%08lx handler=%08lx%08lx\n",
+		(unsigned long)((uintptr_t)self >> 32), (unsigned long)(uintptr_t)self,
+		(unsigned long)((uintptr_t)handler >> 32), (unsigned long)(uintptr_t)handler);
+	raven_trace_note(note);
 	return raven_event_add(&self->click, (IUnknown *)(uintptr_t)handler, (EventRegistrationToken *)(uintptr_t)token);
 }
 static HRESULT WINAPI base_remove_click(__x_ABI_CWindows_CUI_CXaml_CControls_CPrimitives_CIButtonBase *This, uint64_t token)
@@ -2458,6 +3928,8 @@ static struct button *create_button(void)
 	button->fw.owner = button;
 	element_ui_init(&button->ui, button, (element_query_function)button_query_any, (element_reference_function)button_addref,
 		(element_reference_function)button_release, button_class);
+	raven_tracker_part_init(&button->tracker, button, &button->refs,
+		(raven_weak_query_fn)button_query_any);
 	button->ui.behavior = button_pointer_behavior;
 	InitializeCriticalSection(&button->click.lock);
 	InitializeCriticalSection(&button->is_enabled_changed.lock);
@@ -2476,6 +3948,10 @@ static struct button *create_button(void)
 	button->allow_focus_on_interaction = 1;
 	button->fw_width = button->fw_height = __builtin_nan("");
 	button->fw_max_width = button->fw_max_height = __builtin_inf();
+	/* DefaultButtonStyle's UWP control chrome supplies these content-independent hit extents. Keeping them
+	 * on the button makes Auto grid tracks and hit testing agree even when the button's bound content is empty. */
+	button->fw_min_width = 120.0;
+	button->fw_min_height = 32.0;
 	button->fw_horizontal_alignment = button->fw_vertical_alignment = 3; /* Stretch */
 	button->refs = 1;
 	InterlockedIncrement(&raven_xaml_objects);
@@ -3305,6 +4781,7 @@ enum grid_slot { grid_slot_row, grid_slot_column, grid_slot_row_span, grid_slot_
 static HRESULT store_slot(IInspectable *object, enum grid_slot slot, UINT32 value)
 {
 	grid1 *grid = NULL;
+	panel1 *panel = NULL;
 	textblock1 *textblock = NULL;
 	button1 *button = NULL;
 	if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIGrid, (void **)&grid)) && grid) {
@@ -3315,6 +4792,16 @@ static HRESULT store_slot(IInspectable *object, enum grid_slot slot, UINT32 valu
 			*fields[slot] = value;
 		}
 		grid->lpVtbl->Release(grid);
+		raven_render_changed();
+		return S_OK;
+	}
+	if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIPanel, (void **)&panel)) && panel) {
+		if (panel->lpVtbl == &panel_table) {
+			struct grid *self = ((struct panel_part *)panel)->owner;
+			UINT32 *fields[] = {&self->row, &self->column, &self->row_span, &self->column_span};
+			*fields[slot] = value;
+		}
+		panel->lpVtbl->Release(panel);
 		raven_render_changed();
 		return S_OK;
 	}
@@ -3351,6 +4838,61 @@ HRESULT raven_xaml_elements_set_integer(IInspectable *object, const WCHAR *name,
 {
 	if (!object)
 		return E_POINTER;
+	if (same_text(name, length, L"Orientation") || same_text(name, length, L"HorizontalAlignment") ||
+		same_text(name, length, L"VerticalAlignment")) {
+		const int orientation = same_text(name, length, L"Orientation");
+		if (value < 0 || value > (orientation ? 1 : 3))
+			return (RAVEN_XAML_INVALIDARG(), E_INVALIDARG);
+		grid1 *grid = NULL;
+		if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIGrid, (void **)&grid)) && grid) {
+			struct grid *self = ((struct grid1_part *)grid)->owner;
+			if (orientation && self->shape != grid_shape_stackpanel) { grid->lpVtbl->Release(grid); return S_FALSE; }
+			if (orientation) self->orientation = (UINT32)value;
+			else if (same_text(name, length, L"HorizontalAlignment")) self->horizontal_alignment = (UINT32)value;
+			else self->vertical_alignment = (UINT32)value;
+			grid->lpVtbl->Release(grid);
+			raven_render_changed();
+			return S_OK;
+		}
+		panel1 *panel = NULL;
+		if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIPanel, (void **)&panel)) && panel) {
+			if (panel->lpVtbl == &panel_table) {
+				struct grid *self = ((struct panel_part *)panel)->owner;
+				if (orientation && self->shape != grid_shape_stackpanel) {
+					panel->lpVtbl->Release(panel);
+					return S_FALSE;
+				}
+				if (orientation) self->orientation = (UINT32)value;
+				else if (same_text(name, length, L"HorizontalAlignment")) self->horizontal_alignment = (UINT32)value;
+				else self->vertical_alignment = (UINT32)value;
+			}
+			panel->lpVtbl->Release(panel);
+			raven_render_changed();
+			return S_OK;
+		}
+		textblock1 *textblock = NULL;
+		if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CITextBlock,
+			(void **)&textblock)) && textblock) {
+			struct textblock *self = (struct textblock *)textblock;
+			if (orientation) { textblock->lpVtbl->Release(textblock); return S_FALSE; }
+			if (same_text(name, length, L"HorizontalAlignment")) self->horizontal_alignment = (UINT32)value;
+			else self->vertical_alignment = (UINT32)value;
+			textblock->lpVtbl->Release(textblock);
+			raven_render_changed();
+			return S_OK;
+		}
+		button1 *button = NULL;
+		if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIButton, (void **)&button)) && button) {
+			struct button *self = ((struct button1_part *)button)->owner;
+			if (orientation) { button->lpVtbl->Release(button); return S_FALSE; }
+			if (same_text(name, length, L"HorizontalAlignment")) self->fw_horizontal_alignment = (INT32)value;
+			else self->fw_vertical_alignment = (INT32)value;
+			button->lpVtbl->Release(button);
+			raven_render_changed();
+			return S_OK;
+		}
+		return S_FALSE;
+	}
 	if (same_text(name, length, L"Row"))
 		return value < 0 || value > 0xffff ? (RAVEN_XAML_INVALIDARG(), E_INVALIDARG) : store_slot(object, grid_slot_row, (UINT32)value);
 	if (same_text(name, length, L"Column"))
@@ -3367,6 +4909,26 @@ HRESULT raven_xaml_elements_set_float(IInspectable *object, const WCHAR *name, U
 	grid1 *grid = NULL;
 	if (!object)
 		return E_POINTER;
+	if (same_text(name, length, L"Spacing")) {
+		struct grid *self = NULL;
+		if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIGrid, (void **)&grid)) && grid) {
+			if (grid->lpVtbl == &grid1_table)
+				self = ((struct grid1_part *)grid)->owner;
+			grid->lpVtbl->Release(grid);
+		}
+		if (!self) {
+			panel1 *panel = NULL;
+			if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIPanel, (void **)&panel)) && panel) {
+				if (panel->lpVtbl == &panel_table)
+					self = ((struct panel_part *)panel)->owner;
+				panel->lpVtbl->Release(panel);
+			}
+		}
+		if (!self || self->shape != grid_shape_stackpanel) return S_FALSE;
+		self->spacing = value;
+		raven_render_changed();
+		return S_OK;
+	}
 	if (same_text(name, length, L"Row") || same_text(name, length, L"Column") ||
 		same_text(name, length, L"RowSpan") || same_text(name, length, L"ColumnSpan")) {
 		if (value < 0.0f || value > 65535.0f)
@@ -3417,6 +4979,17 @@ HRESULT raven_xaml_elements_set_float(IInspectable *object, const WCHAR *name, U
 		grid->lpVtbl->Release(grid);
 		return S_OK;
 	}
+	panel1 *panel = NULL;
+	if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIPanel, (void **)&panel)) && panel) {
+		if (panel->lpVtbl == &panel_table) {
+			struct grid *self = ((struct panel_part *)panel)->owner;
+			if (same_text(name, length, L"Width")) self->width = value;
+			else self->height = value;
+			raven_render_changed();
+		}
+		panel->lpVtbl->Release(panel);
+		return S_OK;
+	}
 	/* The button carries its own size too: the fixture positions it with Width and Height, and the render pass reads both back
 	 * for the rectangle the hit test works from. */
 	button1 *button = NULL;
@@ -3435,13 +5008,108 @@ HRESULT raven_xaml_elements_set_float(IInspectable *object, const WCHAR *name, U
 	return S_FALSE;
 }
 
+HRESULT raven_xaml_elements_set_thickness(IInspectable *object, const WCHAR *name, UINT32 length,
+	double left, double top, double right, double bottom)
+{
+	if (!object || !same_text(name, length, L"Margin")) return S_FALSE;
+	grid1 *grid = NULL;
+	if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIGrid, (void **)&grid)) && grid) {
+		struct grid *self = ((struct grid1_part *)grid)->owner;
+		self->margin = (struct element_thickness){left, top, right, bottom};
+		grid->lpVtbl->Release(grid); raven_render_changed(); return S_OK;
+	}
+	panel1 *panel = NULL;
+	if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIPanel,
+		(void **)&panel)) && panel) {
+		if (panel->lpVtbl == &panel_table) {
+			struct grid *self = ((struct panel_part *)panel)->owner;
+			self->margin = (struct element_thickness){left, top, right, bottom};
+		}
+		panel->lpVtbl->Release(panel); raven_render_changed(); return S_OK;
+	}
+	textblock1 *textblock = NULL;
+	if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CITextBlock, (void **)&textblock)) && textblock) {
+		struct textblock *self = (struct textblock *)textblock;
+		self->margin = (struct element_thickness){left, top, right, bottom};
+		textblock->lpVtbl->Release(textblock); raven_render_changed(); return S_OK;
+	}
+	button1 *button = NULL;
+	if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIButton, (void **)&button)) && button) {
+		struct button *self = ((struct button1_part *)button)->owner;
+		self->fw_margin = (struct button_framework_thickness){left, top, right, bottom};
+		button->lpVtbl->Release(button); raven_render_changed(); return S_OK;
+	}
+	return S_FALSE;
+}
+
+HRESULT raven_xaml_elements_set_gridlength(IInspectable *object, const WCHAR *name, UINT32 length, UINT32 unit, double value)
+{
+	if (!object || unit > GridUnitType_Star || value < 0.0) return (RAVEN_XAML_INVALIDARG(), E_INVALIDARG);
+	if (same_text(name, length, L"Height")) {
+		row_definition1 *row = NULL;
+		if (FAILED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIRowDefinition,
+			(void **)&row)) || !row) return S_FALSE;
+		struct row_definition *self = (struct row_definition *)row;
+		self->height = value; self->unit = unit;
+		row->lpVtbl->Release(row); raven_render_changed(); return S_OK;
+	}
+	if (same_text(name, length, L"Width")) {
+		column_definition1 *column = NULL;
+		if (FAILED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIColumnDefinition,
+			(void **)&column)) || !column) return S_FALSE;
+		struct column_definition *self = (struct column_definition *)column;
+		self->width = value; self->unit = unit;
+		column->lpVtbl->Release(column); raven_render_changed(); return S_OK;
+	}
+	return S_FALSE;
+}
+
 HRESULT raven_xaml_elements_set_text(IInspectable *object, const WCHAR *name, UINT32 length, const WCHAR *text, UINT32 text_length)
 {
 	grid1 *grid = NULL;
+	panel1 *panel = NULL;
 	textblock1 *textblock = NULL;
 	HRESULT result;
 	if (!object)
 		return E_POINTER;
+	if (same_text(name, length, L"Source") || same_text(name, length, L"Image_Source")) {
+		struct grid *self = NULL;
+		if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIGrid, (void **)&grid)) && grid) {
+			if (grid->lpVtbl == &grid1_table)
+				self = ((struct grid1_part *)grid)->owner;
+			grid->lpVtbl->Release(grid);
+		}
+		if (!self && SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIPanel, (void **)&panel)) && panel) {
+			if (panel->lpVtbl == &panel_table)
+				self = ((struct panel_part *)panel)->owner;
+			panel->lpVtbl->Release(panel);
+		}
+		if (self && self->shape == grid_shape_image) {
+					HSTRING source = NULL;
+					result = WindowsCreateString(text, text_length, &source);
+					if (SUCCEEDED(result)) {
+						BYTE *pixels = NULL;
+						UINT32 pixel_width = 0, pixel_height = 0, pixel_stride = 0;
+						const HRESULT decoded = raven_xaml_image_decode_uri(text, text_length, &pixels,
+							&pixel_width, &pixel_height, &pixel_stride);
+						if (self->image_uri)
+							WindowsDeleteString(self->image_uri);
+						if (self->image_pixels)
+							HeapFree(GetProcessHeap(), 0, self->image_pixels);
+						self->image_uri = source;
+						self->image_pixels = SUCCEEDED(decoded) ? pixels : NULL;
+						self->image_pixel_width = SUCCEEDED(decoded) ? pixel_width : 0;
+						self->image_pixel_height = SUCCEEDED(decoded) ? pixel_height : 0;
+						self->image_pixel_stride = SUCCEEDED(decoded) ? pixel_stride : 0;
+						if (FAILED(decoded))
+							raven_trace_note("raven-xaml: Image_Source decode unavailable\n");
+					}
+					if (SUCCEEDED(result))
+						raven_render_changed();
+					return result;
+		}
+		return S_FALSE;
+	}
 	if (same_text(name, length, L"Background")) {
 		COLORREF color = 0;
 		BYTE alpha = 0;
@@ -3572,6 +5240,30 @@ HRESULT raven_xaml_elements_set_object(IInspectable *object, const WCHAR *name, 
 	HRESULT result;
 	if (!object)
 		return E_POINTER;
+	if (same_text(name, length, L"Source") || same_text(name, length, L"Image_Source")) {
+		grid1 *grid = NULL;
+		struct grid *self = NULL;
+		if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIGrid, (void **)&grid)) && grid) {
+			if (grid->lpVtbl == &grid1_table)
+				self = ((struct grid1_part *)grid)->owner;
+			grid->lpVtbl->Release(grid);
+		}
+		if (!self && SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIPanel, (void **)&panel)) && panel) {
+			if (panel->lpVtbl == &panel_table)
+				self = ((struct panel_part *)panel)->owner;
+			panel->lpVtbl->Release(panel);
+		}
+		if (self && self->shape == grid_shape_image) {
+			if (value)
+				IInspectable_AddRef(value);
+			if (self->image_source)
+				IInspectable_Release(self->image_source);
+			self->image_source = value;
+			raven_render_changed();
+			return S_OK;
+		}
+		return S_FALSE;
+	}
 	if (same_text(name, length, L"Children")) {
 		void *children = NULL;
 		if (FAILED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIPanel, (void **)&panel)) || !panel)
@@ -3914,15 +5606,25 @@ static HRESULT button_apply_setter(void *state, const WCHAR *name, UINT32 length
 		}
 		{ raven_trace_note("raven-xaml: E_INVALIDARG at xaml_elements.c:2966\n"); { RAVEN_XAML_INVALIDARG(); return E_INVALIDARG; } }
 	}
-	if (same_text(name, length, L"Width") || same_text(name, length, L"Height")) {
+	if (same_text(name, length, L"Width") || same_text(name, length, L"Height") ||
+		same_text(name, length, L"MinWidth") || same_text(name, length, L"MaxWidth") ||
+		same_text(name, length, L"MinHeight") || same_text(name, length, L"MaxHeight")) {
 		float number = 0;
 		if (!value || !style_boxed_number(value, &number))
 			{ raven_trace_note("raven-xaml: E_INVALIDARG at xaml_elements.c:2971\n"); { RAVEN_XAML_INVALIDARG(); return E_INVALIDARG; } }
 		if (!check_only) {
 			if (same_text(name, length, L"Width"))
 				self->width = number;
-			else
+			else if (same_text(name, length, L"Height"))
 				self->height = number;
+			else if (same_text(name, length, L"MinWidth"))
+				self->fw_min_width = number;
+			else if (same_text(name, length, L"MaxWidth"))
+				self->fw_max_width = number;
+			else if (same_text(name, length, L"MinHeight"))
+				self->fw_min_height = number;
+			else
+				self->fw_max_height = number;
 			raven_render_changed();
 		}
 		return S_OK;
@@ -4272,11 +5974,12 @@ HRESULT raven_xaml_element_render_info(IInspectable *object, enum element_render
 	if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIGrid, (void **)&grid)) && grid) {
 		if (grid->lpVtbl == &grid1_table) {
 			struct grid *self = ((struct grid1_part *)grid)->owner;
-			*kind = element_render_grid;
+			*kind = self->shape == grid_shape_rectangle ? element_render_rectangle :
+				self->shape == grid_shape_image ? element_render_image : element_render_grid;
 			*color = self->color;
 			*alpha = self->alpha;
-			*width = self->width;
-			*height = self->height;
+			*width = self->width > 0 ? self->width : (float)self->image_pixel_width;
+			*height = self->height > 0 ? self->height : (float)self->image_pixel_height;
 			*child_count = self->children ? self->children->count : 0;
 			/* A stored style contributed at put time: its setters landed in the fields above, so the pass reads the
 			 * own state untouched, the way it reads every directly-set value. */
@@ -4288,11 +5991,11 @@ HRESULT raven_xaml_element_render_info(IInspectable *object, enum element_render
 	if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIPanel, (void **)&panel)) && panel) {
 		if (panel->lpVtbl == &panel_table) {
 			struct grid *self = ((struct panel_part *)panel)->owner;
-			*kind = element_render_panel;
+			*kind = self->shape == grid_shape_image ? element_render_image : element_render_panel;
 			*color = self->color;
 			*alpha = self->alpha;
-			*width = self->width;
-			*height = self->height;
+			*width = self->width > 0 ? self->width : (float)self->image_pixel_width;
+			*height = self->height > 0 ? self->height : (float)self->image_pixel_height;
 			*child_count = self->children ? self->children->count : 0;
 		}
 		panel->lpVtbl->Release(panel);
@@ -4303,12 +6006,108 @@ HRESULT raven_xaml_element_render_info(IInspectable *object, enum element_render
 	if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIButton, (void **)&button)) && button) {
 		if (button->lpVtbl == &button1_table) {
 			struct button *self = ((struct button1_part *)button)->owner;
-			*width = self->width;
-			*height = self->height;
+			const double requested_width = self->fw_width == self->fw_width ? self->fw_width : self->width;
+			const double requested_height = self->fw_height == self->fw_height ? self->fw_height : self->height;
+			double resolved_width = requested_width > 0.0 ? requested_width : self->fw_min_width;
+		double resolved_height = requested_height > 0.0 ? requested_height : self->fw_min_height;
+			if (resolved_width < self->fw_min_width) resolved_width = self->fw_min_width;
+			if (resolved_height < self->fw_min_height) resolved_height = self->fw_min_height;
+			if (resolved_width > self->fw_max_width) resolved_width = self->fw_max_width;
+			if (resolved_height > self->fw_max_height) resolved_height = self->fw_max_height;
+			*kind = element_render_button;
+			*color = self->color;
+			*alpha = self->alpha;
+			*width = (float)resolved_width;
+			*height = (float)resolved_height;
 		}
 		button->lpVtbl->Release(button);
 	}
 	return S_OK;
+}
+
+HRESULT raven_xaml_element_render_image(IInspectable *object, const BYTE **pixels, UINT32 *width, UINT32 *height,
+	UINT32 *stride)
+{
+	grid1 *grid = NULL;
+	panel1 *panel = NULL;
+	struct grid *self = NULL;
+	if (!object || !pixels || !width || !height || !stride)
+		return E_POINTER;
+	*pixels = NULL;
+	*width = *height = *stride = 0;
+	if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIGrid, (void **)&grid)) && grid) {
+		if (grid->lpVtbl == &grid1_table)
+			self = ((struct grid1_part *)grid)->owner;
+		grid->lpVtbl->Release(grid);
+	}
+	if (!self && SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIPanel, (void **)&panel)) && panel) {
+		if (panel->lpVtbl == &panel_table)
+			self = ((struct panel_part *)panel)->owner;
+		panel->lpVtbl->Release(panel);
+	}
+	if (self && self->shape == grid_shape_image && self->image_pixels) {
+		*pixels = self->image_pixels;
+		*width = self->image_pixel_width;
+		*height = self->image_pixel_height;
+		*stride = self->image_pixel_stride;
+	}
+	return *pixels ? S_OK : S_FALSE;
+}
+
+HRESULT raven_xaml_element_render_layout(IInspectable *object, struct raven_xaml_element_layout *layout)
+{
+	if (!layout) return E_POINTER;
+	memset(layout, 0, sizeof *layout);
+	layout->horizontal_alignment = layout->vertical_alignment = 3; /* Stretch */
+	if (!object) return E_POINTER;
+	grid1 *grid = NULL;
+	if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIGrid, (void **)&grid)) && grid) {
+		struct grid *self = ((struct grid1_part *)grid)->owner;
+		layout->horizontal_alignment = self->horizontal_alignment;
+		layout->vertical_alignment = self->vertical_alignment;
+		layout->orientation = self->orientation;
+		layout->spacing = self->spacing;
+		layout->margin_left = (float)self->margin.left; layout->margin_top = (float)self->margin.top;
+		layout->margin_right = (float)self->margin.right; layout->margin_bottom = (float)self->margin.bottom;
+		grid->lpVtbl->Release(grid); return S_OK;
+	}
+	/* StackPanel, Border and Image share the panel-backed element state with Grid, but their default interface is
+	 * IPanel rather than IGrid. Read their FrameworkElement layout fields through that face too: otherwise a centered
+	 * panel silently falls back to Stretch and its content is placed at the window origin. */
+	panel1 *panel = NULL;
+	if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIPanel,
+		(void **)&panel)) && panel) {
+		if (panel->lpVtbl == &panel_table) {
+			struct grid *self = ((struct panel_part *)panel)->owner;
+			layout->horizontal_alignment = self->horizontal_alignment;
+			layout->vertical_alignment = self->vertical_alignment;
+			layout->orientation = self->orientation;
+			layout->spacing = self->spacing;
+			layout->margin_left = (float)self->margin.left; layout->margin_top = (float)self->margin.top;
+			layout->margin_right = (float)self->margin.right; layout->margin_bottom = (float)self->margin.bottom;
+		}
+		panel->lpVtbl->Release(panel);
+		return S_OK;
+	}
+	textblock1 *textblock = NULL;
+	if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CITextBlock,
+		(void **)&textblock)) && textblock) {
+		struct textblock *self = (struct textblock *)textblock;
+		layout->horizontal_alignment = self->horizontal_alignment; layout->vertical_alignment = self->vertical_alignment;
+		layout->margin_left = (float)self->margin.left; layout->margin_top = (float)self->margin.top;
+		layout->margin_right = (float)self->margin.right; layout->margin_bottom = (float)self->margin.bottom;
+		textblock->lpVtbl->Release(textblock); return S_OK;
+	}
+	button1 *button = NULL;
+	if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIButton, (void **)&button)) && button) {
+		struct button *self = ((struct button1_part *)button)->owner;
+		layout->horizontal_alignment = (UINT32)self->fw_horizontal_alignment;
+		layout->vertical_alignment = (UINT32)self->fw_vertical_alignment;
+		layout->margin_left = (float)self->fw_margin.left; layout->margin_top = (float)self->fw_margin.top;
+		layout->margin_right = (float)self->fw_margin.right; layout->margin_bottom = (float)self->fw_margin.bottom;
+		button->lpVtbl->Release(button); return S_OK;
+	}
+	return S_FALSE;
 }
 
 /* The text payload the rendering pass draws for a TextBlock: the text, the font size in DIPs and the foreground colour.
@@ -4333,7 +6132,9 @@ HRESULT raven_xaml_element_render_text(IInspectable *object, const WCHAR **text,
 	HRESULT result = S_FALSE;
 	if (textblock->lpVtbl == &textblock_table) {
 		struct textblock *self = (struct textblock *)textblock;
-		if (self->text)
+		if (self->inlines && self->inlines->count && self->inline_text_cache)
+			*text = WindowsGetStringRawBuffer(self->inline_text_cache, length);
+		else if (self->text)
 			*text = WindowsGetStringRawBuffer(self->text, length);
 		if (!*text)
 			*length = 0;
@@ -4565,6 +6366,18 @@ HRESULT raven_xaml_element_render_slot(IInspectable *object, UINT32 *row, UINT32
 		grid->lpVtbl->Release(grid);
 		return S_OK;
 	}
+	panel1 *panel = NULL;
+	if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIPanel, (void **)&panel)) && panel) {
+		if (panel->lpVtbl == &panel_table) {
+			struct grid *self = ((struct panel_part *)panel)->owner;
+			*row = self->row;
+			*column = self->column;
+			if (row_span) *row_span = self->row_span > 1 ? self->row_span : 1;
+			if (column_span) *column_span = self->column_span > 1 ? self->column_span : 1;
+		}
+		panel->lpVtbl->Release(panel);
+		return S_OK;
+	}
 	if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CITextBlock, (void **)&textblock)) && textblock) {
 		if (textblock->lpVtbl == &textblock_table) {
 			struct textblock *self = (struct textblock *)textblock;
@@ -4595,8 +6408,8 @@ HRESULT raven_xaml_element_render_slot(IInspectable *object, UINT32 *row, UINT32
 
 /* Factories */
 
-enum element_kind { element_grid, element_textblock, element_button, element_row_definition, element_column_definition,
-	element_presenter, element_border, element_stackpanel, element_image, element_rectangle };
+enum element_kind { element_grid, element_textblock, element_button, element_run, element_hyperlink, element_combobox, element_row_definition, element_column_definition,
+	element_presenter, element_border, element_stackpanel, element_image, element_media_player, element_rectangle, element_ellipse };
 
 struct element_factory {
 	const IActivationFactoryVtbl *lpVtbl;
@@ -4621,6 +6434,10 @@ static HRESULT WINAPI element_factory_query(IActivationFactory *iface, REFIID ii
 		if (self->kind == element_button && equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CControls_CIButtonFactory)) {
 			InterlockedIncrement(&self->refs);
 			*out = &button_create_part;
+			return S_OK;
+		}
+		if (self->kind == element_media_player && equal_iid(iid, &iid_media_player_element_factory)) {
+			*out = (void *)&media_player_element_factory;
 			return S_OK;
 		}
 		return E_NOINTERFACE;
@@ -4652,12 +6469,17 @@ static HRESULT WINAPI element_factory_name(IActivationFactory *iface, HSTRING *n
 	const WCHAR *text = self->kind == element_grid ? grid_class :
 		self->kind == element_textblock ? textblock_class :
 		self->kind == element_button ? button_class :
+		self->kind == element_run ? run_class :
+		self->kind == element_hyperlink ? hyperlink_class :
+		self->kind == element_combobox ? combobox_class :
 		self->kind == element_row_definition ? row_definition_class :
 		self->kind == element_presenter ? presenter_class :
 		self->kind == element_border ? border_class :
 		self->kind == element_stackpanel ? stackpanel_class :
 		self->kind == element_image ? image_class :
-		self->kind == element_rectangle ? rectangle_class : column_definition_class;
+		self->kind == element_media_player ? media_player_element_class :
+		self->kind == element_rectangle ? rectangle_class :
+		self->kind == element_ellipse ? ellipse_class : column_definition_class;
 	if (!name)
 		return E_POINTER;
 	return WindowsCreateString(text, (UINT32)lstrlenW(text), name);
@@ -4675,7 +6497,21 @@ static HRESULT WINAPI element_factory_activate(IActivationFactory *iface, IInspe
 	if (!out)
 		return E_POINTER;
 	*out = NULL;
-	if (self->kind == element_grid) {
+	if (self->kind == element_run) {
+		struct inline_run *run = create_inline_run();
+		if (!run) return E_OUTOFMEMORY;
+		*out = (IInspectable *)run;
+	} else if (self->kind == element_hyperlink) {
+		struct textblock *hyperlink = create_textblock();
+		if (!hyperlink) return E_OUTOFMEMORY;
+		hyperlink->hyperlink = TRUE;
+		*out = (IInspectable *)hyperlink;
+	} else if (self->kind == element_combobox) {
+		struct textblock *combobox = create_textblock();
+		if (!combobox) return E_OUTOFMEMORY;
+		combobox->combobox = TRUE;
+		*out = (IInspectable *)combobox;
+	} else if (self->kind == element_grid) {
 		struct grid *grid = create_grid();
 		if (!grid)
 			return E_OUTOFMEMORY;
@@ -4705,15 +6541,20 @@ static HRESULT WINAPI element_factory_activate(IActivationFactory *iface, IInspe
 		if (!presenter)
 			return E_OUTOFMEMORY;
 		*out = (IInspectable *)presenter;
+	} else if (self->kind == element_media_player) {
+		struct grid *element = create_grid_shape(grid_shape_media_player);
+		if (!element) return E_OUTOFMEMORY;
+		*out = (IInspectable *)&element->media_player;
 	} else if (self->kind == element_border || self->kind == element_stackpanel || self->kind == element_image ||
-		self->kind == element_rectangle) {
+		self->kind == element_rectangle || self->kind == element_ellipse) {
 		/* The shape elements the compiled control XBFs declare build over the grid's machinery (children, the
 		 * scalar sizes, the attached slots); they answer the Panel/UIElement faces and name themselves their
 		 * own class — only the IGrid face stays the grid's, which the Rectangle answers too so the attached
 		 * row it is given stores and the layout pass reads it back. */
 		struct grid *shape = create_grid_shape(self->kind == element_border ? grid_shape_border :
 			self->kind == element_stackpanel ? grid_shape_stackpanel :
-			self->kind == element_image ? grid_shape_image : grid_shape_rectangle);
+			self->kind == element_image ? grid_shape_image :
+			self->kind == element_ellipse ? grid_shape_ellipse : grid_shape_rectangle);
 		if (!shape)
 			return E_OUTOFMEMORY;
 		*out = (IInspectable *)&shape->first;
@@ -4741,6 +6582,9 @@ static const IActivationFactoryVtbl element_factory_table = {
 static struct element_factory grid_factory = {&element_factory_table, 1, element_grid};
 static struct element_factory textblock_factory = {&element_factory_table, 1, element_textblock};
 static struct element_factory button_factory = {&element_factory_table, 1, element_button};
+static struct element_factory run_factory = {&element_factory_table, 1, element_run};
+static struct element_factory hyperlink_factory = {&element_factory_table, 1, element_hyperlink};
+static struct element_factory combobox_factory = {&element_factory_table, 1, element_combobox};
 
 /* The IButtonFactory.CreateInstance the projection constructor drives: the same creation ActivateInstance performs
  * (the element's engine default style included). The base controls compose over an outer the button object cannot
@@ -4832,7 +6676,9 @@ static struct element_factory presenter_factory = {&element_factory_table, 1, el
 static struct element_factory border_factory = {&element_factory_table, 1, element_border};
 static struct element_factory stackpanel_factory = {&element_factory_table, 1, element_stackpanel};
 static struct element_factory image_factory = {&element_factory_table, 1, element_image};
+static struct element_factory media_player_factory = {&element_factory_table, 1, element_media_player};
 static struct element_factory rectangle_factory = {&element_factory_table, 1, element_rectangle};
+static struct element_factory ellipse_factory = {&element_factory_table, 1, element_ellipse};
 
 /* UIElement statics expose stable RoutedEvent identities, in metadata slot order. */
 DEFINE_GUID(IID_ui_statics, 0x58d3573b, 0xf52c, 0x45be, 0x98, 0x8b, 0xa5, 0x86, 0x95, 0x64, 0x87, 0x3c);
@@ -4864,6 +6710,7 @@ static int routed_pointer_kind(IInspectable *event)
  if (event == &routed_events[6]) return RAVEN_ELEMENT_POINTER_EXITED;
  if (event == &routed_events[7]) return RAVEN_ELEMENT_POINTER_CAPTURE_LOST;
  if (event == &routed_events[9]) return RAVEN_ELEMENT_POINTER_WHEEL;
+ if (event == &routed_events[10]) return RAVEN_ELEMENT_TAPPED;
  return -1;
 }
 static HRESULT routed_get(unsigned index, IInspectable **out)
@@ -4930,6 +6777,10 @@ HRESULT raven_xaml_elements_factory(HSTRING name, IActivationFactory **out)
 		return E_POINTER;
 	*out = NULL;
 	text = WindowsGetStringRawBuffer(name, &length);
+	if (same_text(text, length, media_source_class)) {
+		*out = (IActivationFactory *)&media_source_factory.activation;
+		return S_OK;
+	}
 	if (same_text(text, length, L"Windows.UI.Xaml.UIElement")) { *out = &ui_activation; return S_OK; }
 	if (same_text(text, length, grid_class))
 		factory = &grid_factory;
@@ -4937,6 +6788,12 @@ HRESULT raven_xaml_elements_factory(HSTRING name, IActivationFactory **out)
 		factory = &textblock_factory;
 	else if (same_text(text, length, button_class))
 		factory = &button_factory;
+	else if (same_text(text, length, run_class))
+		factory = &run_factory;
+	else if (same_text(text, length, hyperlink_class))
+		factory = &hyperlink_factory;
+	else if (same_text(text, length, combobox_class))
+		factory = &combobox_factory;
 	else if (same_text(text, length, row_definition_class))
 		factory = &row_definition_factory;
 	else if (same_text(text, length, column_definition_class))
@@ -4949,8 +6806,12 @@ HRESULT raven_xaml_elements_factory(HSTRING name, IActivationFactory **out)
 		factory = &stackpanel_factory;
 	else if (same_text(text, length, image_class))
 		factory = &image_factory;
+	else if (same_text(text, length, media_player_element_class))
+		factory = &media_player_factory;
 	else if (same_text(text, length, rectangle_class))
 		factory = &rectangle_factory;
+	else if (same_text(text, length, ellipse_class))
+		factory = &ellipse_factory;
 	else
 		return CLASS_E_CLASSNOTAVAILABLE;
 	InterlockedIncrement(&factory->refs);

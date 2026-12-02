@@ -31,6 +31,21 @@
 typedef __x_ABI_CWindows_CApplicationModel_CIPackage package_i;
 typedef __x_ABI_CWindows_CApplicationModel_CIPackage2 package2_i;
 typedef __x_ABI_CWindows_CApplicationModel_CIPackage3 package3_i;
+/* IPackage6 was added in UniversalApiContract v7 and is not declared by the
+ * MinGW Windows.ApplicationModel projection. Keep its ABI-local declaration
+ * here so Package.Current can answer the interface used by newer apps. */
+typedef struct package6_i package6_i;
+typedef struct package6_vtbl {
+	HRESULT (STDMETHODCALLTYPE *QueryInterface)(package6_i *iface, REFIID iid, void **out);
+	ULONG (STDMETHODCALLTYPE *AddRef)(package6_i *iface);
+	ULONG (STDMETHODCALLTYPE *Release)(package6_i *iface);
+	HRESULT (STDMETHODCALLTYPE *GetIids)(package6_i *iface, ULONG *count, IID **iids);
+	HRESULT (STDMETHODCALLTYPE *GetRuntimeClassName)(package6_i *iface, HSTRING *name);
+	HRESULT (STDMETHODCALLTYPE *GetTrustLevel)(package6_i *iface, TrustLevel *level);
+	HRESULT (STDMETHODCALLTYPE *GetAppInstallerInfo)(package6_i *iface, IInspectable **info);
+	HRESULT (STDMETHODCALLTYPE *CheckUpdateAvailabilityAsync)(package6_i *iface, IInspectable **operation);
+} package6_vtbl;
+struct package6_i { const package6_vtbl *lpVtbl; };
 typedef __x_ABI_CWindows_CApplicationModel_CIPackageId package_id_i;
 typedef __x_ABI_CWindows_CApplicationModel_CIPackageStatus package_status_i;
 typedef __x_ABI_CWindows_CApplicationModel_CIPackageStatics package_statics_i;
@@ -40,6 +55,7 @@ typedef __x_ABI_CWindows_CSystem_CProcessorArchitecture package_architecture;
 static const WCHAR class_name[] = L"Windows.ApplicationModel.Package";
 static const WCHAR id_type_name[] = L"Windows.ApplicationModel.PackageId";
 static const WCHAR status_type_name[] = L"Windows.ApplicationModel.PackageStatus";
+static const IID IID_package6 = {0x8b1ad942, 0x12d7, 0x4754, {0xae, 0x4e, 0x63, 0x8c, 0xbc, 0x0e, 0x3a, 0x2e}};
 
 /* The package is the process: its architecture is the width of the component serving it, which is the width of the
  * guest the loader picked this build of the component for. */
@@ -832,12 +848,18 @@ struct package3_part {
 	struct package_object *owner;
 };
 
+struct package6_part {
+	const package6_vtbl *lpVtbl;
+	struct package_object *owner;
+};
+
 struct package_object {
 	const __x_ABI_CWindows_CApplicationModel_CIPackageVtbl *lpVtbl;
 	LONG refs;
 	struct package_id_part id;
 	struct package2_part second;
 	struct package3_part third;
+	struct package6_part sixth;
 	/* the identity, read once from the manifest beside the running image */
 	struct package_manifest manifest;
 	package_version version;
@@ -852,6 +874,8 @@ static ULONG WINAPI package_release(package_i *iface);
 static HRESULT WINAPI package_iids(package_i *iface, ULONG *count, IID **iids);
 static HRESULT WINAPI package_class_name(package_i *iface, HSTRING *name);
 static HRESULT WINAPI package_trust(package_i *iface, TrustLevel *level);
+static HRESULT WINAPI package3_class_name(package3_i *iface, HSTRING *name);
+static HRESULT WINAPI package3_trust(package3_i *iface, TrustLevel *level);
 
 /* The parts forward their lifetime to the object, whose base their owner pointer reaches. */
 #define PACKAGE_PART_LIFETIME(part, iface_type) \
@@ -888,6 +912,37 @@ static HRESULT WINAPI package_id_trust(package_id_i *iface, TrustLevel *level)
 
 PACKAGE_PART_LIFETIME(package2, package2_i)
 PACKAGE_PART_LIFETIME(package3, package3_i)
+
+static HRESULT WINAPI package6_get_app_installer_info(package6_i *iface, IInspectable **info)
+{
+	(void)iface;
+	if (!info) return E_POINTER;
+	/* This package was not installed from an .appinstaller file. Windows
+	 * returns no associated AppInstallerInfo in that case. */
+	*info = NULL;
+	return S_OK;
+}
+
+static HRESULT WINAPI package6_check_update_availability_async(package6_i *iface, IInspectable **operation)
+{
+	(void)iface;
+	if (!operation) return E_POINTER;
+	*operation = NULL;
+	/* The async update API is only meaningful for packages installed through
+	 * an .appinstaller association, which this local MSIX deployment lacks. */
+	return E_NOTIMPL;
+}
+
+static const package6_vtbl package6_table = {
+	.QueryInterface = (void *)package3_query,
+	.AddRef = (void *)package3_addref,
+	.Release = (void *)package3_release,
+	.GetIids = (void *)package3_iids,
+	.GetRuntimeClassName = (void *)package3_class_name,
+	.GetTrustLevel = (void *)package3_trust,
+	.GetAppInstallerInfo = package6_get_app_installer_info,
+	.CheckUpdateAvailabilityAsync = package6_check_update_availability_async,
+};
 
 /* The parts answer with the object's identity; the Id part is a runtime class of its own and answers with its name. */
 static HRESULT WINAPI package_id_class_name(package_id_i *iface, HSTRING *name)
@@ -996,6 +1051,7 @@ static struct package_object package_instance = {
 	{&package_id_table, &package_instance},
 	{&package2_table, &package_instance},
 	{&package3_table, &package_instance},
+	{&package6_table, &package_instance},
 	{{0}},
 	{0, 0, 0, 0},
 	&package_architecture_value,
@@ -1015,6 +1071,8 @@ static HRESULT WINAPI package_query(package_i *iface, REFIID iid, void **out)
 		*out = &((struct package_object *)iface)->second;
 	else if (equal_iid(iid, &IID___x_ABI_CWindows_CApplicationModel_CIPackage3))
 		*out = &((struct package_object *)iface)->third;
+	else if (equal_iid(iid, &IID_package6))
+		*out = &((struct package_object *)iface)->sixth;
 	else
 		return E_NOINTERFACE;
 	package_addref(iface);

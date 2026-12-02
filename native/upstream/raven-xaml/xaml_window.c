@@ -87,6 +87,17 @@ struct xaml_window {
 	boolean closed;
 };
 
+static void window_trace(const char *event, const struct xaml_window *window, const void *value, HRESULT result)
+{
+	static volatile LONG trace_count;
+	if (InterlockedIncrement(&trace_count) > 64)
+		return;
+	char line[192];
+	wsprintfA(line, "raven-window: %s window=%p value=%p result=0x%08lx\n", event, window, value,
+		(unsigned long)result);
+	OutputDebugStringA(line);
+}
+
 static HRESULT WINAPI window_query(struct xaml_window *self, REFIID iid, void **out);
 static ULONG window_addref(struct xaml_window *self);
 static ULONG window_release(struct xaml_window *self);
@@ -197,6 +208,7 @@ static HRESULT WINAPI window_content(xaml_window1 *iface, uint64_t out)
 	*(void **)(uintptr_t)out = self->content;
 	if (self->content)
 		IInspectable_AddRef(self->content);
+	window_trace("get_Content", self, self->content, S_OK);
 	return S_OK;
 }
 
@@ -210,7 +222,9 @@ static HRESULT WINAPI window_put_content(xaml_window1 *iface, uint64_t value)
 		IInspectable_Release(self->content);
 	self->content = content;
 	/* The hosted tree renders into the window's composition target. */
-	return raven_render_hosted(self->core, content);
+	HRESULT result = raven_render_hosted(self->core, content);
+	window_trace("put_Content", self, content, result);
+	return result;
 }
 
 static HRESULT WINAPI window_core_window(xaml_window1 *iface, uint64_t out)
@@ -263,6 +277,7 @@ static HRESULT WINAPI window_activate(xaml_window1 *iface)
 	if (self->core)
 		(void)__x_ABI_CWindows_CUI_CCore_CICoreWindow_Activate(self->core);
 	self->visible = TRUE;
+	window_trace("Activate", self, self->content, S_OK);
 	return S_OK;
 }
 
@@ -363,6 +378,7 @@ static struct xaml_window *create_window(void)
 	struct xaml_window *window = ALLOC(sizeof *window);
 	if (!window)
 		return NULL;
+	window_trace("create enter", window, NULL, S_OK);
 	window->first.lpVtbl = &window1_table;
 	window->first.owner = window;
 	window->second.lpVtbl = &window2_table;
@@ -373,7 +389,10 @@ static struct xaml_window *create_window(void)
 	window->fourth.owner = window;
 	window->refs = 1;
 	raven_weak_source_init(&window->weak, window, &window->refs, (raven_weak_query_fn)window_query);
-	if (FAILED(raven_current_window(&window->core)) || !window->core) {
+	window_trace("create before CoreWindow", window, NULL, S_OK);
+	const HRESULT core_result = raven_current_window(&window->core);
+	window_trace("create after CoreWindow", window, window->core, core_result);
+	if (FAILED(core_result) || !window->core) {
 		raven_weak_source_disconnect(&window->weak);
 		FREE(window);
 		return NULL;
@@ -386,15 +405,20 @@ static HRESULT WINAPI statics_current(xaml_window_statics *iface, uint64_t out)
 {
 	struct xaml_window *window;
 	(void)iface;
+	window_trace("Current entered", NULL, NULL, S_OK);
 	if (!out)
 		return E_POINTER;
 	*(void **)(uintptr_t)out = NULL;
+	window_trace("Current before TLS", NULL, (const void *)(uintptr_t)window_tls, S_OK);
 	if (window_tls == TLS_OUT_OF_INDEXES)
 		return E_OUTOFMEMORY;
 	window = TlsGetValue(window_tls);
+	window_trace("Current after TLS", window, NULL, S_OK);
 	if (!window || window->closed) {
+		window_trace("Current before create", window, NULL, S_OK);
 		if (!(window = create_window()))
 			return E_OUTOFMEMORY;
+		window_trace("Current created", window, window->core, S_OK);
 		if (!TlsSetValue(window_tls, window)) {
 			window_release(window);
 			return E_OUTOFMEMORY;
@@ -402,6 +426,7 @@ static HRESULT WINAPI statics_current(xaml_window_statics *iface, uint64_t out)
 	}
 	window_addref(window);
 	*(void **)(uintptr_t)out = &window->first;
+	window_trace("Current", window, window->content, S_OK);
 	return S_OK;
 }
 

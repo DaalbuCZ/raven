@@ -260,6 +260,7 @@ void NativeRegistry::register_runtime_classes()
 		{u"Windows.Foundation.Collections.PropertySet", u"raven-xaml.dll"},
 		{u"Windows.Foundation.PropertyValue", u"raven-xaml.dll"},
 		{u"Windows.Foundation.Uri", u"raven-web.dll"},
+		{u"Windows.System.Launcher", u"raven-xaml.dll"},
 		{u"Windows.UI.Xaml.Controls.ControlTemplate", u"raven-xaml.dll"},
 		{u"Windows.UI.Xaml.Controls.Control", u"raven-xaml.dll"},
 		{u"Windows.UI.Xaml.Controls.UserControl", u"raven-xaml.dll"},

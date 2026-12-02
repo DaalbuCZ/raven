@@ -10,6 +10,7 @@
 #include <chrono>
 #include <map>
 #include <mutex>
+#include <set>
 
 namespace raven {
 
@@ -227,6 +228,22 @@ void register_thread_api(ApiRegistry &registry, KernelContext &context)
 				call.set_last_error(6);
 				return wait_failed;
 			}
+		if (std::getenv("RAVEN_TRACE_WAITS") && milliseconds == UINT32_MAX) {
+			static std::mutex trace_mutex;
+			static std::set<uint64_t> traced_handles;
+			for (const auto handle : resolved) {
+				std::lock_guard lock(trace_mutex);
+				if (!traced_handles.insert(handle).second)
+					continue;
+				const auto object = objects.object(handle);
+				const auto name = object ? object->type_name() : std::u16string_view(u"Invalid");
+				std::string type;
+				for (const char16_t c : name)
+					type.push_back(c < 128 ? char(c) : '?');
+				std::fprintf(stderr, "raven: infinite wait handle=%llx thread=%u type=%s state=%d\n",
+					static_cast<unsigned long long>(handle), id, type.empty() ? "(unnamed)" : type.c_str(), objects.signaled(handle, id));
+			}
+		}
 		const auto states = [&]() {
 			std::vector<int> result;
 			for (const auto handle : resolved)

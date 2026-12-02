@@ -5,7 +5,9 @@
 #include "actctx.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
+#include <iostream>
 #include <stdexcept>
 
 namespace raven {
@@ -152,8 +154,11 @@ void register_image(NativeMemory &memory, const PEModule &module)
 
 void register_images(NativeMemory &memory, const ModuleSet &modules)
 {
-	for (const auto &[name,module]:modules.all())
+	for (const auto &[name,module]:modules.all()) {
+		if (std::getenv("RAVEN_TRACE_MODULE_BASES"))
+			std::cerr << "raven: image " << name << " base=0x" << std::hex << module->loaded.base() << " size=0x" << module->image.image_size << std::dec << '\n';
 		register_image(memory,*module);
+	}
 }
 
 }

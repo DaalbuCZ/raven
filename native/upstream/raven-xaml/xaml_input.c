@@ -40,6 +40,8 @@
 #define WIN32_LEAN_AND_MEAN
 #define WIDL_using_Windows_UI_Core
 #define WIDL_using_Windows_UI_Input
+#define WIDL_using_Windows_Devices_Input
+#define WIDL_using_Windows_System
 #define WIDL_using_Windows_Foundation
 #include <windows.h>
 #include <winstring.h>
@@ -48,6 +50,7 @@
 #include "events.h"
 #include "xaml_internal.h"
 #include "xaml_input.h"
+#include "xaml_element_ui.h"
 #include "windows_ui_xaml_uielement.h"
 
 #define ALLOC(size) HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (size))
@@ -56,6 +59,481 @@
 typedef __x_ABI_CWindows_CUI_CCore_CICoreWindow core_window;
 typedef __x_ABI_CWindows_CUI_CCore_CIPointerEventArgs pointer_args1;
 typedef __x_ABI_CWindows_CFoundation_CPoint point1;
+
+/* The CoreWindow args and XAML's PointerRoutedEventArgs are different WinRT contracts. Passing the former directly to a
+ * XAML handler makes its first get_Pointer call read the CoreWindow get_CurrentPoint slot as a different interface and can
+ * terminate the app. These faces adapt the immutable CoreWindow snapshot to the Windows.UI.Xaml metadata contract. */
+typedef struct pointer_routed_args pointer_routed_args;
+typedef struct pointer_routed_iface { const void *lpVtbl; } pointer_routed_iface;
+typedef struct routed_args_iface { const void *lpVtbl; } routed_args_iface;
+typedef struct tapped_args_iface { const void *lpVtbl; } tapped_args_iface;
+typedef struct pointer_iface { const void *lpVtbl; } pointer_iface;
+typedef struct pointer_token_iface { const void *lpVtbl; } pointer_token_iface;
+
+struct pointer_routed_args {
+	IInspectable inspectable;
+	routed_args_iface routed;
+	pointer_routed_iface pointer_routed;
+	tapped_args_iface tapped;
+	pointer_iface pointer_routed2;
+	pointer_token_iface pointer_token;
+	LONG refs;
+	LONG router_invoke_active;
+	LONG handled;
+	pointer_args1 *core;
+	__x_ABI_CWindows_CUI_CXaml_CIUIElement *source;
+};
+
+typedef struct {
+	HRESULT (STDMETHODCALLTYPE *QueryInterface)(pointer_routed_iface *, REFIID, void **);
+	ULONG (STDMETHODCALLTYPE *AddRef)(pointer_routed_iface *);
+	ULONG (STDMETHODCALLTYPE *Release)(pointer_routed_iface *);
+	HRESULT (STDMETHODCALLTYPE *GetIids)(pointer_routed_iface *, ULONG *, IID **);
+	HRESULT (STDMETHODCALLTYPE *GetRuntimeClassName)(pointer_routed_iface *, HSTRING *);
+	HRESULT (STDMETHODCALLTYPE *GetTrustLevel)(pointer_routed_iface *, TrustLevel *);
+	HRESULT (STDMETHODCALLTYPE *get_Pointer)(pointer_routed_iface *, pointer_iface **);
+	HRESULT (STDMETHODCALLTYPE *get_KeyModifiers)(pointer_routed_iface *, VirtualKeyModifiers *);
+	HRESULT (STDMETHODCALLTYPE *get_Handled)(pointer_routed_iface *, boolean *);
+	HRESULT (STDMETHODCALLTYPE *put_Handled)(pointer_routed_iface *, boolean);
+	HRESULT (STDMETHODCALLTYPE *GetCurrentPoint)(pointer_routed_iface *, __x_ABI_CWindows_CUI_CXaml_CIUIElement *,
+		__x_ABI_CWindows_CUI_CInput_CIPointerPoint **);
+	HRESULT (STDMETHODCALLTYPE *GetIntermediatePoints)(pointer_routed_iface *, __x_ABI_CWindows_CUI_CXaml_CIUIElement *,
+		__FIVector_1_Windows__CUI__CInput__CPointerPoint **);
+} pointer_routed_vtbl;
+
+typedef struct {
+	HRESULT (STDMETHODCALLTYPE *QueryInterface)(routed_args_iface *, REFIID, void **);
+	ULONG (STDMETHODCALLTYPE *AddRef)(routed_args_iface *);
+	ULONG (STDMETHODCALLTYPE *Release)(routed_args_iface *);
+	HRESULT (STDMETHODCALLTYPE *GetIids)(routed_args_iface *, ULONG *, IID **);
+	HRESULT (STDMETHODCALLTYPE *GetRuntimeClassName)(routed_args_iface *, HSTRING *);
+	HRESULT (STDMETHODCALLTYPE *GetTrustLevel)(routed_args_iface *, TrustLevel *);
+	HRESULT (STDMETHODCALLTYPE *get_OriginalSource)(routed_args_iface *, IInspectable **);
+} routed_args_vtbl;
+
+typedef struct {
+	HRESULT (STDMETHODCALLTYPE *QueryInterface)(tapped_args_iface *, REFIID, void **);
+	ULONG (STDMETHODCALLTYPE *AddRef)(tapped_args_iface *);
+	ULONG (STDMETHODCALLTYPE *Release)(tapped_args_iface *);
+	HRESULT (STDMETHODCALLTYPE *GetIids)(tapped_args_iface *, ULONG *, IID **);
+	HRESULT (STDMETHODCALLTYPE *GetRuntimeClassName)(tapped_args_iface *, HSTRING *);
+	HRESULT (STDMETHODCALLTYPE *GetTrustLevel)(tapped_args_iface *, TrustLevel *);
+	HRESULT (STDMETHODCALLTYPE *get_PointerDeviceType)(tapped_args_iface *, INT32 *);
+	HRESULT (STDMETHODCALLTYPE *get_Handled)(tapped_args_iface *, boolean *);
+	HRESULT (STDMETHODCALLTYPE *put_Handled)(tapped_args_iface *, boolean);
+	HRESULT (STDMETHODCALLTYPE *GetPosition)(tapped_args_iface *, IInspectable *, point1 *);
+} tapped_args_vtbl;
+
+typedef struct {
+	HRESULT (STDMETHODCALLTYPE *QueryInterface)(pointer_iface *, REFIID, void **);
+	ULONG (STDMETHODCALLTYPE *AddRef)(pointer_iface *);
+	ULONG (STDMETHODCALLTYPE *Release)(pointer_iface *);
+	HRESULT (STDMETHODCALLTYPE *GetIids)(pointer_iface *, ULONG *, IID **);
+	HRESULT (STDMETHODCALLTYPE *GetRuntimeClassName)(pointer_iface *, HSTRING *);
+	HRESULT (STDMETHODCALLTYPE *GetTrustLevel)(pointer_iface *, TrustLevel *);
+	HRESULT (STDMETHODCALLTYPE *get_IsGenerated)(pointer_iface *, boolean *);
+} pointer_routed2_vtbl;
+
+typedef struct {
+	HRESULT (STDMETHODCALLTYPE *QueryInterface)(pointer_token_iface *, REFIID, void **);
+	ULONG (STDMETHODCALLTYPE *AddRef)(pointer_token_iface *);
+	ULONG (STDMETHODCALLTYPE *Release)(pointer_token_iface *);
+	HRESULT (STDMETHODCALLTYPE *GetIids)(pointer_token_iface *, ULONG *, IID **);
+	HRESULT (STDMETHODCALLTYPE *GetRuntimeClassName)(pointer_token_iface *, HSTRING *);
+	HRESULT (STDMETHODCALLTYPE *GetTrustLevel)(pointer_token_iface *, TrustLevel *);
+	HRESULT (STDMETHODCALLTYPE *get_PointerId)(pointer_token_iface *, UINT32 *);
+	HRESULT (STDMETHODCALLTYPE *get_PointerDeviceType)(pointer_token_iface *, INT32 *);
+	HRESULT (STDMETHODCALLTYPE *get_IsInContact)(pointer_token_iface *, boolean *);
+	HRESULT (STDMETHODCALLTYPE *get_IsInRange)(pointer_token_iface *, boolean *);
+} pointer_token_vtbl;
+
+DEFINE_GUID(IID_raven_IRoutedEventArgs, 0x5c985ac6, 0xd802, 0x4b38, 0xa2, 0x23, 0xbf, 0x07, 0x0c, 0x43, 0xfe, 0xdf);
+DEFINE_GUID(IID_raven_IPointerRoutedEventArgs, 0xda628f0a, 0x9752, 0x49e2, 0xbd, 0xe2, 0x49, 0xec, 0xca, 0xb9, 0x19, 0x4d);
+DEFINE_GUID(IID_raven_IPointerRoutedEventArgs2, 0x0821f294, 0x1de6, 0x4711, 0xba, 0x7c, 0x8d, 0x4b, 0x8b, 0x09, 0x11, 0xd0);
+DEFINE_GUID(IID_raven_IPointer, 0x5ee8f39f, 0x747d, 0x4171, 0x90, 0xe6, 0xcd, 0x37, 0xa9, 0xdf, 0xfb, 0x11);
+DEFINE_GUID(IID_raven_ITappedRoutedEventArgs, 0xa099e6be, 0xe624, 0x459a, 0xbb, 0x1d, 0xe0, 0x5c, 0x73, 0xe2, 0xcc, 0x66);
+
+static pointer_routed_args *pointer_routed_owner(void *iface)
+{
+	if (iface == NULL) return NULL;
+	/* Each interface face is embedded in the same ref-counted object. */
+	return CONTAINING_RECORD(iface, pointer_routed_args, pointer_routed);
+}
+
+static ULONG pointer_routed_addref_owner(pointer_routed_args *self)
+{
+	return (ULONG)InterlockedIncrement(&self->refs);
+}
+
+static ULONG pointer_routed_release_owner(pointer_routed_args *self)
+{
+	char note[160];
+	LONG refs;
+	for (;;) {
+		refs = InterlockedCompareExchange(&self->refs, 0, 0);
+		wsprintfA(note, "raven-xaml: routed args Release owner=%p refs=%ld protected=%ld\n", self,
+			(long)refs, (long)InterlockedCompareExchange(&self->router_invoke_active, 0, 0));
+		raven_trace_note(note);
+		if (refs <= 0)
+			return 0;
+		/* Keep the router's creation reference alive across Invoke. The managed delegate path
+		 * releases more references than the ABI call lends it, so callback Release calls may
+		 * consume only the callback leases while this guard is active. */
+		if (InterlockedCompareExchange(&self->router_invoke_active, 0, 0) && refs <= 1)
+			return (ULONG)refs;
+		if (InterlockedCompareExchange(&self->refs, refs - 1, refs) == refs) {
+			refs--;
+			break;
+		}
+	}
+	if (!refs) {
+		raven_trace_note("raven-xaml: routed args final release begin\n");
+		if (self->core) {
+			raven_trace_note("raven-xaml: routed args core release begin\n");
+			self->core->lpVtbl->Release(self->core);
+			raven_trace_note("raven-xaml: routed args core release end\n");
+		}
+		if (self->source) {
+			raven_trace_note("raven-xaml: routed args source release begin\n");
+			self->source->lpVtbl->Release(self->source);
+			raven_trace_note("raven-xaml: routed args source release end\n");
+		}
+		FREE(self);
+		InterlockedDecrement(&raven_xaml_objects);
+		raven_trace_note("raven-xaml: routed args final release end\n");
+	}
+	return (ULONG)refs;
+}
+
+static HRESULT pointer_routed_query_owner(pointer_routed_args *self, REFIID iid, void **out)
+{
+	raven_trace_note("raven-xaml: routed args QueryInterface\n");
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_IInspectable)) *out = &self->pointer_routed;
+	else if (IsEqualIID(iid, &IID_raven_IRoutedEventArgs)) *out = &self->routed;
+	else if (IsEqualIID(iid, &IID_raven_IPointerRoutedEventArgs)) *out = &self->pointer_routed;
+	else if (IsEqualIID(iid, &IID_raven_IPointerRoutedEventArgs2)) *out = &self->pointer_routed2;
+	else if (IsEqualIID(iid, &IID_raven_ITappedRoutedEventArgs)) *out = &self->tapped;
+	else return E_NOINTERFACE;
+	pointer_routed_addref_owner(self);
+	return S_OK;
+}
+
+static HRESULT pointer_routed_iids(ULONG *count, IID **iids)
+{
+	raven_trace_note("raven-xaml: routed args GetIids\n");
+	if (!count || !iids) return E_POINTER;
+	*count = 0;
+	*iids = NULL;
+	/* IInspectable::GetIids transfers an array that callers release with
+	 * CoTaskMemFree; the process heap is not the allocator for this ABI. */
+	IID *list = CoTaskMemAlloc(5 * sizeof *list);
+	if (!list) return E_OUTOFMEMORY;
+	list[0] = IID_raven_IRoutedEventArgs;
+	list[1] = IID_raven_IPointerRoutedEventArgs;
+	list[2] = IID_raven_IPointerRoutedEventArgs2;
+	list[3] = IID_raven_IPointer;
+	list[4] = IID_raven_ITappedRoutedEventArgs;
+	*count = 5;
+	*iids = list;
+	return S_OK;
+}
+
+static HRESULT pointer_routed_class(HSTRING *out)
+{
+	raven_trace_note("raven-xaml: routed args GetRuntimeClassName\n");
+	static const WCHAR name[] = L"Windows.UI.Xaml.Input.PointerRoutedEventArgs";
+	if (!out) return E_POINTER;
+	return WindowsCreateString(name, ARRAYSIZE(name) - 1, out);
+}
+
+static HRESULT pointer_routed_trust(TrustLevel *out)
+{
+	if (!out) return E_POINTER;
+	*out = BaseTrust;
+	return S_OK;
+}
+
+static HRESULT WINAPI pointer_routed_qi(pointer_routed_iface *iface, REFIID iid, void **out)
+{ return pointer_routed_query_owner(pointer_routed_owner(iface), iid, out); }
+static ULONG WINAPI pointer_routed_addref(pointer_routed_iface *iface)
+{ return pointer_routed_addref_owner(pointer_routed_owner(iface)); }
+static ULONG WINAPI pointer_routed_release(pointer_routed_iface *iface)
+{ return pointer_routed_release_owner(pointer_routed_owner(iface)); }
+static HRESULT WINAPI pointer_routed_get_iids(pointer_routed_iface *iface, ULONG *count, IID **iids)
+{ (void)iface; return pointer_routed_iids(count, iids); }
+static HRESULT WINAPI pointer_routed_get_class(pointer_routed_iface *iface, HSTRING *out)
+{ (void)iface; return pointer_routed_class(out); }
+static HRESULT WINAPI pointer_routed_get_trust(pointer_routed_iface *iface, TrustLevel *out)
+{ (void)iface; return pointer_routed_trust(out); }
+static HRESULT WINAPI pointer_routed_get_pointer(pointer_routed_iface *iface, pointer_iface **out)
+{
+	raven_trace_note("raven-xaml: routed args get_Pointer\n");
+	if (!out) return E_POINTER;
+	pointer_routed_args *self = pointer_routed_owner(iface);
+	*out = (pointer_iface *)&self->pointer_token;
+	pointer_routed_addref_owner(self);
+	return S_OK;
+}
+static HRESULT WINAPI pointer_routed_get_modifiers(pointer_routed_iface *iface, VirtualKeyModifiers *out)
+{
+	raven_trace_note("raven-xaml: routed args get_KeyModifiers\n");
+	if (!out) return E_POINTER;
+	return pointer_routed_owner(iface)->core->lpVtbl->get_KeyModifiers(pointer_routed_owner(iface)->core, out);
+}
+static HRESULT WINAPI pointer_routed_get_handled(pointer_routed_iface *iface, boolean *out)
+{
+	raven_trace_note("raven-xaml: routed args get_Handled\n");
+	if (!out) return E_POINTER;
+	*out = pointer_routed_owner(iface)->handled ? TRUE : FALSE;
+	return S_OK;
+}
+static HRESULT WINAPI pointer_routed_put_handled(pointer_routed_iface *iface, boolean value)
+{
+	raven_trace_note("raven-xaml: routed args put_Handled\n");
+	pointer_routed_owner(iface)->handled = value != FALSE;
+	return S_OK;
+}
+static HRESULT WINAPI pointer_routed_get_current_point(pointer_routed_iface *iface,
+	__x_ABI_CWindows_CUI_CXaml_CIUIElement *relative_to, __x_ABI_CWindows_CUI_CInput_CIPointerPoint **out)
+{
+	(void)relative_to;
+	raven_trace_note("raven-xaml: routed args GetCurrentPoint\n");
+	if (!out) return E_POINTER;
+	return pointer_routed_owner(iface)->core->lpVtbl->get_CurrentPoint(pointer_routed_owner(iface)->core, out);
+}
+static HRESULT WINAPI pointer_routed_get_intermediate_points(pointer_routed_iface *iface,
+	__x_ABI_CWindows_CUI_CXaml_CIUIElement *relative_to, __FIVector_1_Windows__CUI__CInput__CPointerPoint **out)
+{
+	(void)relative_to;
+	raven_trace_note("raven-xaml: routed args GetIntermediatePoints\n");
+	if (!out) return E_POINTER;
+	return pointer_routed_owner(iface)->core->lpVtbl->GetIntermediatePoints(pointer_routed_owner(iface)->core, out);
+}
+static const pointer_routed_vtbl pointer_routed_table = {
+	pointer_routed_qi, pointer_routed_addref, pointer_routed_release, pointer_routed_get_iids,
+	pointer_routed_get_class, pointer_routed_get_trust, pointer_routed_get_pointer, pointer_routed_get_modifiers,
+	pointer_routed_get_handled, pointer_routed_put_handled, pointer_routed_get_current_point,
+	pointer_routed_get_intermediate_points
+};
+
+static HRESULT WINAPI routed_args_qi(routed_args_iface *iface, REFIID iid, void **out)
+{ return pointer_routed_query_owner(CONTAINING_RECORD(iface, pointer_routed_args, routed), iid, out); }
+static ULONG WINAPI routed_args_addref(routed_args_iface *iface)
+{ return pointer_routed_addref_owner(CONTAINING_RECORD(iface, pointer_routed_args, routed)); }
+static ULONG WINAPI routed_args_release(routed_args_iface *iface)
+{ return pointer_routed_release_owner(CONTAINING_RECORD(iface, pointer_routed_args, routed)); }
+static HRESULT WINAPI routed_args_get_iids(routed_args_iface *iface, ULONG *count, IID **iids)
+{ (void)iface; return pointer_routed_iids(count, iids); }
+static HRESULT WINAPI routed_args_get_class(routed_args_iface *iface, HSTRING *out)
+{ (void)iface; return pointer_routed_class(out); }
+static HRESULT WINAPI routed_args_get_trust(routed_args_iface *iface, TrustLevel *out)
+{ (void)iface; return pointer_routed_trust(out); }
+static HRESULT WINAPI routed_args_get_source(routed_args_iface *iface, IInspectable **out)
+{
+	raven_trace_note("raven-xaml: routed args get_OriginalSource\n");
+	if (!out) return E_POINTER;
+	pointer_routed_args *self = CONTAINING_RECORD(iface, pointer_routed_args, routed);
+	*out = (IInspectable *)self->source;
+	if (*out) (*out)->lpVtbl->AddRef(*out);
+	return S_OK;
+}
+static const routed_args_vtbl routed_args_table = {
+	routed_args_qi, routed_args_addref, routed_args_release, routed_args_get_iids,
+	routed_args_get_class, routed_args_get_trust, routed_args_get_source
+};
+
+static pointer_routed_args *pointer_token_owner(pointer_token_iface *iface)
+{ return CONTAINING_RECORD(iface, pointer_routed_args, pointer_token); }
+static HRESULT WINAPI pointer_token_qi(pointer_token_iface *iface, REFIID iid, void **out)
+{
+	pointer_routed_args *self = pointer_token_owner(iface);
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_IInspectable)) *out = &self->pointer_routed;
+	else if (IsEqualIID(iid, &IID_raven_IPointer)) *out = &self->pointer_token;
+	else return E_NOINTERFACE;
+	pointer_routed_addref_owner(self);
+	return S_OK;
+}
+static ULONG WINAPI pointer_token_addref(pointer_token_iface *iface)
+{ return pointer_routed_addref_owner(pointer_token_owner(iface)); }
+static ULONG WINAPI pointer_token_release(pointer_token_iface *iface)
+{ return pointer_routed_release_owner(pointer_token_owner(iface)); }
+static HRESULT WINAPI pointer_token_get_iids(pointer_token_iface *iface, ULONG *count, IID **iids)
+{ (void)iface; return pointer_routed_iids(count, iids); }
+static HRESULT WINAPI pointer_token_get_class(pointer_token_iface *iface, HSTRING *out)
+{
+	raven_trace_note("raven-xaml: Pointer GetRuntimeClassName\n");
+	static const WCHAR name[] = L"Windows.UI.Xaml.Input.Pointer";
+	if (!out) return E_POINTER;
+	return WindowsCreateString(name, ARRAYSIZE(name) - 1, out);
+}
+static HRESULT WINAPI pointer_token_get_trust(pointer_token_iface *iface, TrustLevel *out)
+{ (void)iface; return pointer_routed_trust(out); }
+static HRESULT WINAPI pointer_token_get_id(pointer_token_iface *iface, UINT32 *out)
+{
+	raven_trace_note("raven-xaml: Pointer get_PointerId\n");
+	if (!out) return E_POINTER;
+	__x_ABI_CWindows_CUI_CInput_CIPointerPoint *point = NULL;
+	pointer_routed_args *self = pointer_token_owner(iface);
+	HRESULT hr = self->core->lpVtbl->get_CurrentPoint(self->core, &point);
+	if (FAILED(hr)) return hr;
+	hr = point->lpVtbl->get_pointer_id(point, out);
+	point->lpVtbl->Release(point);
+	return hr;
+}
+static HRESULT WINAPI pointer_token_get_type(pointer_token_iface *iface, INT32 *out)
+{
+	raven_trace_note("raven-xaml: Pointer get_PointerDeviceType\n");
+	if (!out) return E_POINTER;
+	*out = PointerDeviceType_Mouse;
+	return S_OK;
+}
+static HRESULT WINAPI pointer_token_get_contact(pointer_token_iface *iface, boolean *out)
+{
+	raven_trace_note("raven-xaml: Pointer get_IsInContact\n");
+	if (!out) return E_POINTER;
+	*out = FALSE;
+	IPointerPoint *point = NULL;
+	pointer_routed_args *self = pointer_token_owner(iface);
+	HRESULT hr = self->core->lpVtbl->get_CurrentPoint(self->core, &point);
+	if (FAILED(hr)) return hr;
+	hr = point->lpVtbl->get_IsInContact(point, out);
+	point->lpVtbl->Release(point);
+	return hr;
+}
+static HRESULT WINAPI pointer_token_get_range(pointer_token_iface *iface, boolean *out)
+{
+	raven_trace_note("raven-xaml: Pointer get_IsInRange\n");
+	if (!out) return E_POINTER;
+	*out = FALSE;
+	__x_ABI_CWindows_CUI_CInput_CIPointerPoint *point = NULL;
+	__x_ABI_CWindows_CUI_CInput_CIPointerPointProperties *properties = NULL;
+	pointer_routed_args *self = pointer_token_owner(iface);
+	HRESULT hr = self->core->lpVtbl->get_CurrentPoint(self->core, &point);
+	if (SUCCEEDED(hr)) hr = point->lpVtbl->get_Properties(point, &properties);
+	if (SUCCEEDED(hr)) hr = properties->lpVtbl->get_IsInRange(properties, out);
+	if (properties) properties->lpVtbl->Release(properties);
+	if (point) point->lpVtbl->Release(point);
+	return hr;
+}
+static const pointer_token_vtbl pointer_token_table = {
+	pointer_token_qi, pointer_token_addref, pointer_token_release, pointer_token_get_iids,
+	pointer_token_get_class, pointer_token_get_trust, pointer_token_get_id, pointer_token_get_type,
+	pointer_token_get_contact, pointer_token_get_range
+};
+
+static pointer_routed_args *tapped_args_owner(tapped_args_iface *iface)
+{ return CONTAINING_RECORD(iface, pointer_routed_args, tapped); }
+static HRESULT WINAPI tapped_args_qi(tapped_args_iface *iface, REFIID iid, void **out)
+{ return pointer_routed_query_owner(tapped_args_owner(iface), iid, out); }
+static ULONG WINAPI tapped_args_addref(tapped_args_iface *iface)
+{ return pointer_routed_addref_owner(tapped_args_owner(iface)); }
+static ULONG WINAPI tapped_args_release(tapped_args_iface *iface)
+{ return pointer_routed_release_owner(tapped_args_owner(iface)); }
+static HRESULT WINAPI tapped_args_get_iids(tapped_args_iface *iface, ULONG *count, IID **iids)
+{ (void)iface; return pointer_routed_iids(count, iids); }
+static HRESULT WINAPI tapped_args_get_class(tapped_args_iface *iface, HSTRING *out)
+{
+	static const WCHAR name[] = L"Windows.UI.Xaml.Input.TappedRoutedEventArgs";
+	(void)iface;
+	if (!out) return E_POINTER;
+	return WindowsCreateString(name, ARRAYSIZE(name) - 1, out);
+}
+static HRESULT WINAPI tapped_args_get_trust(tapped_args_iface *iface, TrustLevel *out)
+{ (void)iface; return pointer_routed_trust(out); }
+static HRESULT WINAPI tapped_args_get_device_type(tapped_args_iface *iface, INT32 *out)
+{ (void)iface; if (!out) return E_POINTER; *out = PointerDeviceType_Mouse; return S_OK; }
+static HRESULT WINAPI tapped_args_get_handled(tapped_args_iface *iface, boolean *out)
+{
+	if (!out) return E_POINTER;
+	*out = (boolean)tapped_args_owner(iface)->handled;
+	return S_OK;
+}
+static HRESULT WINAPI tapped_args_put_handled(tapped_args_iface *iface, boolean value)
+{ tapped_args_owner(iface)->handled = !!value; return S_OK; }
+static HRESULT WINAPI tapped_args_get_position(tapped_args_iface *iface, IInspectable *relative_to, point1 *out)
+{
+	(void)relative_to; /* The renderer records untransformed DIP bounds; expose the same window-space point. */
+	if (!out) return E_POINTER;
+	*out = (point1){0};
+	pointer_routed_args *self = tapped_args_owner(iface);
+	__x_ABI_CWindows_CUI_CInput_CIPointerPoint *point = NULL;
+	HRESULT hr = self->core ? self->core->lpVtbl->get_CurrentPoint(self->core, &point) : E_FAIL;
+	if (SUCCEEDED(hr) && point) {
+		hr = __x_ABI_CWindows_CUI_CInput_CIPointerPoint_get_Position(point, out);
+		point->lpVtbl->Release(point);
+	}
+	return hr;
+}
+static const tapped_args_vtbl tapped_args_table = {
+	tapped_args_qi, tapped_args_addref, tapped_args_release, tapped_args_get_iids,
+	tapped_args_get_class, tapped_args_get_trust, tapped_args_get_device_type,
+	tapped_args_get_handled, tapped_args_put_handled, tapped_args_get_position
+};
+
+static HRESULT WINAPI pointer_routed2_qi(pointer_iface *iface, REFIID iid, void **out)
+{ return pointer_routed_query_owner(CONTAINING_RECORD(iface, pointer_routed_args, pointer_routed2), iid, out); }
+static ULONG WINAPI pointer_routed2_addref(pointer_iface *iface)
+{ return pointer_routed_addref_owner(CONTAINING_RECORD(iface, pointer_routed_args, pointer_routed2)); }
+static ULONG WINAPI pointer_routed2_release(pointer_iface *iface)
+{ return pointer_routed_release_owner(CONTAINING_RECORD(iface, pointer_routed_args, pointer_routed2)); }
+static HRESULT WINAPI pointer_routed2_get_iids(pointer_iface *iface, ULONG *count, IID **iids)
+{ (void)iface; return pointer_routed_iids(count, iids); }
+static HRESULT WINAPI pointer_routed2_get_class(pointer_iface *iface, HSTRING *out)
+{ (void)iface; return pointer_routed_class(out); }
+static HRESULT WINAPI pointer_routed2_get_trust(pointer_iface *iface, TrustLevel *out)
+{ (void)iface; return pointer_routed_trust(out); }
+static HRESULT WINAPI pointer_routed2_get_generated(pointer_iface *iface, boolean *out)
+{ if (!out) return E_POINTER; *out = FALSE; return S_OK; }
+static const pointer_routed2_vtbl pointer_routed2_table = {
+	pointer_routed2_qi, pointer_routed2_addref, pointer_routed2_release, pointer_routed2_get_iids,
+	pointer_routed2_get_class, pointer_routed2_get_trust, pointer_routed2_get_generated
+};
+
+__x_ABI_CWindows_CUI_CXaml_CInput_CIPointerRoutedEventArgs *raven_pointer_routed_args_create(pointer_args1 *core,
+	__x_ABI_CWindows_CUI_CXaml_CIUIElement *source)
+{
+	if (!core) return NULL;
+	pointer_routed_args *self = ALLOC(sizeof *self);
+	if (!self) return NULL;
+	self->routed.lpVtbl = &routed_args_table;
+	self->pointer_routed.lpVtbl = &pointer_routed_table;
+	self->tapped.lpVtbl = &tapped_args_table;
+	self->pointer_routed2.lpVtbl = &pointer_routed2_table;
+	self->pointer_token.lpVtbl = &pointer_token_table;
+	self->refs = 1;
+	self->router_invoke_active = FALSE;
+	self->core = core; core->lpVtbl->AddRef(core);
+	self->source = source; if (source) source->lpVtbl->AddRef(source);
+	InterlockedIncrement(&raven_xaml_objects);
+	return (__x_ABI_CWindows_CUI_CXaml_CInput_CIPointerRoutedEventArgs *)&self->pointer_routed;
+}
+
+void raven_pointer_routed_args_begin_invoke(
+	__x_ABI_CWindows_CUI_CXaml_CInput_CIPointerRoutedEventArgs *args)
+{
+	if (!args)
+		return;
+	pointer_routed_args *self = CONTAINING_RECORD((pointer_routed_iface *)args, pointer_routed_args, pointer_routed);
+	InterlockedExchange(&self->router_invoke_active, TRUE);
+	pointer_routed_addref_owner(self);
+	char note[160];
+	wsprintfA(note, "raven-xaml: routed args invoke begin owner=%p refs=%ld\n", self, (long)self->refs);
+	raven_trace_note(note);
+}
+
+void raven_pointer_routed_args_router_release(
+	__x_ABI_CWindows_CUI_CXaml_CInput_CIPointerRoutedEventArgs *args)
+{
+	if (!args)
+		return;
+	pointer_routed_args *self = CONTAINING_RECORD((pointer_routed_iface *)args, pointer_routed_args, pointer_routed);
+	InterlockedExchange(&self->router_invoke_active, FALSE);
+	pointer_routed_release_owner(self);
+}
 
 /* One recorded element rectangle of the latest render pass. The element is held by its IUnknown, the one identity every part
  * of the object answers, and by a reference for as long as the geometry lists it. */
@@ -140,15 +618,58 @@ static boolean hit_visible(const struct input_hit *hit)
 	return visible;
 }
 
-/* The topmost recorded element containing the position: the paint order walked in reverse. */
+/* A Button has element-specific press/release behavior. Prefer it over the later-recorded full-screen
+ * Frame/background rectangles; those containers are painted after their children in the render pass. */
+static boolean hit_has_pointer_behavior(const struct input_hit *hit)
+{
+	__x_ABI_CWindows_CUI_CXaml_CIUIElement *ui = NULL;
+	boolean has_behavior = FALSE;
+	if (SUCCEEDED(hit->element->lpVtbl->QueryInterface(hit->element,
+		&IID__x_ABI_CWindows_CUI_CXaml_CIUIElement, (void **)&ui)) && ui) {
+		has_behavior = ((struct element_ui *)ui)->behavior != NULL;
+		ui->lpVtbl->Release(ui);
+	}
+	return has_behavior;
+}
+
+/* The best actionable hit: pointer behaviors win over containing layout/background elements, then the smallest
+ * containing rectangle wins. The renderer records some parents after their children, so reverse paint order alone
+ * can choose a full-screen Frame over the 180x100 button underneath the pointer. */
 static struct input_hit *hit_test(struct input_root *root, const point1 *position)
 {
+	struct input_hit *best = NULL;
+	UINT32 best_index = UINT32_MAX;
+	double best_area = 0;
+	boolean best_behavior = FALSE;
+	char diagnostic[8192];
+	int used = wsprintfA(diagnostic,
+		"raven-xaml: hitmap point=%ld,%ld count=%u entries:",
+		(LONG)(position->X * 100), (LONG)(position->Y * 100), (unsigned)root->count);
 	for (UINT32 index = root->count; index > 0; --index) {
 		struct input_hit *hit = &root->hits[index - 1];
-		if (hit->element && hit_contains(hit, position) && hit_visible(hit))
-			return hit;
+		boolean contains = hit->element ? hit_contains(hit, position) : FALSE;
+		boolean visible = contains ? hit_visible(hit) : FALSE;
+		boolean behavior = contains && visible ? hit_has_pointer_behavior(hit) : FALSE;
+		if (hit->element) {
+			if (used < (int)sizeof diagnostic - 100)
+				used += wsprintfA(diagnostic + used, " %u:%ld,%ld,%ld,%ld,%u,%u",
+					(unsigned)(index - 1), (LONG)(hit->x * 100), (LONG)(hit->y * 100),
+					(LONG)(hit->width * 100), (LONG)(hit->height * 100),
+					(unsigned)contains, (unsigned)visible);
+		}
+		double area = (double)hit->width * (double)hit->height;
+		if (hit->element && contains && visible && (!best || (behavior && !best_behavior) ||
+			(behavior == best_behavior && (area < best_area || (area == best_area && index - 1 > best_index))))) {
+			best = hit;
+			best_index = index - 1;
+			best_area = area;
+			best_behavior = behavior;
+		}
 	}
-	return NULL;
+	if (used < (int)sizeof diagnostic - 100)
+		wsprintfA(diagnostic + used, " chosen=%u\n", (unsigned)best_index);
+	raven_trace_note(diagnostic);
+	return best;
 }
 
 static int hovered_contains(IUnknown **set, UINT32 count, IUnknown *element)
@@ -208,10 +729,10 @@ static void hover_update(struct input_root *root, const point1 *position, pointe
  * geometry the chain was read from — at any point. The routed args carry no Handled property, so the pass cannot be stopped:
  * a handler's return value or failure ends nothing, the whole chain runs unless the root itself dies mid-pass. */
 static void input_bubble_chain(enum raven_element_pointer kind, IUnknown **chain, UINT32 count, pointer_args1 *args,
-	LONG generation)
+	IInspectable *original_source, LONG generation)
 {
 	for (UINT32 index = 0; index < count; ++index) {
-		raven_xaml_element_bubble((IInspectable *)chain[index], kind, args);
+		raven_xaml_element_bubble((IInspectable *)chain[index], kind, original_source, args);
 		if (input_generation != generation)
 			break; /* the root died mid-pass; the chain references are the walker's own and released there */
 	}
@@ -246,7 +767,7 @@ static void input_bubble_geometry(struct input_root *root, const IUnknown *targe
 		IUnknown_AddRef(hit->element);
 		chain[count++] = hit->element;
 	}
-	input_bubble_chain(kind, chain, count, args, generation);
+	input_bubble_chain(kind, chain, count, args, (IInspectable *)target, generation);
 	for (UINT32 index = 0; index < count; ++index)
 		IUnknown_Release(chain[index]);
 	FREE(chain);
@@ -270,7 +791,7 @@ static void input_bubble_hovered(struct input_root *root, UINT32 pressed_index,
 		IUnknown_AddRef(root->hovered[index - 1]);
 		chain[count++] = root->hovered[index - 1];
 	}
-	input_bubble_chain(kind, chain, count, args, generation);
+	input_bubble_chain(kind, chain, count, args, (IInspectable *)root->hovered[pressed_index], generation);
 	for (UINT32 index = 0; index < count; ++index)
 		IUnknown_Release(chain[index]);
 	FREE(chain);
@@ -280,12 +801,24 @@ static void input_dispatch(struct input_root *root, enum input_event event, poin
 {
 	const LONG generation = input_generation;
 	point1 position = {0, 0};
+	{
+		char note[128];
+		wsprintfA(note, "raven-xaml: input dispatch begin event=%u hits=%u\n", (unsigned)event, root->count);
+		raven_trace_note(note);
+	}
 	if (event != INPUT_CAPTURE_LOST) {
 		IPointerPoint *point = NULL;
-		if (FAILED(IPointerEventArgs_get_CurrentPoint(args, &point)) || !point)
+		if (FAILED(IPointerEventArgs_get_CurrentPoint(args, &point)) || !point) {
+			raven_trace_note("raven-xaml: input current point failed\n");
 			return;
+		}
 		IPointerPoint_get_Position(point, &position);
 		IPointerPoint_Release(point);
+	}
+	{
+		char note[160];
+		wsprintfA(note, "raven-xaml: input dispatch point event=%u at=%.1f,%.1f\n", (unsigned)event, position.X, position.Y);
+		raven_trace_note(note);
 	}
 	switch (event) {
 	case INPUT_ENTERED:
@@ -299,8 +832,15 @@ static void input_dispatch(struct input_root *root, enum input_event event, poin
 		break;
 	case INPUT_PRESSED: {
 		struct input_hit *hit = hit_test(root, &position);
-		if (!hit)
+		if (!hit) {
+			raven_trace_note("raven-xaml: input pressed hit=none\n");
 			break;
+		}
+		{
+			char note[128];
+			wsprintfA(note, "raven-xaml: input pressed hit=%p\n", hit->element);
+			raven_trace_note(note);
+		}
 		IUnknown *target = hit->element;
 		IUnknown_AddRef(target);
 		raven_xaml_element_pointer((IInspectable *)target, RAVEN_ELEMENT_POINTER_PRESSED, args);
@@ -340,8 +880,14 @@ static void input_dispatch(struct input_root *root, enum input_event event, poin
 				if (from_press) {
 					/* The hover set is in paint order, so the members before the pressed element are its chain; the
 					 * element is the root (or no longer hovered) when the index sits at the end of the set. */
-					if (pressed_index < root->hover_count)
+					if (pressed_index < root->hover_count) {
 						input_bubble_hovered(root, pressed_index, RAVEN_ELEMENT_POINTER_RELEASED, args, generation);
+						if (input_generation == generation) {
+							raven_xaml_element_pointer((IInspectable *)target, RAVEN_ELEMENT_TAPPED, args);
+							if (input_generation == generation)
+								input_bubble_hovered(root, pressed_index, RAVEN_ELEMENT_TAPPED, args, generation);
+						}
+					}
 				} else {
 					/* A release without a pressed element routes like a press: the element under the pointer, then
 					 * its containment chain. */
@@ -420,7 +966,13 @@ static HRESULT WINAPI pointer_handler_invoke(__FITypedEventHandler_2_Windows__CU
 {
 	struct input_pointer_handler *handler = (struct input_pointer_handler *)This;
 	(void)window;
+	{
+		char note[128];
+		wsprintfA(note, "raven-xaml: pointer handler begin event=%u\n", (unsigned)handler->event);
+		raven_trace_note(note);
+	}
 	input_dispatch(handler->root, handler->event, args);
+	raven_trace_note("raven-xaml: pointer handler end\n");
 	/* An element handler failing must not fail the CoreWindow's own dispatch; the routing never propagates errors. */
 	return S_OK;
 }
@@ -553,6 +1105,7 @@ void raven_input_begin(__x_ABI_CWindows_CUI_CCore_CICoreWindow *window)
 void raven_input_record(__x_ABI_CWindows_CUI_CCore_CICoreWindow *window, IInspectable *element,
 	float x, float y, float width, float height)
 {
+	static LONG button_record_traces;
 	struct input_root *root;
 	IUnknown *identity;
 	if (!window || !element)
@@ -583,6 +1136,22 @@ void raven_input_record(__x_ABI_CWindows_CUI_CCore_CICoreWindow *window, IInspec
 	root->hits[root->count].y = y;
 	root->hits[root->count].width = width;
 	root->hits[root->count].height = height;
+	{
+		HSTRING class_name = NULL;
+		if (SUCCEEDED(IInspectable_GetRuntimeClassName(element, &class_name)) && class_name) {
+			const WCHAR *name = WindowsGetStringRawBuffer(class_name, NULL);
+			if (name && lstrcmpW(name, L"Windows.UI.Xaml.Controls.Button") == 0 &&
+				InterlockedIncrement(&button_record_traces) <= 8) {
+				char note[192];
+				const boolean behavior = hit_has_pointer_behavior(&root->hits[root->count]);
+				wsprintfA(note, "raven-xaml: Button hit record rect=%ld,%ld,%ld,%ld behavior=%u owner=%08lx%08lx\n",
+					(LONG)(x * 100), (LONG)(y * 100), (LONG)(width * 100), (LONG)(height * 100), (unsigned)behavior,
+					(unsigned long)((uintptr_t)element >> 32), (unsigned long)(uintptr_t)element);
+				raven_trace_note(note);
+			}
+			WindowsDeleteString(class_name);
+		}
+	}
 	++root->count;
 }
 
