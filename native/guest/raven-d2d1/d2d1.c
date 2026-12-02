@@ -4827,19 +4827,31 @@ struct svg_glyph_style {
 static void **svg_document_table, **svg_element_table, **svg_paint_table, **svg_dash_table, **svg_points_table,
 	**svg_path_table, **svg_style_table;
 
-/* Serialize the SVG tree against edits without entering the guest lock APIs. */
+/* Protect SVG edits, serialization, and last-reference destruction without entering guest lock APIs. */
 static volatile LONG svg_tree_lock;
+static volatile LONG svg_tree_lock_owner;
+static volatile LONG svg_tree_lock_depth;
 
 static void svg_lock_tree(void)
 {
+	LONG owner = (LONG)GetCurrentThreadId();
+	if (InterlockedCompareExchange(&svg_tree_lock_owner, 0, 0) == owner) {
+		InterlockedIncrement(&svg_tree_lock_depth);
+		return;
+	}
 	while (InterlockedCompareExchange(&svg_tree_lock, 1, 0))
 		while (__atomic_load_n(&svg_tree_lock, __ATOMIC_RELAXED))
 			;
+	InterlockedExchange(&svg_tree_lock_depth, 1);
+	InterlockedExchange(&svg_tree_lock_owner, owner);
 }
 
 static void svg_unlock_tree(void)
 {
-	__atomic_store_n(&svg_tree_lock, 0, __ATOMIC_RELEASE);
+	if (InterlockedDecrement(&svg_tree_lock_depth) == 0) {
+		InterlockedExchange(&svg_tree_lock_owner, 0);
+		__atomic_store_n(&svg_tree_lock, 0, __ATOMIC_RELEASE);
+	}
 }
 
 static const GUID *const svg_document_iids[] = {&IID_ID2D1Resource, &IID_ID2D1SvgDocument};
@@ -5210,6 +5222,7 @@ static void svg_element_destroy(struct object *base)
 {
 	struct svg_element *self = (struct svg_element *)base;
 	UINT32 i;
+	svg_lock_tree();
 	if (self->document) {
 		struct svg_element **link = &self->document->elements;
 		while (*link && *link != self)
@@ -5232,6 +5245,7 @@ static void svg_element_destroy(struct object *base)
 	FREE(self->attributes);
 	FREE(self->tag);
 	FREE(self->text);
+	svg_unlock_tree();
 }
 
 static void svg_document_destroy(struct object *base)
@@ -5240,6 +5254,7 @@ static void svg_document_destroy(struct object *base)
 	struct svg_element *element;
 	static const char digits[] = "0123456789abcdef";
 	UINT32 index, steps = 0;
+	svg_lock_tree();
 	for (element = self->elements; element; element = element->document_next) {
 		/* The master list spans detached elements as well as the root tree. Log its links
 		 * during teardown: a moved Win2D SVG node can outlive the document that parsed it. */
@@ -5272,6 +5287,7 @@ static void svg_document_destroy(struct object *base)
 	self->elements = NULL;
 	if (self->root)
 		object_Release(&self->root->base);
+	svg_unlock_tree();
 }
 
 /* ---- element construction and the child list ---- */
