@@ -343,6 +343,39 @@ static void trace_action_invoke_failure(async_action *action, dispatched_handler
 	raven_trace_note(line);
 }
 
+static void trace_dispatched_invoke(dispatched_handler *handler, core_dispatcher *dispatcher,
+	struct window *window, DWORD thread)
+{
+	char line[512], *out = line;
+	UINT_PTR target = 0, target_words[4] = {0};
+	SIZE_T target_bytes = 0, words_bytes = 0;
+	if (ReadProcessMemory(GetCurrentProcess(), (const BYTE *)handler + sizeof(void *), &target, sizeof target, &target_bytes) &&
+		target_bytes == sizeof target && target)
+		ReadProcessMemory(GetCurrentProcess(), (const void *)target, target_words, sizeof target_words, &words_bytes);
+	out = trace_text(out, "raven-xaml: dispatched callback invoke handler=");
+	out = trace_hex(out, (uintptr_t)handler);
+	out = trace_text(out, " vtable=");
+	out = trace_hex(out, (uintptr_t)handler->lpVtbl);
+	out = trace_text(out, " target=");
+	out = target_bytes == sizeof target ? trace_hex(out, target) : trace_text(out, "unreadable");
+	out = trace_text(out, " target_words=");
+	if (words_bytes == sizeof target_words) {
+		for (UINT32 i = 0; i < ARRAYSIZE(target_words); ++i) {
+			if (i) *out++ = ',';
+			out = trace_hex(out, target_words[i]);
+		}
+	} else out = trace_text(out, "unreadable");
+	out = trace_text(out, " dispatcher=");
+	out = trace_hex(out, (uintptr_t)dispatcher);
+	out = trace_text(out, " window=");
+	out = trace_hex(out, (uintptr_t)window);
+	out = trace_text(out, " thread=");
+	out = trace_decimal(out, thread);
+	*out++ = '\n';
+	*out = 0;
+	raven_trace_note(line);
+}
+
 static HRESULT WINAPI action_query(async_action *iface, REFIID iid, void **out);
 static ULONG WINAPI action_addref(async_action *iface);
 static ULONG WINAPI action_release(async_action *iface);
@@ -1471,7 +1504,17 @@ static HRESULT WINAPI dispatcher_process_events(core_dispatcher *iface, __x_ABI_
 				}
 				action_finish(node->action, result, FAILED(result) ? Error : Completed);
 			}
-		} else invoked = __x_ABI_CWindows_CUI_CCore_CIDispatchedHandler_Invoke(node->handler);
+			} else {
+				static int trace_gate = -1;
+				static volatile LONG traced_callbacks;
+				if (trace_gate < 0) {
+					char flag[8] = "";
+					trace_gate = GetEnvironmentVariableA("RAVEN_TRACE_XAML_CALLBACKS", flag, sizeof flag) ? 1 : 0;
+				}
+				if (trace_gate && InterlockedIncrement(&traced_callbacks) <= 512)
+					trace_dispatched_invoke(node->handler, iface, window, GetCurrentThreadId());
+				invoked = __x_ABI_CWindows_CUI_CCore_CIDispatchedHandler_Invoke(node->handler);
+			}
 		__x_ABI_CWindows_CUI_CCore_CIDispatchedHandler_Release(node->handler);
 		if (node->action) node->action->lpVtbl->Release(node->action);
 		FREE(node);
