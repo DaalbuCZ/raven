@@ -289,6 +289,10 @@ void register_thread_api(ApiRegistry &registry, KernelContext &context)
 						looked = true;
 						if (threads.block(ready, std::chrono::steady_clock::now()))
 							continue;
+						// A served wait must first fall back to its normal trap before switching guest threads. Yielding
+						// while its shared stub is active can resume a thread after the process has already ended.
+						if (!call.process.serving() && threads.yield())
+							continue;
 					}
 					return wait_timeout;
 				}
