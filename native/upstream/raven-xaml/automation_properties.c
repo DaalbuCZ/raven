@@ -290,7 +290,7 @@ static HRESULT text_set(struct attached *slot, enum attached_text which, uint64_
 	HSTRING copy = NULL;
 	HRESULT result;
 	if (!slot)
-		return E_POINTER;
+		return S_OK;
 	if (value) {
 		result = WindowsDuplicateString((HSTRING)(uintptr_t)value, &copy);
 		if (FAILED(result))

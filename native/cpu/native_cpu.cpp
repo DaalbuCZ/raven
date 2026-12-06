@@ -573,6 +573,9 @@ struct NativeProcess::State {
 	bool debug_print_fault = false;
 	size_t steps_left = 0;
 	std::function<void(uint64_t)> step_sink;
+	uint64_t execute_breakpoint = 0;
+	size_t execute_breakpoint_steps = 0;
+	std::function<void(uint64_t)> execute_breakpoint_sink;
 	// Calls served while the guest runs: the block the guest's stubs fill, the handler, and whether one is being served now.
 	uint64_t *served_block = nullptr;
 	uint64_t thread_teb = 0;
@@ -1479,6 +1482,26 @@ void NativeProcess::watch_write(uint64_t address)
 	poke(7, 1 | (1ULL << 16) | (2ULL << 18));
 }
 
+void NativeProcess::break_on_execute(uint64_t address, size_t count, std::function<void(uint64_t)> sink)
+{
+	state->require_stopped();
+	const pid_t pid = state->child->pid;
+	const auto poke = [&](size_t index, uint64_t value) {
+		const long offset = long(offsetof(struct user, u_debugreg)) + long(index * sizeof(unsigned long));
+		if (ptrace(PTRACE_POKEUSER, pid, reinterpret_cast<void *>(offset), reinterpret_cast<void *>(value)) == -1)
+			throw std::runtime_error("cannot program the debug registers");
+	};
+	poke(7, 0);
+	state->execute_breakpoint = address;
+	state->execute_breakpoint_steps = count;
+	state->execute_breakpoint_sink = std::move(sink);
+	if (!address)
+		return;
+	poke(0, address);
+	// Local slot 0, instruction execution (RW=00), one-byte length (LEN=00).
+	poke(7, 1);
+}
+
 NativeThreadState NativeProcess::save_thread(bool snapshot_registers) const
 {
 	if (!parallel() || state->stopped)
@@ -2044,6 +2067,31 @@ NativeResult NativeProcess::resume(std::chrono::milliseconds timeout)
 		}
 		if (state->seccomp && signal == SIGTRAP && (status >> 16) == PTRACE_EVENT_SECCOMP)
 			signal = SIGTRAP | 0x80;
+		// A diagnostic execute breakpoint is armed by the API dispatcher. Unlike a write watchpoint,
+		// consume it here and optionally single-step from the hit address without surfacing a guest fault.
+		if (signal == SIGTRAP && state->execute_breakpoint) {
+			siginfo_t breakpoint_info{};
+			trace(PTRACE_GETSIGINFO, child.pid, &breakpoint_info);
+			if (breakpoint_info.si_code == TRAP_HWBKPT) {
+				const auto poke_debug = [&](size_t index) {
+					const long offset = long(offsetof(struct user, u_debugreg)) + long(index * sizeof(unsigned long));
+					if (ptrace(PTRACE_POKEUSER, child.pid, reinterpret_cast<void *>(offset), nullptr) == -1)
+						throw std::runtime_error("cannot clear the execution breakpoint");
+				};
+				poke_debug(6);
+				if (registers.rip == state->execute_breakpoint) {
+					poke_debug(7);
+					forget_registers();
+					state->execute_breakpoint = 0;
+					if (state->execute_breakpoint_sink)
+						state->execute_breakpoint_sink(registers.rip);
+					state->steps_left = state->execute_breakpoint_steps;
+					state->step_sink = std::move(state->execute_breakpoint_sink);
+					state->execute_breakpoint_steps = 0;
+					continue;
+				}
+			}
+		}
 		// A served stub that waited too long stops on its own breakpoint: its call is answered and it goes on where it stopped.
 		if (signal == SIGTRAP && served_wait_trap(registers.rip - 1)) {
 			++state->served_waits;

@@ -27,6 +27,7 @@
 #include <windows.h>
 #include <winstring.h>
 #include <activation.h>
+#include <eventtoken.h>
 #include <iphlpapi.h>
 
 #define ALLOC(size) HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (size))
@@ -41,6 +42,14 @@ static const IID iid_inspectable = {0xaf86e2e0, 0xb12d, 0x4c6a, {0x9c, 0x5a, 0xd
 static const IID iid_agile = {0x94ea2b94, 0xe9cc, 0x49e0, {0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}};
 static const IID iid_factory = {0x00000035, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
 static const IID iid_async_info = {0x00000036, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
+static const IID iid_store_context = {0xac98b6be, 0xf4fd, 0x4912, {0xba, 0xbd, 0x50, 0x35, 0xe5, 0xe8, 0xbc, 0xab}};
+static const IID iid_store_context_statics = {0x9c06ee5f, 0x15c0, 0x4e72, {0x93, 0x30, 0xd6, 0x19, 0x1c, 0xeb, 0xd1, 0x9c}};
+static const IID iid_store_app_license = {0xf389f9de, 0x73c0, 0x45ce, {0x9b, 0xab, 0xb2, 0xfe, 0x3e, 0x5e, 0xaf, 0xd3}};
+/* pinterface({9fc2b0bb-e446-44e2-aa61-9cab8f636af2};rc(Windows.Services.Store.StoreAppLicense;{f389f9de-73c0-45ce-9bab-b2fe3e5eafd3})) */
+static const IID iid_store_app_license_operation = {0x3866370b, 0xafc6, 0x5d01, {0x84, 0xc2, 0x45, 0x74, 0x62, 0x8d, 0xe5, 0x39}};
+static const IID iid_store_product_result = {0xb7674f73, 0x3c87, 0x4ee1, {0x82, 0x01, 0xf4, 0x28, 0x35, 0x9b, 0xd3, 0xaf}};
+/* pinterface({9fc2b0bb-e446-44e2-aa61-9cab8f636af2};rc(Windows.Services.Store.StoreProductResult;{b7674f73-3c87-4ee1-8201-f428359bd3af})) */
+static const IID iid_store_product_result_operation = {0x9e61e86b, 0x6afb, 0x50ae, {0xaf, 0xc1, 0xc5, 0x9f, 0x54, 0x51, 0x08, 0xdd}};
 static const IID iid_language = {0xea79a752, 0xf7c2, 0x4265, {0xb1, 0xbd, 0xc4, 0xde, 0xc4, 0xe4, 0xf0, 0x80}};
 static const IID iid_language2 = {0x6a47e5b5, 0xd94d, 0x4886, {0xa4, 0x04, 0xa5, 0xa5, 0xb9, 0xd5, 0xb4, 0x94}};
 static const IID iid_language_factory = {0x9b0252ac, 0x0c27, 0x44f8, {0xb7, 0x92, 0x97, 0x93, 0xfb, 0x66, 0xc6, 0x3e}};
@@ -435,6 +444,178 @@ static HRESULT completed(const struct kind *kind, IUnknown *result, void **out)
 	reference(self->result = result);
 	return S_OK;
 }
+
+/* StoreContext is available on desktop Windows, but this runtime has no Microsoft Store service or retail package license. Expose the
+ * context surface Shapr uses and report an inactive Store license; never synthesize an active license or purchase entitlement. */
+static void store_trace(const char *operation)
+{
+	char enabled[8];
+	if (GetEnvironmentVariableA("RAVEN_TRACE_STORE", enabled, sizeof enabled)) {
+		OutputDebugStringA("raven-twinapi: StoreContext ");
+		OutputDebugStringA(operation);
+		OutputDebugStringA("\n");
+	}
+}
+
+static HRESULT WINAPI store_unavailable1(void *iface, void *argument, void **out)
+{
+	store_trace("unsupported method (1 parameter)");
+	if (!out) return E_POINTER;
+	*out = NULL;
+	return E_NOTIMPL;
+}
+
+static HRESULT WINAPI store_unavailable2(void *iface, void *first, void *second, void **out)
+{
+	store_trace("unsupported method (2 parameters)");
+	if (!out) return E_POINTER;
+	*out = NULL;
+	return E_NOTIMPL;
+}
+
+static HRESULT WINAPI store_unavailable3(void *iface, void *first, void *second, void *third, void **out)
+{
+	store_trace("unsupported method (3 parameters)");
+	if (!out) return E_POINTER;
+	*out = NULL;
+	return E_NOTIMPL;
+}
+
+static HRESULT WINAPI store_user(void *iface, void **out)
+{
+	store_trace("User requested; no Microsoft Store user is available");
+	if (!out) return E_POINTER;
+	*out = NULL;
+	return E_NOTIMPL;
+}
+
+static HRESULT WINAPI store_license_string(void *iface, HSTRING *out)
+{
+	if (!out) return E_POINTER;
+	store_trace("license string property requested");
+	*out = NULL;
+	return S_OK;
+}
+
+static HRESULT WINAPI store_license_false(void *iface, boolean *out)
+{
+	store_trace("license boolean property requested");
+	if (!out) return E_POINTER;
+	*out = FALSE;
+	return S_OK;
+}
+
+static HRESULT WINAPI store_license_zero(void *iface, INT64 *out)
+{
+	store_trace("license time property requested");
+	if (!out) return E_POINTER;
+	*out = 0;
+	return S_OK;
+}
+
+static HRESULT WINAPI store_license_addons(void *iface, void **out)
+{
+	store_trace("AddOnLicenses requested; no Store collection is available");
+	if (!out) return E_POINTER;
+	*out = NULL;
+	return E_NOTIMPL;
+}
+
+TABLE(store_license_table, 0, INSPECTABLE, (const void *)store_license_string, (const void *)store_license_false,
+	(const void *)store_license_false, (const void *)store_license_zero, (const void *)store_license_string, (const void *)store_license_addons,
+	(const void *)store_license_zero, (const void *)store_license_false, (const void *)store_license_string);
+static const struct face_iid store_license_iids[] = {{&iid_store_app_license, 0}, {NULL, 0}};
+static const struct kind store_license_kind = {"StoreAppLicense", L"Windows.Services.Store.StoreAppLicense", store_license_iids, NULL};
+static struct object store_license = {{store_license_table.slots}, &store_license_kind, 1};
+static struct object store_context;
+static const struct face_iid store_license_operation_iids[] = {{&iid_store_app_license_operation, 0}, {&iid_async_info, 1}, {NULL, 0}};
+static const struct kind store_license_operation = {"IAsyncOperation<StoreAppLicense>",
+	L"Windows.Foundation.IAsyncOperation`1<Windows.Services.Store.StoreAppLicense>", store_license_operation_iids, destroy_operation};
+static HRESULT WINAPI store_product_result_get_product(void *iface, void **out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	return S_OK;
+}
+
+static HRESULT WINAPI store_product_result_get_error(void *iface, HRESULT *out)
+{
+	if (!out) return E_POINTER;
+	*out = E_NOTIMPL;
+	return S_OK;
+}
+
+TABLE(store_product_result_table, 0, INSPECTABLE, (const void *)store_product_result_get_product,
+	(const void *)store_product_result_get_error);
+static const struct face_iid store_product_result_iids[] = {{&iid_store_product_result, 0}, {NULL, 0}};
+static const struct kind store_product_result_kind = {"StoreProductResult", L"Windows.Services.Store.StoreProductResult", store_product_result_iids, NULL};
+static struct object store_product_result = {{store_product_result_table.slots}, &store_product_result_kind, 1};
+static const struct face_iid store_product_result_operation_iids[] = {{&iid_store_product_result_operation, 0}, {&iid_async_info, 1}, {NULL, 0}};
+static const struct kind store_product_result_operation = {"IAsyncOperation<StoreProductResult>",
+	L"Windows.Foundation.IAsyncOperation`1<Windows.Services.Store.StoreProductResult>", store_product_result_operation_iids, destroy_operation};
+
+static HRESULT WINAPI store_get_app_license(void *iface, void **out)
+{
+	store_trace("GetAppLicenseAsync returned inactive license");
+	return completed(&store_license_operation, (IUnknown *)face_of(&store_license, 0), out);
+}
+
+static HRESULT WINAPI store_get_current_product(void *iface, void **out)
+{
+	store_trace("GetStoreProductForCurrentAppAsync unavailable");
+	return completed(&store_product_result_operation, (IUnknown *)face_of(&store_product_result, 0), out);
+}
+
+static HRESULT WINAPI store_get_app_updates(void *iface, void **out)
+{
+	store_trace("GetAppAndOptionalStorePackageUpdatesAsync unavailable");
+	if (!out) return E_POINTER;
+	*out = NULL;
+	return E_NOTIMPL;
+}
+
+static HRESULT WINAPI store_get_default(void *iface, void **out)
+{
+	store_trace("GetDefault called");
+	if (!out) return E_POINTER;
+	*out = face_of(&store_context, 0);
+	reference(*out);
+	return S_OK;
+}
+
+static HRESULT WINAPI store_get_for_user(void *iface, void *user, void **out)
+{
+	return store_unavailable1(iface, user, out);
+}
+
+static HRESULT WINAPI store_add_offline_licenses_changed(void *iface, IUnknown *handler, EventRegistrationToken *token)
+{
+	if (!token) return E_POINTER;
+	token->value = 0;
+	return E_NOTIMPL;
+}
+
+static HRESULT WINAPI store_remove_offline_licenses_changed(void *iface, EventRegistrationToken token)
+{
+	return S_OK;
+}
+
+TABLE(store_context_table, 0, INSPECTABLE, (const void *)store_user, (const void *)store_add_offline_licenses_changed,
+	(const void *)store_remove_offline_licenses_changed, (const void *)store_unavailable2, (const void *)store_unavailable2,
+	(const void *)store_get_app_license, (const void *)store_get_current_product, (const void *)store_unavailable2,
+	(const void *)store_unavailable1, (const void *)store_unavailable2, (const void *)store_unavailable1,
+	(const void *)store_unavailable2, (const void *)store_unavailable3, (const void *)store_unavailable1,
+	(const void *)store_unavailable1, (const void *)store_unavailable1, (const void *)store_unavailable2,
+	(const void *)store_get_app_updates, (const void *)store_unavailable1, (const void *)store_unavailable1,
+	(const void *)store_unavailable1);
+static const struct face_iid store_context_iids[] = {{&iid_store_context, 0}, {NULL, 0}};
+static const struct kind store_context_kind = {"StoreContext", L"Windows.Services.Store.StoreContext", store_context_iids, NULL};
+static struct object store_context = {{store_context_table.slots}, &store_context_kind, 1};
+TABLE(store_context_factory_table, 0, FACTORY);
+TABLE(store_context_statics_table, 1, INSPECTABLE, (const void *)store_get_default, (const void *)store_get_for_user);
+static const struct face_iid store_context_factory_iids[] = {{&iid_factory, 0}, {&iid_store_context_statics, 1}, {NULL, 0}};
+static const struct kind store_context_factory_kind = {"StoreContext", L"Windows.Services.Store.StoreContext", store_context_factory_iids, NULL};
+static struct object store_context_factory = {{store_context_factory_table.slots, store_context_statics_table.slots}, &store_context_factory_kind, 1};
 
 /* Read-only collections: IVectorView<T> at place 0 and IIterable<T> at place 1 over objects or strings, and their iterators. A map view
  * with nothing in it is the same collection seen as IMapView<string, IInspectable>. */
@@ -1746,7 +1927,7 @@ static const struct kind api_kind = {"ApiInformation", L"Windows.Foundation.Meta
 static struct object api_information = {{api_factory_table.slots, api_statics_table.slots}, &api_kind, 1};
 
 static struct object *const classes[] = {&language_factory, &retail_info, &shared_mode, &analytics_info, &network_information, &online_id, &ticket_request_factory, &web_core,
-	&core_application, &api_information};
+	&core_application, &api_information, &store_context_factory};
 
 __declspec(dllexport) HRESULT WINAPI DllGetActivationFactory(HSTRING name, IActivationFactory **out)
 {

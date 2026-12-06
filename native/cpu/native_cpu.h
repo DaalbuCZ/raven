@@ -121,6 +121,8 @@ public:
 	uint64_t result_register() const;
 	// Diagnostics: a hardware write watchpoint (eight bytes) that reports as a fault with si_code TRAP_HWBKPT; address zero clears it.
 	void watch_write(uint64_t address);
+	// Diagnostics: stop at one guest instruction address, then single-step a bounded instruction window.
+	void break_on_execute(uint64_t address, size_t count, std::function<void(uint64_t)> sink);
 	// Diagnostics: single-step the next count instructions of the guest, reporting each instruction pointer to the sink.
 	void trace_instructions(size_t count, std::function<void(uint64_t)> sink);
 	// Guest threads share one traced process: the scheduler saves the running thread and loads the next between API calls.

@@ -2666,6 +2666,65 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 					std::cerr << " on thread " << threads_ptr->current_id();
 				std::cerr << '\n';
 			}
+			if (const char *spec = std::getenv("RAVEN_BREAK_EXEC")) {
+				// Diagnosis aid: NAME:OCCURRENCE:MODULE+OFFSET:COUNT arms a one-shot x86 execution breakpoint
+				// after the selected API stop, then single-steps a bounded window from that guest instruction.
+				static std::map<std::string, unsigned> seen;
+				const std::string text(spec);
+				const auto first = text.find(':');
+				const auto second = first == text.npos ? text.npos : text.find(':', first + 1);
+				const auto third = second == text.npos ? text.npos : text.find(':', second + 1);
+				if (third != text.npos && api_name == text.substr(0, first) &&
+					(!trace_program || equal_fold(from_utf8(entry.name), from_utf8(trace_program))) &&
+					++seen[api_name] == std::stoul(text.substr(first + 1, second - first - 1))) {
+					const std::string where = text.substr(second + 1, third - second - 1);
+					const auto plus = where.find('+');
+					if (plus != std::string::npos) {
+						uint64_t base = 0;
+						for (const auto &[name, module] : modules.all())
+							if (equal_fold(from_utf8(name), from_utf8(where.substr(0, plus)))) {
+								base = module->loaded.base();
+								break;
+							}
+						if (base) {
+							const uint64_t address = base + std::stoull(where.substr(plus + 1), nullptr, 16);
+							const size_t count = std::stoul(text.substr(third + 1));
+							std::cerr << "raven: execute breakpoint armed at " << where << " after " << api_name << ':' << seen[api_name]
+								<< " for " << count << " instructions\n";
+							process.break_on_execute(address, count, [&modules, &process, address](uint64_t rip) {
+								const auto registers = process.context().registers;
+								std::cerr << "exec-step";
+								for (const auto &[name, module] : modules.all())
+									if (rip >= module->loaded.base() && rip < module->loaded.base() + module->image.image_size)
+										std::cerr << ' ' << name << '+' << std::hex << rip - module->loaded.base() << std::dec;
+								std::cerr << std::hex << " @ " << rip << " | rax " << registers.rax << " rbx " << registers.rbx
+									<< " rcx " << registers.rcx << " rdx " << registers.rdx << " r8 " << registers.r8
+									<< " r9 " << registers.r9 << " r10 " << registers.r10 << " r11 " << registers.r11
+									<< " rsi " << registers.rsi << " rdi " << registers.rdi << " r12 " << registers.r12
+									<< " r13 " << registers.r13 << " r14 " << registers.r14 << " r15 " << registers.r15
+									<< " rsp " << registers.rsp << std::dec << '\n';
+								if (rip == address && std::getenv("RAVEN_BREAK_EXEC_DUMP")) {
+									for (const auto [name, object] : {std::pair{"rcx", registers.rcx}, std::pair{"r8", registers.r8}}) {
+										try {
+											const auto bytes = process.read_memory(object, 0x40);
+											std::cerr << "raven: execute breakpoint " << name << " object " << std::hex << object << ':';
+											for (size_t offset = 0; offset + sizeof(uint64_t) <= bytes.size(); offset += sizeof(uint64_t)) {
+												uint64_t value = 0;
+												std::memcpy(&value, bytes.data() + offset, sizeof value);
+												std::cerr << " +" << offset << '=' << value;
+											}
+											std::cerr << std::dec << '\n';
+										} catch (const std::exception &) {
+										}
+									}
+								}
+							});
+						} else {
+							std::cerr << "raven: execute breakpoint module not loaded: " << where.substr(0, plus) << '\n';
+						}
+					}
+				}
+			}
 			if (const char *spec = std::getenv("RAVEN_STEP")) {
 				// Diagnosis aid: NAME:OCCURRENCE:COUNT single-steps COUNT instructions after the OCCURRENCE-th return of NAME.
 				static std::map<std::string,int> seen;

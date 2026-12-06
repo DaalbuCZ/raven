@@ -315,6 +315,7 @@ void NativeRegistry::register_runtime_classes()
 		{u"Windows.Foundation.Metadata.ApiInformation", u"raven-xaml.dll"},
 		{u"Windows.Data.Xml.Dom.XmlLoadSettings", u"raven-xaml.dll"},
 		{u"Windows.ApplicationModel.Core.CoreApplication", u"raven-xaml.dll"},
+		{u"Windows.Services.Store.StoreContext", u"raven-twinapi.dll"},
 		{u"Windows.System.DispatcherQueue", u"raven-xaml.dll"},
 		{u"Windows.System.Threading.ThreadPool", u"raven-xaml.dll"},
 		{u"Windows.Web.Http.HttpClient", u"raven-web.dll"},
