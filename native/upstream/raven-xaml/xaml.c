@@ -2395,6 +2395,8 @@ HRESULT raven_codec_query_factory(HSTRING name, IActivationFactory **out);
 HRESULT raven_thread_pool_factory(HSTRING name, IActivationFactory **out);
 /* DeviceInformation lives in device_information.c; the app's setup path asks for the class at the graphics stage. */
 HRESULT raven_xaml_device_information_factory(HSTRING name, IActivationFactory **out);
+/* Windows.Data.Json.JsonObject is used by Shapr's browser-auth handoff to parse its app activation response. */
+HRESULT raven_json_factory(HSTRING name, IActivationFactory **out);
 
 /* Manifest-driven activation: a packaged app's manifest names an Applications/Application@EntryPoint runtime class — the
  * guest application's own XAML Application subclass (e.g. "Shapr3D.App"), derived from the class an app's
@@ -2426,29 +2428,31 @@ __declspec(dllexport) HRESULT WINAPI DllGetActivationFactory(HSTRING name, IActi
 		CompareStringOrdinal(text, (int)length, window_name, -1, FALSE) != CSTR_EQUAL)
 	{
 		/* the real ApiInformation factory answers before the synthesized-attribute family, whose prefix match would take it */
-		HRESULT result = raven_colors_factory(name, out);
+		HRESULT result = raven_json_factory(name, out);
+		if (result == CLASS_E_CLASSNOTAVAILABLE)
+			result = raven_colors_factory(name, out);
 		if (result == CLASS_E_CLASSNOTAVAILABLE)
 			result = raven_color_helper_factory(name, out);
 		if (result == CLASS_E_CLASSNOTAVAILABLE)
 			result = raven_crypto_factory(name, out);
-	if (result == CLASS_E_CLASSNOTAVAILABLE)
-		result = raven_cryptobuffer_factory(name, out);
-	if (result == CLASS_E_CLASSNOTAVAILABLE)
-		result = raven_focus_manager_factory(name, out);
-	if (result == CLASS_E_CLASSNOTAVAILABLE)
-		result = raven_application_view_factory(name, out);
-	if (result == CLASS_E_CLASSNOTAVAILABLE)
-		result = raven_display_information_factory(name, out);
-	if (result == CLASS_E_CLASSNOTAVAILABLE)
-		result = raven_system_support_factory(name, out);
-	if (result == CLASS_E_CLASSNOTAVAILABLE)
-		result = raven_api_information_factory(name, out);
-	if (result == CLASS_E_CLASSNOTAVAILABLE)
-		result = raven_metadata_attribute_factory(name, out);
-	if (result == CLASS_E_CLASSNOTAVAILABLE)
-		result = raven_xaml_xml_dom_factory(name, out);
-	if (result == CLASS_E_CLASSNOTAVAILABLE)
-		result = raven_core_cursor_factory(name, out);
+		if (result == CLASS_E_CLASSNOTAVAILABLE)
+			result = raven_cryptobuffer_factory(name, out);
+		if (result == CLASS_E_CLASSNOTAVAILABLE)
+			result = raven_focus_manager_factory(name, out);
+		if (result == CLASS_E_CLASSNOTAVAILABLE)
+			result = raven_application_view_factory(name, out);
+		if (result == CLASS_E_CLASSNOTAVAILABLE)
+			result = raven_display_information_factory(name, out);
+		if (result == CLASS_E_CLASSNOTAVAILABLE)
+			result = raven_system_support_factory(name, out);
+		if (result == CLASS_E_CLASSNOTAVAILABLE)
+			result = raven_api_information_factory(name, out);
+		if (result == CLASS_E_CLASSNOTAVAILABLE)
+			result = raven_metadata_attribute_factory(name, out);
+		if (result == CLASS_E_CLASSNOTAVAILABLE)
+			result = raven_xaml_xml_dom_factory(name, out);
+		if (result == CLASS_E_CLASSNOTAVAILABLE)
+			result = raven_core_cursor_factory(name, out);
 		if (result == CLASS_E_CLASSNOTAVAILABLE)
 			result = raven_application_factory(name, out);
 		if (result == CLASS_E_CLASSNOTAVAILABLE)
