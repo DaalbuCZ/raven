@@ -292,8 +292,11 @@ static HRESULT WINAPI args_query(IActivatedEventArgs *iface, REFIID iid, void **
 		{ if (((struct launch_args *)iface)->kind != ActivationKind_Launch) return E_NOINTERFACE; *out = &((struct launch_args *)iface)->launch; }
 	else if (IsEqualIID(iid, &prelaunch_iid))
 		{ if (((struct launch_args *)iface)->kind != ActivationKind_Launch) return E_NOINTERFACE; *out = &((struct launch_args *)iface)->prelaunch; }
-	else if (IsEqualIID(iid, &protocol_iid))
-		{ if (((struct launch_args *)iface)->kind != ActivationKind_Protocol) return E_NOINTERFACE; *out = &((struct launch_args *)iface)->protocol; }
+	else if (IsEqualIID(iid, &protocol_iid)) {
+		raven_trace_note("raven-startup: IActivatedEventArgs queried for IProtocolActivatedEventArgs\n");
+		if (((struct launch_args *)iface)->kind != ActivationKind_Protocol) return E_NOINTERFACE;
+		*out = &((struct launch_args *)iface)->protocol;
+	}
 	else if (IsEqualIID(iid, &IID_IWeakReferenceSource))
 		*out = &((struct launch_args *)iface)->weak;
 	else return E_NOINTERFACE;
@@ -340,6 +343,11 @@ static HRESULT WINAPI args_kind(IActivatedEventArgs *iface, ActivationKind *out)
 {
 	if (!out) return E_POINTER;
 	*out = ((struct launch_args *)iface)->kind;
+	{
+		char line[96];
+		wsprintfA(line, "raven-startup: IActivatedEventArgs.get_Kind=%u\n", (unsigned)*out);
+		raven_trace_note(line);
+	}
 	return S_OK;
 }
 static HRESULT WINAPI args_state(IActivatedEventArgs *iface, ApplicationExecutionState *out)
@@ -375,8 +383,7 @@ static HRESULT WINAPI protocol_uri(struct protocol_interface *iface, IInspectabl
 {
 	struct launch_args *self = protocol_owner(iface);
 	if (!out) return E_POINTER;
-	if (GetEnvironmentVariableW(L"RAVEN_URI_TRACE", NULL, 0))
-		raven_trace_note("raven-startup: ProtocolActivatedEventArgs.get_Uri called\n");
+	raven_trace_note("raven-startup: ProtocolActivatedEventArgs.get_Uri called\n");
 	*out = self->uri;
 	if (*out) IInspectable_AddRef(*out);
 	return *out ? S_OK : E_UNEXPECTED;

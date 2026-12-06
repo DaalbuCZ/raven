@@ -96,8 +96,7 @@ static HRESULT WINAPI uri_query(uri_i *iface, REFIID iid, void **out)
 	else if (IsEqualIID(iid, &IID___x_ABI_CWindows_CFoundation_CIStringable)) *out = &self->stringable;
 	else if (IsEqualIID(iid, &IID_IWeakReferenceSource)) *out = &self->weak;
 	else return E_NOINTERFACE;
-	if (IsEqualIID(iid, &IID___x_ABI_CWindows_CFoundation_CIUriRuntimeClass) &&
-		GetEnvironmentVariableW(L"RAVEN_URI_TRACE", NULL, 0))
+	if (IsEqualIID(iid, &IID___x_ABI_CWindows_CFoundation_CIUriRuntimeClass))
 		raven_trace_note("raven-xaml: Uri.QueryInterface(IUriRuntimeClass) succeeded\n");
 	InterlockedIncrement(&self->refs);
 	return S_OK;
@@ -134,13 +133,11 @@ static HRESULT WINAPI uri_raw(uri_i *iface, HSTRING *out)
 {
 	struct uri *self = (void *)iface;
 	if (!out) return E_POINTER;
-	if (GetEnvironmentVariableW(L"RAVEN_URI_TRACE", NULL, 0))
-	{
-		UINT32 length = 0;
-		const WCHAR *text = WindowsGetStringRawBuffer(self->raw, &length);
-		if (length >= 8 && CompareStringOrdinal(text, 8, L"shapr3d:", 8, FALSE) == CSTR_EQUAL)
-			uri_trace(text, length, "uri_raw");
-	}
+	raven_trace_note("raven-xaml: Uri.RawUri getter called\n");
+	UINT32 length = 0;
+	const WCHAR *text = WindowsGetStringRawBuffer(self->raw, &length);
+	if (length >= 8 && CompareStringOrdinal(text, 8, L"shapr3d:", 8, FALSE) == CSTR_EQUAL)
+		uri_trace(text, length, "uri_raw");
 	return WindowsDuplicateString(self->raw, out);
 }
 static HRESULT WINAPI uri_absolute(uri_i *iface, HSTRING *out)
@@ -148,28 +145,26 @@ static HRESULT WINAPI uri_absolute(uri_i *iface, HSTRING *out)
 	struct uri *self = (void *)iface;
 	UINT32 length = 0;
 	const WCHAR *text = WindowsGetStringRawBuffer(self->raw, &length);
+	raven_trace_note("raven-xaml: Uri.AbsoluteUri getter called\n");
 	uri_trace(text, length, "uri_absolute");
 	return uri_raw(iface, out);
 }
 static HRESULT WINAPI uri_scheme(uri_i *iface, HSTRING *out)
 {
 	struct uri *s = (void *)iface;
-	if (GetEnvironmentVariableW(L"RAVEN_URI_TRACE", NULL, 0))
-		raven_trace_note("raven-xaml: Uri.SchemeName getter called\n");
+	raven_trace_note("raven-xaml: Uri.SchemeName getter called\n");
 	return uri_slice(s, 0, s->scheme_end, out);
 }
 static HRESULT WINAPI uri_path(uri_i *iface, HSTRING *out)
 {
 	struct uri *s = (void *)iface;
-	if (GetEnvironmentVariableW(L"RAVEN_URI_TRACE", NULL, 0))
-		raven_trace_note("raven-xaml: Uri.Path getter called\n");
+	raven_trace_note("raven-xaml: Uri.Path getter called\n");
 	return uri_slice(s, s->path_start, s->path_end, out);
 }
 static HRESULT WINAPI uri_query_string(uri_i *iface, HSTRING *out)
 {
 	struct uri *s = (void *)iface;
-	if (GetEnvironmentVariableW(L"RAVEN_URI_TRACE", NULL, 0))
-		raven_trace_note("raven-xaml: Uri.Query getter called\n");
+	raven_trace_note("raven-xaml: Uri.Query getter called\n");
 	return uri_slice(s, s->path_end, s->query_end, out);
 }
 static HRESULT WINAPI uri_fragment(uri_i *iface, HSTRING *out)
@@ -184,8 +179,7 @@ static HRESULT WINAPI uri_notimpl_decoder(uri_i *iface, __x_ABI_CWindows_CFounda
 	HRESULT hr;
 	if (!out) return E_POINTER;
 	*out = NULL;
-	if (GetEnvironmentVariableW(L"RAVEN_URI_TRACE", NULL, 0))
-		raven_trace_note("raven-xaml: Uri.QueryParsed getter called\n");
+	raven_trace_note("raven-xaml: Uri.QueryParsed getter called\n");
 	/* URI.Query includes the leading question mark, while the decoder constructor accepts the query text. */
 	hr = uri_slice(self, self->path_end + (self->path_end < self->query_end), self->query_end, &query);
 	if (FAILED(hr)) return hr;
