@@ -12,8 +12,20 @@ namespace raven {
 
 namespace {
 
-// CRITICAL_SECTION (x64): debug info, lock count, recursion count, owning thread, semaphore, spin count.
-constexpr uint64_t lock_count = 8, recursion_count = 12, owning_thread = 16, spin_count = 32;
+struct CriticalSectionLayout {
+	size_t size;
+	size_t lock_count;
+	size_t recursion_count;
+	size_t owning_thread;
+	size_t spin_count;
+};
+
+CriticalSectionLayout critical_section_layout(ApiCall &call)
+{
+	const size_t pointer_size = call.pointer_width();
+	return {pointer_size == 8 ? 40u : 24u, pointer_size, pointer_size + 4, pointer_size + 8,
+		pointer_size == 8 ? 32u : 20u};
+}
 
 struct Waiter {
 	bool woken = false;
@@ -32,16 +44,18 @@ void register_sync_api(ApiRegistry &registry, KernelContext &context)
 	auto &threads = context.threads;
 	const auto me = [&threads] { return uint64_t(threads.current_id()); };
 	const auto initialize = [](ApiCall &call) {
-		std::vector<uint8_t> bytes(40);
+		const auto layout = critical_section_layout(call);
+		std::vector<uint8_t> bytes(layout.size);
 		const int32_t unlocked = -1;
-		std::memcpy(bytes.data() + lock_count, &unlocked, 4);
+		std::memcpy(bytes.data() + layout.lock_count, &unlocked, 4);
 		call.write(call[0], bytes);
 		call.ret(1);
 	};
 	registry.add("InitializeCriticalSection", 1, initialize);
 	registry.add("InitializeCriticalSectionAndSpinCount", 2, [initialize](ApiCall &call) {
 		initialize(call);
-		call.store<uint64_t>(call[0] + spin_count, call[1] & 0x00ffffff);
+		const auto layout = critical_section_layout(call);
+		call.store_pointer(call[0] + layout.spin_count, call[1] & 0x00ffffff);
 	});
 	registry.add("InitializeCriticalSectionEx", 3, [initialize](ApiCall &call) {
 		if ((call.u32(2) & 0xff000000U) & ~0x1f000000U) {
@@ -49,51 +63,65 @@ void register_sync_api(ApiRegistry &registry, KernelContext &context)
 			return;
 		}
 		initialize(call);
+		const auto layout = critical_section_layout(call);
 		if (call.u32(2) & 0x01000000U)
 			call.store_pointer(call[0], UINT64_MAX);
-		call.store<uint64_t>(call[0] + spin_count, call[1] & 0x00ffffff);
+		call.store_pointer(call[0] + layout.spin_count, call[1] & 0x00ffffff);
 	});
 	registry.add("DeleteCriticalSection", 1, [](ApiCall &call) {
-		call.store<uint64_t>(call[0] + owning_thread, 0);
-		call.store<int32_t>(call[0] + lock_count, -1);
-		call.store<int32_t>(call[0] + recursion_count, 0);
+		const auto layout = critical_section_layout(call);
+		call.store_pointer(call[0] + layout.owning_thread, 0);
+		call.store<int32_t>(call[0] + layout.lock_count, -1);
+		call.store<int32_t>(call[0] + layout.recursion_count, 0);
 	});
-	// A section is free when nothing owns it; an owner nests, anyone else waits for the owner to leave.
+	// Claim an unowned section atomically: a recursive mutex protects shared maps, so
+	// concurrent owners here can corrupt the data even if their recursion counts are sound.
 	const auto take = [me](ApiCall &call) {
-		const auto owner = call.load<uint64_t>(call[0] + owning_thread);
-		const auto recursion = call.load<int32_t>(call[0] + recursion_count);
-		if (recursion > 0 && owner == me()) {
-			call.store<int32_t>(call[0] + recursion_count, recursion + 1);
-			call.store<int32_t>(call[0] + lock_count, call.load<int32_t>(call[0] + lock_count) + 1);
+		const auto layout = critical_section_layout(call);
+		const auto owner_address = call[0] + layout.owning_thread;
+		const auto recursion_address = call[0] + layout.recursion_count;
+		const auto lock_count_address = call[0] + layout.lock_count;
+		const auto owner = call.load_pointer(owner_address);
+		const auto recursion = call.load<int32_t>(recursion_address);
+		if (owner == me() && recursion > 0) {
+			call.store<int32_t>(recursion_address, recursion + 1);
+			call.store<int32_t>(lock_count_address, call.load<int32_t>(lock_count_address) + 1);
 			return true;
 		}
-		if (recursion > 0 && owner)
+		if (owner)
 			return false;
-		call.store<uint64_t>(call[0] + owning_thread, me());
-		call.store<int32_t>(call[0] + recursion_count, 1);
-		call.store<int32_t>(call[0] + lock_count, 0);
+		if (call.process.compare_exchange(owner_address, 0, me(), call.pointer_width()) != 0)
+			return false;
+		call.store<int32_t>(recursion_address, 1);
+		call.store<int32_t>(lock_count_address, 0);
 		return true;
 	};
 	registry.add("EnterCriticalSection", 1, [take, &context, &threads](ApiCall &call) {
 		const uint64_t section = call[0];
+		const auto layout = critical_section_layout(call);
 		while (!take(call)) {
-			threads.block([&context, section] {
-				return context.process.read_memory(section + recursion_count, 4) == std::vector<uint8_t>(4, 0) ||
-					context.process.read_memory(section + owning_thread, 8) == std::vector<uint8_t>(8, 0);
+			threads.block([&context, section, layout] {
+				return context.process.read_memory(section + layout.recursion_count, 4) == std::vector<uint8_t>(4, 0) ||
+					context.process.read_memory(section + layout.owning_thread, layout.size == 40 ? 8 : 4) ==
+						std::vector<uint8_t>(layout.size == 40 ? 8 : 4, 0);
 			}, std::nullopt);
 		}
 	});
 	registry.add("TryEnterCriticalSection", 1, [take](ApiCall &call) { call.ret(take(call)); });
-	registry.add("LeaveCriticalSection", 1, [](ApiCall &call) {
-		const auto recursion = call.load<int32_t>(call[0] + recursion_count);
+	registry.add("LeaveCriticalSection", 1, [me](ApiCall &call) {
+		const auto layout = critical_section_layout(call);
+		const auto recursion_address = call[0] + layout.recursion_count;
+		const auto owner_address = call[0] + layout.owning_thread;
+		const auto lock_count_address = call[0] + layout.lock_count;
+		const auto recursion = call.load<int32_t>(recursion_address);
 		if (recursion <= 0)
 			return;
-		call.store<int32_t>(call[0] + recursion_count, recursion - 1);
+		call.store<int32_t>(recursion_address, recursion - 1);
 		if (recursion == 1) {
-			call.store<uint64_t>(call[0] + owning_thread, 0);
-			call.store<int32_t>(call[0] + lock_count, -1);
+			call.store<int32_t>(lock_count_address, -1);
+			call.process.compare_exchange(owner_address, me(), 0, call.pointer_width());
 		} else {
-			call.store<int32_t>(call[0] + lock_count, call.load<int32_t>(call[0] + lock_count) - 1);
+			call.store<int32_t>(lock_count_address, call.load<int32_t>(lock_count_address) - 1);
 		}
 	});
 
@@ -177,8 +205,9 @@ void register_sync_api(ApiRegistry &registry, KernelContext &context)
 		sleep_on(call, [&] { if (shared) release_shared(sub); else release_exclusive(sub); },
 			[&] { if (shared) acquire_shared(sub); else acquire_exclusive(sub); }, call.u32(2));
 	});
-	registry.add("SleepConditionVariableCS", 3, [sleep_on, take, &threads, &context](ApiCall &call) {
+	registry.add("SleepConditionVariableCS", 3, [sleep_on, take, me, &threads, &context](ApiCall &call) {
 		const uint64_t section = call[1];
+		const auto layout = critical_section_layout(call);
 		if (call.pointer_width() == 4 || context.modules.all().contains("raven-rtl.dll")) {
 			// A 32-bit section is not laid out in guest memory, and a 64-bit one belongs to the guest RTL when it is loaded: leaving and
 			// entering it goes through the program's own calls.
@@ -191,14 +220,16 @@ void register_sync_api(ApiRegistry &registry, KernelContext &context)
 		auto sub = ApiCall(call.process, call.environment, {section});
 		int32_t saved = 0;
 		sleep_on(call, [&] {
-			saved = sub.load<int32_t>(section + recursion_count);
-			sub.store<uint64_t>(section + owning_thread, 0);
-			sub.store<int32_t>(section + recursion_count, 0);
-			sub.store<int32_t>(section + lock_count, -1);
+			saved = sub.load<int32_t>(section + layout.recursion_count);
+			sub.store<int32_t>(section + layout.recursion_count, 0);
+			sub.store<int32_t>(section + layout.lock_count, -1);
+			sub.process.compare_exchange(section + layout.owning_thread, me(), 0, sub.pointer_width());
 		}, [&] {
 			while (!take(sub))
-				threads.block([&context, section] { return context.process.read_memory(section + recursion_count, 4) == std::vector<uint8_t>(4, 0); }, std::nullopt);
-			sub.store<int32_t>(section + recursion_count, saved);
+				threads.block([&context, section, layout] {
+					return context.process.read_memory(section + layout.recursion_count, 4) == std::vector<uint8_t>(4, 0);
+				}, std::nullopt);
+			sub.store<int32_t>(section + layout.recursion_count, saved);
 		}, call.u32(2));
 	});
 	const auto wake = [variables](ApiCall &call, bool all) {

@@ -6935,7 +6935,7 @@ static HRESULT STDMETHODCALLTYPE svg_document_Serialize(void *iface, IStream *st
 	static const char declaration[] = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n";
 	HRESULT result;
 	svg_trace("ID2D1SvgDocument", "Serialize");
-	if (!stream)
+	if (!stream || !stream->lpVtbl || !stream->lpVtbl->Write)
 		return E_POINTER;
 	svg_lock_tree();
 	if (element && element->document != self) {
@@ -7019,7 +7019,7 @@ static HRESULT STDMETHODCALLTYPE svg_document_Deserialize(void *iface, IStream *
 	if (!subtree)
 		return E_POINTER;
 	*subtree = NULL;
-	if (!stream)
+	if (!stream || !stream->lpVtbl || !stream->lpVtbl->Read)
 		return E_POINTER;
 	if (FAILED(result = svg_read_stream(stream, &xml, &count)))
 		return result;

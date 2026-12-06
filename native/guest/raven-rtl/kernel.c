@@ -192,33 +192,37 @@ VOID WINAPI RavenDeleteCriticalSection(PRTL_CRITICAL_SECTION section)
 	section->OwningThread = NULL;
 }
 
-/* Entering takes LockCount from -1 to 0 with one exchange; a section that is held is waited for on that word, which the runtime's
-   scheduler looks at again on every round. Leaving puts -1 back and hands the section to nobody, so a thread that releases it and asks
-   again gets it back at once, as Windows has done since Vista: handing it to the next waiter would make the threads that share one
-   processor here take turns through the scheduler on every entry. */
+/* OwningThread is the lock word: claiming it atomically keeps concurrent native guest threads out of a recursive critical section's
+   protected data. LockCount mirrors the recursion depth for callers that inspect the structure. */
 VOID WINAPI RavenEnterCriticalSection(PRTL_CRITICAL_SECTION section)
 {
 	HANDLE self = TEB_THREAD_ID;
-	LONG held;
-	if (section->OwningThread == self) {
-		section->RecursionCount++;
-		return;
+	for (;;) {
+		HANDLE owner = InterlockedCompareExchangePointer((PVOID volatile *)&section->OwningThread, self, NULL);
+		if (!owner) {
+			section->LockCount = 0;
+			section->RecursionCount = 1;
+			return;
+		}
+		if (owner == self) {
+			section->RecursionCount++;
+			section->LockCount++;
+			return;
+		}
+		RtlWaitOnAddress(&section->OwningThread, &owner, sizeof(owner), NULL);
 	}
-	while (InterlockedCompareExchange(&section->LockCount, 0, -1) != -1) {
-		held = section->LockCount;
-		if (held != -1)
-			RtlWaitOnAddress(&section->LockCount, &held, sizeof(held), NULL);
-	}
-	section->OwningThread = self;
-	section->RecursionCount = 1;
 }
 
 VOID WINAPI RavenLeaveCriticalSection(PRTL_CRITICAL_SECTION section)
 {
-	if (--section->RecursionCount)
+	if (section->RecursionCount <= 0 || section->OwningThread != TEB_THREAD_ID)
 		return;
-	section->OwningThread = NULL;
-	InterlockedExchange(&section->LockCount, -1);
+	if (--section->RecursionCount) {
+		section->LockCount--;
+		return;
+	}
+	section->LockCount = -1;
+	InterlockedExchangePointer((PVOID volatile *)&section->OwningThread, NULL);
 }
 
 /* ntdll's forms of the same, which programs that call ntdll directly (Zig's standard library) use; they answer an NTSTATUS. */
@@ -266,13 +270,15 @@ NTSTATUS NTAPI RavenRtlDeleteCriticalSection(PRTL_CRITICAL_SECTION section)
 BOOL WINAPI RavenTryEnterCriticalSection(PRTL_CRITICAL_SECTION section)
 {
 	HANDLE self = TEB_THREAD_ID;
-	if (section->OwningThread == self) {
+	HANDLE owner = InterlockedCompareExchangePointer((PVOID volatile *)&section->OwningThread, self, NULL);
+	if (owner == self) {
 		section->RecursionCount++;
+		section->LockCount++;
 		return TRUE;
 	}
-	if (InterlockedCompareExchange(&section->LockCount, 0, -1) != -1)
+	if (owner)
 		return FALSE;
-	section->OwningThread = self;
+	section->LockCount = 0;
 	section->RecursionCount = 1;
 	return TRUE;
 }

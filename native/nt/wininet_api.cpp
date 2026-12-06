@@ -45,6 +45,14 @@ bool tracing()
 	return value;
 }
 
+// Request metadata without paths, headers or bodies. This is useful for tracing authenticated
+// application flows where the URL path may itself contain a short-lived credential.
+bool tracing_safe()
+{
+	static const bool value = std::getenv("RAVEN_TRACE_WININET_SAFE");
+	return value;
+}
+
 std::string lower(std::string text)
 {
 	for (auto &character : text) character = char(std::tolower(static_cast<unsigned char>(character)));
@@ -593,6 +601,9 @@ void register_wininet_api(ApiRegistry &registry, KernelContext &context)
 			const uint32_t security = request.security;
 			auto *raw = exchange.get();
 			const uint32_t error = offload([raw, host, port, secure, security, head, body] { return raw->request(host, port, secure, security, head + body); });
+			if (tracing_safe())
+				std::fprintf(stderr, "raven: wininet-safe %s %s://%s:%u -> %u (error %u)\n", request.verb.c_str(),
+					secure ? "https" : "http", host.c_str(), unsigned(port), raw->status, error);
 			if (tracing())
 				std::fprintf(stderr, "raven: wininet %s %s://%s:%u%s -> %u (error %u)\n", request.verb.c_str(), secure ? "https" : "http",
 					host.c_str(), unsigned(port), request.path.c_str(), raw->status, error);
