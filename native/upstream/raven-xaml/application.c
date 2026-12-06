@@ -375,6 +375,8 @@ static HRESULT WINAPI protocol_uri(struct protocol_interface *iface, IInspectabl
 {
 	struct launch_args *self = protocol_owner(iface);
 	if (!out) return E_POINTER;
+	if (GetEnvironmentVariableW(L"RAVEN_URI_TRACE", NULL, 0))
+		raven_trace_note("raven-startup: ProtocolActivatedEventArgs.get_Uri called\n");
 	*out = self->uri;
 	if (*out) IInspectable_AddRef(*out);
 	return *out ? S_OK : E_UNEXPECTED;

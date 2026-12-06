@@ -5205,16 +5205,16 @@ static void svg_attribute_note_element(IUnknown *unknown, struct svg_element *el
 
 static void svg_attribute_clear(struct svg_attribute *attribute, struct svg_element *element)
 {
+	IUnknown *value = InterlockedExchangePointer((PVOID volatile *)&attribute->value, NULL);
 	FREE(attribute->string);
 	attribute->string = NULL;
 	FREE(attribute->pod);
 	attribute->pod = NULL;
 	attribute->pod_bytes = 0;
-	if (attribute->value) {
-		svg_trace_object("ID2D1SvgAttribute", "clearing value", attribute->value, 0);
-		svg_attribute_note_element(attribute->value, NULL, element);
-		object_Release(attribute->value);
-		attribute->value = NULL;
+	if (value) {
+		svg_trace_object("ID2D1SvgAttribute", "clearing value", value, 0);
+		svg_attribute_note_element(value, NULL, element);
+		object_Release(value);
 	}
 }
 
@@ -5232,6 +5232,8 @@ static void svg_element_destroy(struct object *base)
 	}
 	for (i = 0; i < self->child_count; ++i) {
 		struct svg_element *child = self->children[i];
+		if (!child)
+			continue;
 		/* A child may outlive its parent through a caller-held COM reference. */
 		if (child->parent == self)
 			child->parent = NULL;
