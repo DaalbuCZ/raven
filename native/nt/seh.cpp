@@ -277,12 +277,16 @@ public:
 			uint64_t rsp = 0;
 			std::memcpy(&rsp, origin.data() + 0x98, 8);
 			describe_record(record, rsp);
-			// The integer registers of the context, in its own order: Rax to Rdi and R8 to R15, without Rsp.
+			// Keep the exception context readable without dumping user buffers or pointed-to memory.
 			if (le32(record, 0) == 0xc0000005U) {
+				static constexpr std::pair<const char *, size_t> registers[] = {
+					{"rax", 0x78}, {"rcx", 0x80}, {"rdx", 0x88}, {"rbx", 0x90}, {"rbp", 0xa0},
+					{"rsi", 0xa8}, {"rdi", 0xb0}, {"r8", 0xb8}, {"r9", 0xc0}, {"r10", 0xc8},
+					{"r11", 0xd0}, {"r12", 0xd8}, {"r13", 0xe0}, {"r14", 0xe8}, {"r15", 0xf0}
+				};
 				std::fprintf(stderr, "raven:   registers");
-				for (size_t offset = 0x78; offset <= 0xf0; offset += 8)
-					if (offset != 0x98)
-						std::fprintf(stderr, " %llx", (unsigned long long)load64(origin, offset));
+				for (const auto &[name, offset] : registers)
+					std::fprintf(stderr, " %s=%llx", name, (unsigned long long)load64(origin, offset));
 				std::fprintf(stderr, "\n");
 				if (std::getenv("RAVEN_TRACE_EXCEPTION_MEMORY")) {
 					// Optional native-fault aid: preserve the few object/table words around the faulting
@@ -931,6 +935,138 @@ void register_exception_api(ApiRegistry &registry, KernelContext &context, Nativ
 		case SIGILL: status = 0xc000001dU; break;
 		case SIGTRAP: status = 0x80000003U; break;
 		default: break;
+		}
+		if (std::getenv("RAVEN_TRACE_NATIVE_UNWIND") && fault.signal == SIGSEGV) {
+			ContextBytes walk = origin;
+			for (size_t frame = 0; frame < 12; ++frame) {
+				const uint64_t address = context_rip(walk);
+				const auto *owner = unwinder.module_at(address);
+				if (!owner) break;
+				std::fprintf(stderr, "raven: native unwind #%zu %s+%llx\n", frame, owner->name.c_str(),
+					static_cast<unsigned long long>(address - owner->loaded.base()));
+				try {
+					if (const auto function = unwinder.lookup(address))
+						unwinder.unwind(0, address, *function, walk);
+					else
+						unwinder.unwind_leaf(walk);
+				} catch (const std::exception &) {
+					break;
+				}
+			}
+		}
+		if (std::getenv("RAVEN_TRACE_SHAPR_ASYNC_FAULT")) {
+			const auto *module = unwinder.module_at(rip);
+			if (module && rip - module->loaded.base() == 0x2801d68) {
+				const uint64_t rcx = load64(origin, 0x80), rsi = load64(origin, 0xa8);
+				std::fprintf(stderr, "raven: Shapr async fault rcx=%llx rsi=%llx fault=%llx",
+					static_cast<unsigned long long>(rcx), static_cast<unsigned long long>(rsi),
+					static_cast<unsigned long long>(fault.fault_address));
+				try {
+					const auto read_pointer = [&context](uint64_t address) {
+						const auto bytes = context.process.read_memory(address, sizeof(uint64_t));
+						uint64_t value = 0;
+						std::memcpy(&value, bytes.data(), sizeof value);
+						return value;
+					};
+					const uint64_t field = read_pointer(rsi + 0x130);
+					std::fprintf(stderr, " field130=%llx", static_cast<unsigned long long>(field));
+					const uint64_t vtable = read_pointer(field);
+					const uint64_t target = read_pointer(vtable + 0x50);
+					const auto *owner = unwinder.module_at(target);
+					std::fprintf(stderr, " vtable=%llx slot10=%llx",
+						static_cast<unsigned long long>(vtable), static_cast<unsigned long long>(target));
+					if (owner)
+						std::fprintf(stderr, " (%s+%llx)", owner->name.c_str(),
+							static_cast<unsigned long long>(target - owner->loaded.base()));
+				} catch (const std::exception &) {
+					std::fprintf(stderr, " interface=unreadable");
+				}
+				std::fprintf(stderr, "\n");
+			} else if (module && rip - module->loaded.base() == 0xe9e2c) {
+				const uint64_t rdi = load64(origin, 0xb0);
+				const uint64_t rsp = context_rsp(origin);
+				uint64_t compare_this = 0;
+				try {
+					const auto bytes = context.process.read_memory(rsp + 0x60, sizeof compare_this);
+					std::memcpy(&compare_this, bytes.data(), sizeof compare_this);
+				} catch (const std::exception &) {
+				}
+				std::fprintf(stderr, "raven: Shapr compare fault rbx=%llx rdi=%llx",
+					static_cast<unsigned long long>(load64(origin, 0x90)), static_cast<unsigned long long>(rdi));
+				std::fprintf(stderr, " compare_this=%llx", static_cast<unsigned long long>(compare_this));
+				if (compare_this) {
+					try {
+						const auto bytes = context.process.read_memory(compare_this, 0x18);
+						uint64_t header = 0, field8 = 0, nested = 0;
+						std::memcpy(&header, bytes.data(), sizeof header);
+						std::memcpy(&field8, bytes.data() + 8, sizeof field8);
+						std::memcpy(&nested, bytes.data() + 0x10, sizeof nested);
+						std::fprintf(stderr, " fields=%s,%s,%s", header ? "nonzero" : "null",
+							field8 ? "nonzero" : "null", nested ? "nonzero" : "null");
+						if (const auto *owner = unwinder.module_at(header))
+							std::fprintf(stderr, " header_owner=%s+%llx", owner->name.c_str(),
+								static_cast<unsigned long long>(header - owner->loaded.base()));
+					} catch (const std::exception &) {
+						std::fprintf(stderr, " compare_this_fields=unreadable");
+					}
+				}
+				(void)rdi;
+				try {
+					uint64_t caller = 0;
+					const auto bytes = context.process.read_memory(rsp + 0x58, sizeof caller);
+					std::memcpy(&caller, bytes.data(), sizeof caller);
+					std::fprintf(stderr, " caller=%llx", static_cast<unsigned long long>(caller));
+					if (const auto *owner = unwinder.module_at(caller))
+						std::fprintf(stderr, " (%s+%llx)", owner->name.c_str(),
+							static_cast<unsigned long long>(caller - owner->loaded.base()));
+				} catch (const std::exception &) {
+					std::fprintf(stderr, " caller=unreadable");
+				}
+				std::fprintf(stderr, "\n");
+			} else if (module && rip - module->loaded.base() == 0xcb7a7) {
+				const uint64_t object = load64(origin, 0x80);
+				const uint64_t vtable = load64(origin, 0x78);
+				const uint64_t rsp = context_rsp(origin);
+				std::fprintf(stderr, "raven: Shapr COM release fault object=%llx vtable=%llx",
+					static_cast<unsigned long long>(object), static_cast<unsigned long long>(vtable));
+				if (const auto *owner = unwinder.module_at(vtable))
+					std::fprintf(stderr, " (%s+%llx)", owner->name.c_str(),
+						static_cast<unsigned long long>(vtable - owner->loaded.base()));
+				try {
+					const auto bytes = context.process.read_memory(vtable, 3 * sizeof(uint64_t));
+					uint64_t slot0 = 0, slot1 = 0, slot2 = 0;
+					std::memcpy(&slot0, bytes.data(), sizeof slot0);
+					std::memcpy(&slot1, bytes.data() + sizeof slot0, sizeof slot1);
+					std::memcpy(&slot2, bytes.data() + 2 * sizeof slot0, sizeof slot2);
+					std::fprintf(stderr, " slots=%llx,%llx,%llx",
+						static_cast<unsigned long long>(slot0), static_cast<unsigned long long>(slot1),
+						static_cast<unsigned long long>(slot2));
+				} catch (const std::exception &) {
+					std::fprintf(stderr, " slots=unreadable");
+				}
+				try {
+					uint64_t caller = 0;
+					const auto bytes = context.process.read_memory(rsp, sizeof caller);
+					std::memcpy(&caller, bytes.data(), sizeof caller);
+					std::fprintf(stderr, " caller=%llx", static_cast<unsigned long long>(caller));
+					if (const auto *owner = unwinder.module_at(caller))
+						std::fprintf(stderr, " (%s+%llx)", owner->name.c_str(),
+							static_cast<unsigned long long>(caller - owner->loaded.base()));
+				} catch (const std::exception &) {
+					std::fprintf(stderr, " caller=unreadable");
+				}
+				std::fprintf(stderr, "\n");
+			}
+		}
+		if (std::getenv("RAVEN_SHAPR_COMPARE_NULL_AS_ZERO") && fault.signal == SIGSEGV && fault.fault_address == 0x28) {
+			const auto *module = unwinder.module_at(rip);
+			if (module && module->name == "shapr.native.dll" &&
+				rip - module->loaded.base() == 0xe9e2c && context_register(origin, 3) == 0x28) {
+				std::fprintf(stderr, "raven: Shapr compare compatibility: null nested value treated as zero\n");
+				set_context_register(origin, 0, 0);
+				set_context_rip(origin, rip + 2); // skip the faulting mov eax,[rbx]
+				exceptions->redirect_to(origin, context.process.callback_depth());
+			}
 		}
 		auto record = exceptions->new_record(status, 0, rip, parameters);
 		// As KiUserExceptionDispatcher finds them: the CONTEXT on a 16-byte boundary below the faulting stack pointer and the record above

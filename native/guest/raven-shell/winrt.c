@@ -15,6 +15,7 @@
 #include <roapi.h>
 #include <winstring.h>
 #include <activation.h>
+#include "windows_storage_pickers.h"
 
 typedef HRESULT (WINAPI *factory_function)(HSTRING, IActivationFactory **);
 typedef HRESULT (WINAPI *package_server_function)(HSTRING, HSTRING *);
@@ -30,6 +31,207 @@ static const IID shapr_account_statics_iid = {0x1497b0cc, 0x4b28, 0x5e1d, {0xad,
 static const IID shapr_iid_inspectable = {0xaf86e2e0, 0xb12d, 0x4c6a, {0x9c, 0x5a, 0xd7, 0xaa, 0x65, 0x10, 0x1e, 0x90}};
 static const WCHAR shapr_account_manager_name[] = L"Shapr.Account.MTAccountManager";
 static volatile PVOID shapr_account_manager;
+
+static const WCHAR file_save_picker_name[] = L"Windows.Storage.Pickers.FileSavePicker";
+const IID IID__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker = {
+	0x3286ffcb, 0x617f, 0x4cc5, {0xaf, 0x6a, 0xb3, 0xfd, 0xf2, 0x9a, 0xd1, 0x45}
+};
+
+struct file_save_picker {
+	__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker iface;
+	LONG refs;
+	HSTRING settings_identifier;
+	HSTRING commit_button_text;
+	HSTRING default_extension;
+	HSTRING suggested_file_name;
+	IUnknown *suggested_save_file;
+	UINT32 suggested_start_location;
+};
+
+static HRESULT WINAPI picker_query(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *, REFIID, void **);
+static ULONG WINAPI picker_addref(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *);
+static ULONG WINAPI picker_release(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *);
+static HRESULT WINAPI picker_iids(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *, ULONG *, IID **);
+static HRESULT WINAPI picker_name(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *, HSTRING *);
+static HRESULT WINAPI picker_trust(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *, TrustLevel *);
+static HRESULT WINAPI picker_get_settings(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *, uint64_t);
+static HRESULT WINAPI picker_put_settings(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *, uint64_t);
+static HRESULT WINAPI picker_get_location(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *, uint64_t);
+static HRESULT WINAPI picker_put_location(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *, uint64_t);
+static HRESULT WINAPI picker_get_commit(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *, uint64_t);
+static HRESULT WINAPI picker_put_commit(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *, uint64_t);
+static HRESULT WINAPI picker_get_file_types(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *, uint64_t);
+static HRESULT WINAPI picker_get_extension(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *, uint64_t);
+static HRESULT WINAPI picker_put_extension(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *, uint64_t);
+static HRESULT WINAPI picker_get_save_file(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *, uint64_t);
+static HRESULT WINAPI picker_put_save_file(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *, uint64_t);
+static HRESULT WINAPI picker_get_file_name(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *, uint64_t);
+static HRESULT WINAPI picker_put_file_name(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *, uint64_t);
+static HRESULT WINAPI picker_pick_save_file(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *, uint64_t);
+
+static const __x_ABI_CWindows_CStorage_CPickers_CIFileSavePickerVtbl file_save_picker_vtable = {
+	picker_query, picker_addref, picker_release, picker_iids, picker_name, picker_trust,
+	picker_get_settings, picker_put_settings, picker_get_location, picker_put_location,
+	picker_get_commit, picker_put_commit, picker_get_file_types, picker_get_extension,
+	picker_put_extension, picker_get_save_file, picker_put_save_file, picker_get_file_name,
+	picker_put_file_name, picker_pick_save_file
+};
+
+static HRESULT WINAPI picker_factory_query(IActivationFactory *, REFIID, void **);
+static ULONG WINAPI picker_factory_addref(IActivationFactory *);
+static ULONG WINAPI picker_factory_release(IActivationFactory *);
+static HRESULT WINAPI picker_factory_iids(IActivationFactory *, ULONG *, IID **);
+static HRESULT WINAPI picker_factory_name(IActivationFactory *, HSTRING *);
+static HRESULT WINAPI picker_factory_trust(IActivationFactory *, TrustLevel *);
+static HRESULT WINAPI picker_factory_activate(IActivationFactory *, IInspectable **);
+static IActivationFactory file_save_picker_factory = { &(const IActivationFactoryVtbl){
+	picker_factory_query, picker_factory_addref, picker_factory_release, picker_factory_iids,
+	picker_factory_name, picker_factory_trust, picker_factory_activate
+} };
+
+static struct file_save_picker *picker_owner(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *iface)
+{
+	return (struct file_save_picker *)iface;
+}
+
+static HRESULT picker_copy_string(HSTRING *destination, HSTRING source)
+{
+	HSTRING copy = NULL;
+	HRESULT result = source ? WindowsDuplicateString(source, &copy) : S_OK;
+	if (FAILED(result)) return result;
+	if (*destination) WindowsDeleteString(*destination);
+	*destination = copy;
+	return S_OK;
+}
+
+static HRESULT WINAPI picker_query(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *iface, REFIID iid, void **out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &shapr_iid_inspectable) ||
+		IsEqualIID(iid, &IID__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker)) {
+		*out = iface;
+		picker_addref(iface);
+		return S_OK;
+	}
+	return E_NOINTERFACE;
+}
+
+static ULONG WINAPI picker_addref(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *iface)
+{
+	return (ULONG)InterlockedIncrement(&picker_owner(iface)->refs);
+}
+
+static ULONG WINAPI picker_release(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *iface)
+{
+	struct file_save_picker *self = picker_owner(iface);
+	LONG refs = InterlockedDecrement(&self->refs);
+	if (!refs) {
+		if (self->settings_identifier) WindowsDeleteString(self->settings_identifier);
+		if (self->commit_button_text) WindowsDeleteString(self->commit_button_text);
+		if (self->default_extension) WindowsDeleteString(self->default_extension);
+		if (self->suggested_file_name) WindowsDeleteString(self->suggested_file_name);
+		if (self->suggested_save_file) IUnknown_Release(self->suggested_save_file);
+		HeapFree(GetProcessHeap(), 0, self);
+	}
+	return (ULONG)refs;
+}
+
+static HRESULT WINAPI picker_iids(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *iface, ULONG *count, IID **iids)
+{
+	(void)iface;
+	if (!count || !iids) return E_POINTER;
+	*iids = CoTaskMemAlloc(sizeof **iids);
+	if (!*iids) { *count = 0; return E_OUTOFMEMORY; }
+	**iids = IID__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker;
+	*count = 1;
+	return S_OK;
+}
+
+static HRESULT WINAPI picker_name(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *iface, HSTRING *name)
+{
+	(void)iface;
+	if (!name) return E_POINTER;
+	return WindowsCreateString(file_save_picker_name, ARRAYSIZE(file_save_picker_name) - 1, name);
+}
+
+static HRESULT WINAPI picker_trust(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *iface, TrustLevel *level)
+{
+	(void)iface;
+	if (!level) return E_POINTER;
+	*level = FullTrust;
+	return S_OK;
+}
+
+static HRESULT picker_get_string(HSTRING value, uint64_t out)
+{
+	if (!out) return E_POINTER;
+	*(HSTRING *)(uintptr_t)out = NULL;
+	return value ? WindowsDuplicateString(value, (HSTRING *)(uintptr_t)out) : S_OK;
+}
+
+static HRESULT WINAPI picker_get_settings(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *iface, uint64_t out)
+{ return picker_get_string(picker_owner(iface)->settings_identifier, out); }
+static HRESULT WINAPI picker_put_settings(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *iface, uint64_t value)
+{ return picker_copy_string(&picker_owner(iface)->settings_identifier, (HSTRING)(uintptr_t)value); }
+static HRESULT WINAPI picker_get_location(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *iface, uint64_t out)
+{ if (!out) return E_POINTER; *(UINT32 *)(uintptr_t)out = picker_owner(iface)->suggested_start_location; return S_OK; }
+static HRESULT WINAPI picker_put_location(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *iface, uint64_t value)
+{ picker_owner(iface)->suggested_start_location = (UINT32)value; return S_OK; }
+static HRESULT WINAPI picker_get_commit(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *iface, uint64_t out)
+{ return picker_get_string(picker_owner(iface)->commit_button_text, out); }
+static HRESULT WINAPI picker_put_commit(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *iface, uint64_t value)
+{ return picker_copy_string(&picker_owner(iface)->commit_button_text, (HSTRING)(uintptr_t)value); }
+static HRESULT WINAPI picker_get_file_types(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *iface, uint64_t out)
+{ (void)iface; if (!out) return E_POINTER; *(void **)(uintptr_t)out = NULL; return E_NOTIMPL; }
+static HRESULT WINAPI picker_get_extension(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *iface, uint64_t out)
+{ return picker_get_string(picker_owner(iface)->default_extension, out); }
+static HRESULT WINAPI picker_put_extension(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *iface, uint64_t value)
+{ return picker_copy_string(&picker_owner(iface)->default_extension, (HSTRING)(uintptr_t)value); }
+static HRESULT WINAPI picker_get_save_file(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *iface, uint64_t out)
+{ if (!out) return E_POINTER; *(IUnknown **)(uintptr_t)out = picker_owner(iface)->suggested_save_file; if (picker_owner(iface)->suggested_save_file) IUnknown_AddRef(picker_owner(iface)->suggested_save_file); return S_OK; }
+static HRESULT WINAPI picker_put_save_file(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *iface, uint64_t value)
+{ struct file_save_picker *self = picker_owner(iface); IUnknown *file = (IUnknown *)(uintptr_t)value; if (file) IUnknown_AddRef(file); if (self->suggested_save_file) IUnknown_Release(self->suggested_save_file); self->suggested_save_file = file; return S_OK; }
+static HRESULT WINAPI picker_get_file_name(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *iface, uint64_t out)
+{ return picker_get_string(picker_owner(iface)->suggested_file_name, out); }
+static HRESULT WINAPI picker_put_file_name(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *iface, uint64_t value)
+{ return picker_copy_string(&picker_owner(iface)->suggested_file_name, (HSTRING)(uintptr_t)value); }
+static HRESULT WINAPI picker_pick_save_file(__x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker *iface, uint64_t out)
+{ (void)iface; if (!out) return E_POINTER; *(void **)(uintptr_t)out = NULL; return E_NOTIMPL; }
+
+static HRESULT WINAPI picker_factory_query(IActivationFactory *iface, REFIID iid, void **out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &shapr_iid_inspectable) || IsEqualIID(iid, &activation_factory)) {
+		*out = iface;
+		IActivationFactory_AddRef(iface);
+		return S_OK;
+	}
+	return E_NOINTERFACE;
+}
+static ULONG WINAPI picker_factory_addref(IActivationFactory *iface) { (void)iface; return 2; }
+static ULONG WINAPI picker_factory_release(IActivationFactory *iface) { (void)iface; return 1; }
+static HRESULT WINAPI picker_factory_iids(IActivationFactory *iface, ULONG *count, IID **iids)
+{ (void)iface; if (!count || !iids) return E_POINTER; *iids = CoTaskMemAlloc(sizeof **iids); if (!*iids) { *count = 0; return E_OUTOFMEMORY; } **iids = activation_factory; *count = 1; return S_OK; }
+static HRESULT WINAPI picker_factory_name(IActivationFactory *iface, HSTRING *name)
+{ (void)iface; if (!name) return E_POINTER; return WindowsCreateString(file_save_picker_name, ARRAYSIZE(file_save_picker_name) - 1, name); }
+static HRESULT WINAPI picker_factory_trust(IActivationFactory *iface, TrustLevel *level)
+{ (void)iface; if (!level) return E_POINTER; *level = FullTrust; return S_OK; }
+static HRESULT WINAPI picker_factory_activate(IActivationFactory *iface, IInspectable **out)
+{
+	struct file_save_picker *self;
+	(void)iface;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	self = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *self);
+	if (!self) return E_OUTOFMEMORY;
+	self->iface.lpVtbl = &file_save_picker_vtable;
+	self->refs = 1;
+	*out = (IInspectable *)&self->iface;
+	OutputDebugStringA("raven-shell: activated FileSavePicker compatibility object\n");
+	return S_OK;
+}
 
 struct shapr_account_statics_proxy {
 	const void *lpVtbl;
@@ -304,6 +506,15 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING name, REFIID iid, void **out)
 	*out = NULL;
 	if (!name)
 		return E_INVALIDARG;
+	{
+		UINT32 length = 0;
+		const WCHAR *text = WindowsGetStringRawBuffer(name, &length);
+		if (length == ARRAYSIZE(file_save_picker_name) - 1 &&
+			CompareStringOrdinal(text, (int)length, file_save_picker_name, (int)length, FALSE) == CSTR_EQUAL) {
+			OutputDebugStringA("raven-shell: FileSavePicker activation factory matched\n");
+			return IActivationFactory_QueryInterface(&file_save_picker_factory, iid, out);
+		}
+	}
 	registered = class_library(name, library, MAX_PATH);
 	trace_package_server(registered ? "winrt: package server class_library matched" : "winrt: package server class_library did not match");
 	if (!registered) {

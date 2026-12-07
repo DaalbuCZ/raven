@@ -4778,6 +4778,7 @@ struct svg_element {
 
 struct svg_document {
 	struct object base;
+	IUnknown *resource_domain;
 	D2D1_SIZE_F viewport;
 	struct svg_element *root;
 	struct svg_element *elements;
@@ -4882,8 +4883,9 @@ static volatile LONG svg_object_trace_lock;
 static void svg_trace_object(const char *interface_name, const char *method, const void *iface, ULONG refs)
 {
 	static const char digits[] = "0123456789abcdef";
-	char text[128], pointer[2 + sizeof(uintptr_t) * 2];
+	char text[160], pointer[2 + sizeof(uintptr_t) * 2], vtable[2 + sizeof(uintptr_t) * 2];
 	uintptr_t value = (uintptr_t)iface;
+	uintptr_t table = (uintptr_t)((const struct object *)iface)->vtbl;
 	UINT32 at = 0, index, length = 0;
 	char count[10];
 	do {
@@ -4893,6 +4895,9 @@ static void svg_trace_object(const char *interface_name, const char *method, con
 	pointer[0] = '0'; pointer[1] = 'x';
 	for (index = 0; index < sizeof(uintptr_t) * 2; ++index)
 		pointer[2 + index] = digits[(value >> ((sizeof(uintptr_t) * 2 - index - 1) * 4)) & 15];
+	vtable[0] = '0'; vtable[1] = 'x';
+	for (index = 0; index < sizeof(uintptr_t) * 2; ++index)
+		vtable[2 + index] = digits[(table >> ((sizeof(uintptr_t) * 2 - index - 1) * 4)) & 15];
 	while (InterlockedCompareExchange(&svg_object_trace_lock, 1, 0))
 		while (__atomic_load_n(&svg_object_trace_lock, __ATOMIC_RELAXED))
 			;
@@ -4902,6 +4907,8 @@ static void svg_trace_object(const char *interface_name, const char *method, con
 	for (index = 0; index < sizeof(pointer) && at < sizeof(text) - 1; ++index) text[at++] = pointer[index];
 	SVG_TRACE_PART(" refs=");
 	while (length && at < sizeof(text) - 1) text[at++] = count[--length];
+	SVG_TRACE_PART(" vtbl=");
+	for (index = 0; index < sizeof(vtable) && at < sizeof(text) - 1; ++index) text[at++] = vtable[index];
 	text[at] = 0;
 	RavenTrace(text);
 	#undef SVG_TRACE_PART
@@ -4909,6 +4916,21 @@ static void svg_trace_object(const char *interface_name, const char *method, con
 }
 
 static void svg_trace(const char *interface_name, const char *method) { svg_trace2(interface_name, method, NULL); }
+
+/* A stale Win2D SVG node can reach the tree after its attribute storage was lost. Keep the
+ * serializer and public attribute methods from dereferencing that storage, and report the
+ * damaged node so the original lifetime bug remains visible in the trace. */
+static void svg_repair_attribute_storage(struct svg_element *element, const char *method)
+{
+	if (!element->attributes && element->attribute_count) {
+		svg_trace2("ID2D1SvgElement", method, "attribute count without storage; dropping stale entries");
+		element->attribute_count = 0;
+		element->attribute_capacity = 0;
+	} else if (element->attribute_count > element->attribute_capacity) {
+		svg_trace2("ID2D1SvgElement", method, "attribute count exceeds storage; clamping stale entries");
+		element->attribute_count = element->attribute_capacity;
+	}
+}
 
 /* ---- narrow helpers: the component runs without a C runtime ---- */
 static UINT32 svg_len(const WCHAR *s) { UINT32 n = 0; while (s && s[n]) ++n; return n; }
@@ -4957,7 +4979,8 @@ static BOOL svg_text_add(struct svg_text *out, WCHAR c)
 {
 	if (out->used + 1 > out->capacity) {
 		UINT32 capacity = out->capacity ? out->capacity * 2 : 32;
-		WCHAR *grown = GROW(out->data, capacity * sizeof(WCHAR));
+		/* Keep the terminator in the allocation as well as the counted characters. */
+		WCHAR *grown = GROW(out->data, (capacity + 1) * sizeof(WCHAR));
 		if (!grown)
 			return FALSE;
 		out->data = grown;
@@ -5240,6 +5263,7 @@ static void svg_element_destroy(struct object *base)
 		object_Release(&child->base);
 	}
 	FREE(self->children);
+	svg_repair_attribute_storage((struct svg_element *)base, "Release");
 	for (i = 0; i < self->attribute_count; ++i) {
 		svg_attribute_clear(self->attributes + i, (struct svg_element *)base);
 		FREE(self->attributes[i].name);
@@ -5290,6 +5314,8 @@ static void svg_document_destroy(struct object *base)
 	if (self->root)
 		object_Release(&self->root->base);
 	svg_unlock_tree();
+	if (self->resource_domain)
+		IUnknown_Release(self->resource_domain);
 }
 
 /* ---- element construction and the child list ---- */
@@ -5429,6 +5455,7 @@ static void svg_attach_text(struct svg_element *parent, const WCHAR *text, UINT3
 static struct svg_attribute *svg_find_attribute(struct svg_element *self, const WCHAR *name)
 {
 	UINT32 i;
+	svg_repair_attribute_storage(self, "GetAttributeValue");
 	for (i = 0; i < self->attribute_count; ++i)
 		if (svg_same(self->attributes[i].name, name))
 			return self->attributes + i;
@@ -5464,6 +5491,7 @@ static struct svg_attribute *svg_add_attribute(struct svg_element *self, const W
 static BOOL svg_remove_attribute(struct svg_element *self, const WCHAR *name)
 {
 	UINT32 i;
+	svg_repair_attribute_storage(self, "RemoveAttribute");
 	for (i = 0; i < self->attribute_count; ++i) {
 		if (svg_same(self->attributes[i].name, name)) {
 			svg_attribute_clear(self->attributes + i, self);
@@ -6294,6 +6322,7 @@ static void svg_serialize_element(struct bytes *out, struct svg_element *element
 	if (element->tag && element->tag[0]) {
 		bytes_add(out, "<", 1);
 		svg_write_escaped(out, element->tag, svg_len(element->tag), FALSE);
+		svg_repair_attribute_storage(element, "Serialize");
 		for (i = 0; i < element->attribute_count; ++i) {
 			struct svg_text text = {0};
 			BOOL have_text = FALSE;
@@ -6854,7 +6883,7 @@ static HRESULT STDMETHODCALLTYPE svg_document_SetRoot(void *iface, ID2D1SvgEleme
 	svg_lock_tree();
 	old_document = element ? element->document : NULL;
 	if (element) {
-		if (element->base.factory != self->base.factory) {
+		if (element->document && element->document->resource_domain != self->resource_domain) {
 			svg_trace2("ID2D1SvgDocument", "SetRoot", "an element of another resource domain");
 			svg_unlock_tree();
 			return D2DERR_WRONG_RESOURCE_DOMAIN;
@@ -6926,6 +6955,30 @@ static HRESULT STDMETHODCALLTYPE svg_document_FindElementById(void *iface, PCWST
 	return S_OK;
 }
 
+static BOOL svg_stream_method(IStream *stream, UINT32 slot, void **method)
+{
+	MEMORY_BASIC_INFORMATION info;
+	uintptr_t table, entry, function;
+	if (!stream || VirtualQuery(stream, &info, sizeof(info)) != sizeof(info) || info.State != MEM_COMMIT ||
+		(info.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+		return FALSE;
+	memcpy(&table, stream, sizeof(table));
+	if (!table || VirtualQuery((void *)table, &info, sizeof(info)) != sizeof(info) || info.State != MEM_COMMIT ||
+		(info.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+		return FALSE;
+	entry = table + (uintptr_t)slot * sizeof(void *);
+	if (entry < table || VirtualQuery((void *)entry, &info, sizeof(info)) != sizeof(info) || info.State != MEM_COMMIT ||
+		(info.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+		return FALSE;
+	memcpy(&function, (void *)entry, sizeof(function));
+	if (!function || VirtualQuery((void *)function, &info, sizeof(info)) != sizeof(info) || info.State != MEM_COMMIT ||
+		(info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) ||
+		!(info.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)))
+		return FALSE;
+	*method = (void *)function;
+	return TRUE;
+}
+
 static HRESULT STDMETHODCALLTYPE svg_document_Serialize(void *iface, IStream *stream, ID2D1SvgElement *subtree)
 {
 	struct svg_document *self = iface;
@@ -6934,9 +6987,12 @@ static HRESULT STDMETHODCALLTYPE svg_document_Serialize(void *iface, IStream *st
 	ULONG written = 0;
 	static const char declaration[] = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n";
 	HRESULT result;
+	void *write_method = NULL;
 	svg_trace("ID2D1SvgDocument", "Serialize");
-	if (!stream || !stream->lpVtbl || !stream->lpVtbl->Write)
+	if (!svg_stream_method(stream, 4, &write_method)) {
+		svg_trace2("ID2D1SvgDocument", "Serialize", "output is not a readable IStream");
 		return E_POINTER;
+	}
 	svg_lock_tree();
 	if (element && element->document != self) {
 		svg_unlock_tree();
@@ -6999,7 +7055,7 @@ static HRESULT STDMETHODCALLTYPE svg_document_Serialize(void *iface, IStream *st
 				}
 			}
 		}
-		result = IStream_Write(stream, out.data, (ULONG)out.size, &written);
+		result = ((HRESULT (STDMETHODCALLTYPE *)(IStream *, const void *, ULONG, ULONG *))write_method)(stream, out.data, (ULONG)out.size, &written);
 		FREE(out.data);
 		if (FAILED(result))
 			return result;
@@ -7015,12 +7071,16 @@ static HRESULT STDMETHODCALLTYPE svg_document_Deserialize(void *iface, IStream *
 	UINT32 count = 0;
 	struct svg_element *element, *previous_root;
 	HRESULT result;
+	void *read_method = NULL;
 	svg_trace("ID2D1SvgDocument", "Deserialize");
 	if (!subtree)
 		return E_POINTER;
 	*subtree = NULL;
-	if (!stream || !stream->lpVtbl || !stream->lpVtbl->Read)
+	if (!svg_stream_method(stream, 3, &read_method)) {
+		svg_trace2("ID2D1SvgDocument", "Deserialize", "input is not a readable IStream");
 		return E_POINTER;
+	}
+	(void)read_method;
 	if (FAILED(result = svg_read_stream(stream, &xml, &count)))
 		return result;
 	/* the fragment parses into the document but stays apart from it */
@@ -7314,7 +7374,7 @@ static HRESULT svg_element_admit_child(struct svg_element *self, ID2D1SvgElement
 	struct svg_element *ancestor;
 	if (!child)
 		return E_POINTER;
-	if (child->base.factory != self->base.factory) {
+	if (!child->document || child->document->resource_domain != self->document->resource_domain) {
 		svg_trace2("ID2D1SvgElement", method, "an element of another resource domain");
 		return D2DERR_WRONG_RESOURCE_DOMAIN;
 	}
@@ -7514,6 +7574,7 @@ static UINT32 STDMETHODCALLTYPE svg_element_GetSpecifiedAttributeCount(void *ifa
 	struct svg_element *self = iface;
 	UINT32 count;
 	svg_lock_tree();
+	svg_repair_attribute_storage(self, "GetSpecifiedAttributeCount");
 	count = self->attribute_count;
 	svg_unlock_tree();
 	return count;
@@ -7526,6 +7587,7 @@ static HRESULT STDMETHODCALLTYPE svg_element_GetSpecifiedAttributeName(void *ifa
 	svg_lock_tree();
 	if (inherited)
 		*inherited = FALSE;
+	svg_repair_attribute_storage(self, "GetSpecifiedAttributeName");
 	if (index >= self->attribute_count)
 		result = E_INVALIDARG;
 	else
@@ -7545,12 +7607,16 @@ static HRESULT STDMETHODCALLTYPE svg_element_GetSpecifiedAttributeNameLength(voi
 		*inherited = FALSE;
 	if (!name_length)
 		result = E_POINTER;
-	else if (index >= self->attribute_count)
-		result = E_INVALIDARG;
 	else {
-		*name_length = svg_len(self->attributes[index].name);
-		result = S_OK;
+		svg_repair_attribute_storage(self, "GetSpecifiedAttributeNameLength");
+		if (index >= self->attribute_count)
+			result = E_INVALIDARG;
+		else {
+			*name_length = svg_len(self->attributes[index].name);
+			result = S_OK;
+		}
 	}
+	/* result was assigned above when the name length is null. */
 	svg_unlock_tree();
 	return result;
 }
@@ -8265,8 +8331,15 @@ static HRESULT STDMETHODCALLTYPE target_CreateSvgDocument(void *iface, IStream *
 	if (!(document = ALLOC(sizeof(*document))))
 		return E_OUTOFMEMORY;
 	object_init(&document->base, svg_document_table, svg_document_destroy, svg_document_iids, 2, self->factory);
+	svg_trace_object("ID2D1SvgDocument", "initialized", document, 1);
+	/* A device context's SVG elements share the domain of the DXGI device behind its D2D device,
+	 * even when Win2D obtained them through different factories. Legacy render targets use their factory. */
+	document->resource_domain = self->device ? (self->device->dxgi ? self->device->dxgi : (IUnknown *)self->device) : self->factory;
+	if (document->resource_domain)
+		IUnknown_AddRef(document->resource_domain);
 	document->viewport = viewport_size;
 	if (input_xml_stream) {
+		svg_trace_object("IStream", "CreateSvgDocument input", input_xml_stream, 0);
 		if (FAILED(result = svg_read_stream(input_xml_stream, &xml, &count))) {
 			svg_trace2("ID2D1DeviceContext5", "CreateSvgDocument", "the stream did not read");
 			object_Release(&document->base);

@@ -28,10 +28,12 @@ struct settings_object {
 	settings_container_i container;
 	settings_set_i set;
 	__FIMap_2_HSTRING_IInspectable map;
+	/* Shapr3D's native C++/WinRT cleanup path directly decrements the container's
+	 * implementation refcount at interface + 0x18 instead of calling Release. */
+	LONG refs;
 	__FIMapView_2_HSTRING_IInspectable view;
 	__FIObservableMap_2_HSTRING_IInspectable observable;
 	__FIMapView_2_HSTRING_Windows__CStorage__CApplicationDataContainer children;
-	LONG refs;
 	SRWLOCK lock;
 	struct settings_handler *handlers;
 	UINT32 handler_count, handler_capacity;
@@ -44,6 +46,9 @@ struct settings_object {
 	UINT32 depth;
 	HSTRING name;
 };
+#ifdef _WIN64
+_Static_assert(offsetof(struct settings_object, refs) == 0x18, "Shapr3D container refcount ABI");
+#endif
 static const __x_ABI_CWindows_CStorage_CIApplicationDataContainerVtbl settings_container_table;
 static const __x_ABI_CWindows_CFoundation_CCollections_CIPropertySetVtbl settings_set_table;
 static const __FIMap_2_HSTRING_IInspectableVtbl settings_map_vtbl;
@@ -537,11 +542,45 @@ static HRESULT WINAPI settings_copied_iids(const IID *list, ULONG size, ULONG *c
 	return S_OK;
 }
 
-static ULONG settings_addref(struct settings_object *self) { return (ULONG)InterlockedIncrement(&self->refs); }
+static BOOL settings_trace_refs(void)
+{
+	WCHAR enabled[2] = {0};
+	return GetEnvironmentVariableW(L"RAVEN_TRACE_SETTINGS_REFS", enabled, ARRAYSIZE(enabled)) != 0;
+}
+
+static ULONG settings_addref(struct settings_object *self)
+{
+	LONG refs = InterlockedIncrement(&self->refs);
+	if (settings_trace_refs()) {
+		static void (WINAPI *host_trace)(const char *);
+		static BOOL looked;
+		char line[128];
+		if (!looked) {
+			host_trace = (void (WINAPI *)(const char *))GetProcAddress(LoadLibraryW(L"ravenhost.dll"), "RavenTrace");
+			looked = TRUE;
+		}
+		wsprintfA(line, "raven-storage: settings AddRef object=%08lx%08lx refs=%ld",
+			(unsigned long)((ULONG_PTR)self >> 32), (unsigned long)(ULONG_PTR)self, refs);
+		if (host_trace) host_trace(line); else OutputDebugStringA(line);
+	}
+	return (ULONG)refs;
+}
 
 static ULONG settings_release(struct settings_object *self)
 {
 	LONG refs = InterlockedDecrement(&self->refs);
+	if (settings_trace_refs()) {
+		static void (WINAPI *host_trace)(const char *);
+		static BOOL looked;
+		char line[128];
+		if (!looked) {
+			host_trace = (void (WINAPI *)(const char *))GetProcAddress(LoadLibraryW(L"ravenhost.dll"), "RavenTrace");
+			looked = TRUE;
+		}
+		wsprintfA(line, "raven-storage: settings Release object=%08lx%08lx refs=%ld",
+			(unsigned long)((ULONG_PTR)self >> 32), (unsigned long)(ULONG_PTR)self, refs);
+		if (host_trace) host_trace(line); else OutputDebugStringA(line);
+	}
 	if (!refs && self->dynamic) {
 		raven_weak_source_disconnect(&self->container_weak);
 		raven_weak_source_disconnect(&self->set_weak);

@@ -465,6 +465,15 @@ void register_child_process_api(ApiRegistry &registry, KernelContext &context)
 		} catch (const ApiFault &) {
 			std::fprintf(stderr, "raven:   fail fast record unreadable\n");
 		}
+		if (std::getenv("RAVEN_DUMP_FAILFAST_CONTEXT")) {
+			const auto registers = call.process.context().registers;
+			std::fprintf(stderr, "raven: fail-fast context rip=%llx rsp=%llx rax=%llx rbx=%llx rcx=%llx rdx=%llx r8=%llx r9=%llx rsi=%llx rdi=%llx\n",
+				static_cast<unsigned long long>(registers.rip), static_cast<unsigned long long>(registers.rsp),
+				static_cast<unsigned long long>(registers.rax), static_cast<unsigned long long>(registers.rbx),
+				static_cast<unsigned long long>(registers.rcx), static_cast<unsigned long long>(registers.rdx),
+				static_cast<unsigned long long>(registers.r8), static_cast<unsigned long long>(registers.r9),
+				static_cast<unsigned long long>(registers.rsi), static_cast<unsigned long long>(registers.rdi));
+		}
 		// Diagnosis aid: tolerate the fail fast and let the caller run on, to see the next divergence the
 		// program meets past a wall the real runtime would have died on. Windows never returns from this
 		// call, so the tolerated state is undefined and only as honest as what it prints.

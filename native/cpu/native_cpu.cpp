@@ -576,6 +576,9 @@ struct NativeProcess::State {
 	uint64_t execute_breakpoint = 0;
 	size_t execute_breakpoint_steps = 0;
 	std::function<void(uint64_t)> execute_breakpoint_sink;
+	size_t execute_breakpoint_hits = 0;
+	bool execute_breakpoint_repeating = false;
+	bool execute_breakpoint_rearm_pending = false;
 	// Calls served while the guest runs: the block the guest's stubs fill, the handler, and whether one is being served now.
 	uint64_t *served_block = nullptr;
 	uint64_t thread_teb = 0;
@@ -1495,10 +1498,35 @@ void NativeProcess::break_on_execute(uint64_t address, size_t count, std::functi
 	state->execute_breakpoint = address;
 	state->execute_breakpoint_steps = count;
 	state->execute_breakpoint_sink = std::move(sink);
+	state->execute_breakpoint_hits = 0;
+	state->execute_breakpoint_repeating = false;
+	state->execute_breakpoint_rearm_pending = false;
 	if (!address)
 		return;
 	poke(0, address);
 	// Local slot 0, instruction execution (RW=00), one-byte length (LEN=00).
+	poke(7, 1);
+}
+
+void NativeProcess::break_on_execute_repeated(uint64_t address, size_t hits, std::function<void(uint64_t)> sink)
+{
+	if (!address || !hits)
+		throw std::invalid_argument("an execution trace needs an address and at least one hit");
+	state->require_stopped();
+	const pid_t pid = state->child->pid;
+	const auto poke = [&](size_t index, uint64_t value) {
+		const long offset = long(offsetof(struct user, u_debugreg)) + long(index * sizeof(unsigned long));
+		if (ptrace(PTRACE_POKEUSER, pid, reinterpret_cast<void *>(offset), reinterpret_cast<void *>(value)) == -1)
+			throw std::runtime_error("cannot program the execution breakpoints");
+	};
+	poke(7, 0);
+	state->execute_breakpoint = address;
+	state->execute_breakpoint_steps = 0;
+	state->execute_breakpoint_sink = std::move(sink);
+	state->execute_breakpoint_hits = hits;
+	state->execute_breakpoint_repeating = true;
+	state->execute_breakpoint_rearm_pending = false;
+	poke(0, address);
 	poke(7, 1);
 }
 
@@ -2082,7 +2110,18 @@ NativeResult NativeProcess::resume(std::chrono::milliseconds timeout)
 				if (registers.rip == state->execute_breakpoint) {
 					poke_debug(7);
 					forget_registers();
+					if (state->execute_breakpoint_repeating) {
+						if (state->execute_breakpoint_hits)
+							--state->execute_breakpoint_hits;
+						if (state->execute_breakpoint_sink)
+							state->execute_breakpoint_sink(registers.rip);
+						state->steps_left = 1;
+						state->step_sink = {};
+						state->execute_breakpoint_rearm_pending = true;
+						continue;
+					}
 					state->execute_breakpoint = 0;
+					state->execute_breakpoint_repeating = false;
 					if (state->execute_breakpoint_sink)
 						state->execute_breakpoint_sink(registers.rip);
 					state->steps_left = state->execute_breakpoint_steps;
@@ -2115,6 +2154,22 @@ NativeResult NativeProcess::resume(std::chrono::milliseconds timeout)
 				if (state->step_sink)
 					state->step_sink(registers.rip);
 				--state->steps_left;
+				if (!state->steps_left && state->execute_breakpoint_rearm_pending) {
+					const auto poke_debug = [&](size_t index, uint64_t value) {
+						const long offset = long(offsetof(struct user, u_debugreg)) + long(index * sizeof(unsigned long));
+						if (ptrace(PTRACE_POKEUSER, child.pid, reinterpret_cast<void *>(offset), reinterpret_cast<void *>(value)) == -1)
+							throw std::runtime_error("cannot rearm the execution breakpoint");
+					};
+					state->execute_breakpoint_rearm_pending = false;
+					if (state->execute_breakpoint_hits) {
+						poke_debug(0, state->execute_breakpoint);
+						poke_debug(7, 1);
+					} else {
+						state->execute_breakpoint = 0;
+						state->execute_breakpoint_repeating = false;
+						state->execute_breakpoint_sink = {};
+					}
+				}
 				continue;
 			}
 		}

@@ -11,12 +11,143 @@ struct exchange {
 	HINTERNET session, connection, request;
 	BOOL has_length;
 	UINT64 length;
+	BOOL trace_auth_body;
+	BYTE trace_mime;
+	UINT32 trace_status, trace_body_length;
+	BYTE trace_body[4096];
 	/* Env-gated diagnostic: exchange dump paths, filled from RAVEN_WEB_EXCHANGE_DUMP=<dir>; empty when
 	 * the variable is not set. The request body is appended at send time, each response chunk as it is
 	 * read, so an exchange's content can be inspected without a network sniffer and without disturbing
 	 * the read the classes make. */
 	char dump_request[280], dump_response[280];
 };
+
+/* A bounded transport trace. Query strings, headers and bodies are never logged; path segments are
+ * reduced to known API words so opaque account ids and callback data cannot escape in diagnostics. */
+static char *trace_decimal(char *out, UINT32 value)
+{
+	char digits[10];
+	UINT32 count = 0;
+	do { digits[count++] = (char)('0' + value % 10); value /= 10; } while (value && count < ARRAYSIZE(digits));
+	while (count) *out++ = digits[--count];
+	return out;
+}
+
+static char *trace_hex32(char *out, UINT32 value)
+{
+	static const char digits[] = "0123456789abcdef";
+	for (int shift = 28; shift >= 0; shift -= 4) *out++ = digits[(value >> shift) & 15];
+	return out;
+}
+
+static BOOL trace_safe_path_segment(const WCHAR *segment, UINT32 length)
+{
+	static const char *const words[] = {
+		"api", "v1", "v2", "v3", "auth", "oauth", "session", "sessions", "login", "callback",
+		"token", "user", "users", "account", "accounts", "sign", "in", "identity", "exchange",
+		"status", "profile", "device", "devices", "workspace", "workspaces", "organization",
+		"organizations", "organisation", "organisations", "me", "client", "products", "licenses",
+		"subscription", "redirect", "complete", "challenge", "verification", "verify", "authorize",
+		"authorization", "openid", "connect", "grant", "refresh", "logout", "link", "external"
+	};
+	for (UINT32 i = 0; i < ARRAYSIZE(words); ++i) {
+		UINT32 size = (UINT32)(sizeof(words[i]) - 1);
+		if (size != length) continue;
+		BOOL equal = TRUE;
+		for (UINT32 j = 0; j < length; ++j) {
+			WCHAR value = segment[j];
+			if (value >= L'A' && value <= L'Z') value += L'a' - L'A';
+			if (value != (WCHAR)words[i][j]) { equal = FALSE; break; }
+		}
+		if (equal) return TRUE;
+	}
+	return FALSE;
+}
+
+static char *trace_safe_path(char *out, const WCHAR *path, UINT32 length, char *end)
+{
+	UINT32 at = 0;
+	if (!path || !length) { if (out < end) *out++ = '/'; return out; }
+	while (at < length && out + 2 < end) {
+		if (path[at] == L'/') { *out++ = '/'; ++at; continue; }
+		UINT32 start = at;
+		while (at < length && path[at] != L'/') ++at;
+		if (trace_safe_path_segment(path + start, at - start)) {
+			for (UINT32 i = start; i < at && out < end; ++i) *out++ = (char)path[i];
+		} else {
+			if (out + 22 >= end) break;
+			UINT32 hash = 2166136261u;
+			for (UINT32 i = start; i < at; ++i) {
+				WCHAR value = path[i];
+				if (value >= L'A' && value <= L'Z') value += L'a' - L'A';
+				hash = (hash ^ (UINT8)value) * 16777619u;
+				hash = (hash ^ (UINT8)(value >> 8)) * 16777619u;
+			}
+			*out++ = '{'; out = trace_decimal(out, at - start); *out++ = ':';
+			out = trace_hex32(out, hash); *out++ = '}';
+		}
+	}
+	return out;
+}
+
+static char *trace_query_keys(char *out, const WCHAR *extra, UINT32 length, char *end)
+{
+	UINT32 at = 0, count = 0;
+	if (!extra || !length) return out;
+	while (at < length && (extra[at] == L'?' || extra[at] == L'&' || extra[at] == L'#')) ++at;
+	while (at < length && count < 8 && out + 2 < end) {
+		UINT32 start = at;
+		while (at < length && extra[at] != L'=' && extra[at] != L'&' && extra[at] != L'#') ++at;
+		UINT32 key_length = at - start;
+		BOOL safe = key_length && key_length <= 32;
+		for (UINT32 i = start; safe && i < at; ++i) {
+			WCHAR value = extra[i];
+			if (!((value >= L'a' && value <= L'z') || (value >= L'A' && value <= L'Z') ||
+				(value >= L'0' && value <= L'9') || value == L'_' || value == L'-')) safe = FALSE;
+		}
+		if (count == 0) *out++ = ' ';
+		else *out++ = ',';
+		if (safe && out + key_length + 1 < end) {
+			for (UINT32 i = start; i < at; ++i) *out++ = (char)extra[i];
+		} else {
+			if (out < end) *out++ = '*';
+			break;
+		}
+		++count;
+		while (at < length && extra[at] != L'&' && extra[at] != L'#') ++at;
+		while (at < length && (extra[at] == L'&' || extra[at] == L'#')) ++at;
+	}
+	return out;
+}
+
+static void trace_http_result(const WCHAR *method, const WCHAR *host, UINT32 port,
+	const WCHAR *path, UINT32 path_length, const WCHAR *extra, UINT32 extra_length,
+	UINT32 status, HRESULT result)
+{
+	char line[256];
+	char *out = line;
+	const char *prefix = "raven-web: http-safe ";
+	while (*prefix) *out++ = *prefix++;
+	for (const WCHAR *p = method; p && *p && out < line + sizeof(line) - 48; ++p) *out++ = *p < 128 ? (char)*p : '?';
+	*out++ = ' ';
+	for (const WCHAR *p = host; p && *p && out < line + sizeof(line) - 48; ++p) *out++ = *p < 128 ? (char)*p : '?';
+	*out++ = ':'; out = trace_decimal(out, port);
+	*out++ = ' ';
+	out = trace_safe_path(out, path, path_length, line + sizeof(line) - 48);
+	out = trace_query_keys(out, extra, extra_length, line + sizeof(line) - 48);
+	*out++ = ' '; *out++ = '-'; *out++ = '>'; *out++ = ' '; out = trace_decimal(out, status);
+	*out++ = ' '; *out++ = 'h'; *out++ = 'r'; *out++ = '=';
+	static const char hex[] = "0123456789abcdef";
+	UINT32 code = (UINT32)result;
+	for (int shift = 28; shift >= 0; shift -= 4) *out++ = hex[(code >> shift) & 15];
+	*out++ = '\n'; *out = 0;
+	WCHAR wide_line[ARRAYSIZE(line)];
+	UINT32 index = 0;
+	for (; index + 1 < ARRAYSIZE(wide_line) && line[index]; ++index)
+		wide_line[index] = (unsigned char)line[index];
+	wide_line[index] = 0;
+	OutputDebugStringW(wide_line);
+}
 
 /* Env-gated diagnostic: RAVEN_WEB_REFUSE_HOST=<substring> makes every request whose host contains the
  * substring fail with WININET_E_CANNOT_CONNECT before any network touch — standing in for the offline
@@ -132,6 +263,107 @@ HRESULT exchange_read(struct exchange *exchange, BYTE *into, UINT32 capacity, UI
 		return S_OK;
 	if (!InternetReadFile(exchange->request, into, capacity, &got))
 		return web_error(GetLastError());
+	if (exchange->trace_auth_body && got && exchange->trace_body_length < ARRAYSIZE(exchange->trace_body)) {
+		UINT32 keep = min(got, ARRAYSIZE(exchange->trace_body) - exchange->trace_body_length);
+		memcpy(exchange->trace_body + exchange->trace_body_length, into, keep);
+		exchange->trace_body_length += keep;
+	}
+	if (exchange->trace_auth_body && !got) {
+		char found[6][33] = {{0}};
+		UINT32 found_count = 0;
+		for (UINT32 i = 0; i + 2 < exchange->trace_body_length; ++i) {
+			if (exchange->trace_body[i] != '"') continue;
+			UINT32 start = ++i;
+			while (i < exchange->trace_body_length && exchange->trace_body[i] != '"' && i - start <= 32) ++i;
+			if (i >= exchange->trace_body_length || exchange->trace_body[i] != '"' || i - start > 32) continue;
+			UINT32 colon = i + 1;
+			while (colon < exchange->trace_body_length && (exchange->trace_body[colon] == ' ' || exchange->trace_body[colon] == '\t' ||
+				exchange->trace_body[colon] == '\r' || exchange->trace_body[colon] == '\n')) ++colon;
+			if (colon >= exchange->trace_body_length || exchange->trace_body[colon] != ':') continue;
+			BOOL safe = TRUE, duplicate = FALSE;
+			UINT32 key_length = i - start;
+			for (UINT32 c = 0; c < key_length; ++c) {
+				BYTE value = exchange->trace_body[start + c];
+				if (!((value >= 'A' && value <= 'Z') || (value >= 'a' && value <= 'z') ||
+					(value >= '0' && value <= '9') || value == '_' || value == '-')) safe = FALSE;
+			}
+			if (!safe || !key_length || key_length > 32) continue;
+			for (UINT32 k = 0; k < found_count; ++k) {
+				UINT32 existing = 0;
+				while (existing < ARRAYSIZE(found[k]) && found[k][existing]) ++existing;
+				if (existing == key_length && !memcmp(found[k], exchange->trace_body + start, key_length)) duplicate = TRUE;
+			}
+			if (!duplicate && found_count < ARRAYSIZE(found)) {
+				memcpy(found[found_count], exchange->trace_body + start, key_length);
+				found[found_count++][key_length] = 0;
+			}
+		}
+		const char *mime = exchange->trace_mime == 1 ? "json" : exchange->trace_mime == 2 ? "html" :
+			exchange->trace_mime == 3 ? "text" : "other";
+		const char *shape = "empty";
+		const char *value_type = "none";
+		UINT32 value_length = 0;
+		for (UINT32 i = 0; i < exchange->trace_body_length; ++i) {
+			BYTE c = exchange->trace_body[i];
+			if (c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
+			shape = c == '{' ? "object" : c == '[' ? "array" : c == '<' ? "markup" : c == '"' ? "string" : "scalar";
+			break;
+		}
+		for (UINT32 i = 0; i < exchange->trace_body_length; ++i) {
+			if (exchange->trace_body[i] != ':') continue;
+			UINT32 at = i + 1;
+			while (at < exchange->trace_body_length && (exchange->trace_body[at] == ' ' || exchange->trace_body[at] == '\t' ||
+				exchange->trace_body[at] == '\r' || exchange->trace_body[at] == '\n')) ++at;
+			if (at >= exchange->trace_body_length) break;
+			BYTE first = exchange->trace_body[at];
+			if (first == '"') {
+				value_type = "string";
+				++at;
+				while (at < exchange->trace_body_length) {
+					if (exchange->trace_body[at] == '\\' && at + 1 < exchange->trace_body_length) { at += 2; ++value_length; continue; }
+					if (exchange->trace_body[at] == '"') break;
+					++at; ++value_length;
+				}
+			} else if (first == '{') value_type = "object";
+			else if (first == '[') value_type = "array";
+			else if (first == 'n') value_type = "null";
+			else if (first == 't' || first == 'f') value_type = "boolean";
+			else value_type = "number";
+			break;
+		}
+		char line[384];
+		char *out = line;
+		const char *prefix = "raven-web: auth-body status=";
+		while (*prefix) *out++ = *prefix++;
+		out = trace_decimal(out, exchange->trace_status);
+		const char *size = " bytes=";
+		while (*size) *out++ = *size++;
+		out = trace_decimal(out, exchange->trace_body_length);
+		const char *fields = " mime=";
+		while (*fields) *out++ = *fields++;
+		for (const char *p = mime; *p; ++p) *out++ = *p;
+		fields = " shape=";
+		while (*fields) *out++ = *fields++;
+		for (const char *p = shape; *p; ++p) *out++ = *p;
+		fields = " keys=";
+		while (*fields) *out++ = *fields++;
+		BOOL any = FALSE;
+		for (UINT32 k = 0; k < found_count && out < line + sizeof(line) - 24; ++k) {
+			if (any) *out++ = ',';
+			for (const char *p = found[k]; *p; ++p) *out++ = *p;
+			any = TRUE;
+		}
+		if (!any) { const char *none = "none"; while (*none) *out++ = *none++; }
+		fields = " value=";
+		while (*fields) *out++ = *fields++;
+		for (const char *p = value_type; *p; ++p) *out++ = *p;
+		fields = " value_bytes=";
+		while (*fields) *out++ = *fields++;
+		out = trace_decimal(out, value_length);
+		*out++ = '\n'; *out = 0;
+		OutputDebugStringA(line);
+		exchange->trace_auth_body = FALSE;
+	}
 	dump_append(exchange->dump_response, into, got);
 	*read = got;
 	return S_OK;
@@ -391,6 +623,25 @@ HRESULT exchange_send(struct exchange *exchange, const struct transport_settings
 	DWORD status = 0, size = sizeof(status);
 	if (SUCCEEDED(result) && !HttpQueryInfoW(exchange->request, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &status, &size, NULL))
 		result = web_error(GetLastError());
+	/* Safe request diagnostics for authenticated app flows: host and result only; never log path, headers or body. */
+	trace_http_result(winrt_text(method, NULL), host, parts.nPort, parts.lpszUrlPath,
+		parts.dwUrlPathLength, parts.lpszExtraInfo, parts.dwExtraInfoLength, status, result);
+	exchange->trace_status = status;
+	exchange->trace_auth_body = CompareStringOrdinal(host, -1, L"prod.api.shapr3d.com", -1, TRUE) == CSTR_EQUAL &&
+		(status == 200 || status == 404);
+	if (exchange->trace_auth_body) {
+		UINT32 type_length = 0;
+		WCHAR *type = query_text(exchange->request, HTTP_QUERY_CONTENT_TYPE, &type_length);
+		if (type) {
+			if (type_length >= 16 && CompareStringOrdinal(type, 16, L"application/json", 16, TRUE) == CSTR_EQUAL)
+				exchange->trace_mime = 1;
+			else if (type_length >= 9 && CompareStringOrdinal(type, 9, L"text/html", 9, TRUE) == CSTR_EQUAL)
+				exchange->trace_mime = 2;
+			else if (type_length >= 9 && CompareStringOrdinal(type, 9, L"text/", 5, TRUE) == CSTR_EQUAL)
+				exchange->trace_mime = 3;
+			WINRT_FREE(type);
+		}
+	}
 	if (SUCCEEDED(result))
 		result = response_new((INT32)status, &response);
 	if (SUCCEEDED(result))

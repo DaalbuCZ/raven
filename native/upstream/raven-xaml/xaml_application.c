@@ -22,6 +22,8 @@
 #include "windows_ui_xaml_window_created.h"
 #include "events.h"
 #include <windows.foundation.h>
+#include <windows.applicationmodel.activation.h>
+#include <windows.ui.core.h>
 
 #define E_ILLEGAL_METHOD_CALL ((HRESULT)0x8000000e)
 #define ALLOC(size) HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (size))
@@ -709,6 +711,185 @@ static HRESULT protocol_arguments_from_command_line(IInspectable **out)
 	}
 }
 
+/* A packaged protocol activation is delivered to the running app instance by Windows. The
+ * desktop browser bridge starts a new Raven process for each URI, so a second login callback
+ * would otherwise lose the account manager's in-memory PKCE verifier. The bridge writes the
+ * URI to a private queue file; this relay dispatches it to the existing XAML app on its UI
+ * thread, matching the packaged activation lifecycle. */
+typedef __x_ABI_CWindows_CUI_CCore_CIDispatchedHandler protocol_dispatch_handler;
+
+struct protocol_relay {
+	HANDLE stop_event;
+	DWORD ui_thread;
+	ICoreWindow *window;
+	WCHAR path[MAX_PATH];
+};
+
+struct protocol_dispatch {
+	protocol_dispatch_handler iface;
+	LONG refs;
+	struct protocol_dispatch *next;
+	UINT32 length;
+	WCHAR uri[1];
+};
+
+static struct protocol_dispatch *volatile protocol_pending;
+
+static HRESULT WINAPI protocol_dispatch_query(protocol_dispatch_handler *iface, REFIID iid, void **out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IDispatchedHandler)) return E_NOINTERFACE;
+	*out = iface;
+	InterlockedIncrement(&((struct protocol_dispatch *)iface)->refs);
+	return S_OK;
+}
+
+static ULONG WINAPI protocol_dispatch_addref(protocol_dispatch_handler *iface)
+{
+	return InterlockedIncrement(&((struct protocol_dispatch *)iface)->refs);
+}
+
+static ULONG WINAPI protocol_dispatch_release(protocol_dispatch_handler *iface)
+{
+	struct protocol_dispatch *self = (void *)iface;
+	LONG refs = InterlockedDecrement(&self->refs);
+	if (!refs) {
+		FREE(self);
+	}
+	return (ULONG)refs;
+}
+
+static HRESULT WINAPI protocol_dispatch_invoke(protocol_dispatch_handler *iface)
+{
+	struct protocol_dispatch *self = (void *)iface;
+	IInspectable *args = NULL;
+	HRESULT result;
+	raven_trace_note("raven-startup: same-instance protocol callback invoke begin\n");
+	result = raven_protocol_arguments_create_with_state(self->uri, self->length,
+		ApplicationExecutionState_Running, &args);
+	if (SUCCEEDED(result)) result = raven_application_dispatch_protocol_activation(args);
+	if (args) IInspectable_Release(args);
+	char line[128];
+	wsprintfA(line, "raven-startup: same-instance protocol callback invoke hr=0x%08lx\n", (unsigned long)result);
+	raven_trace_note(line);
+	return result;
+}
+
+static const __x_ABI_CWindows_CUI_CCore_CIDispatchedHandlerVtbl protocol_dispatch_vtable = {
+	protocol_dispatch_query, protocol_dispatch_addref, protocol_dispatch_release, protocol_dispatch_invoke
+};
+
+static void protocol_pending_push(struct protocol_dispatch *dispatch)
+{
+	struct protocol_dispatch *head;
+	do {
+		head = (struct protocol_dispatch *)InterlockedCompareExchangePointer((PVOID volatile *)&protocol_pending, NULL, NULL);
+		dispatch->next = head;
+	} while (InterlockedCompareExchangePointer((PVOID volatile *)&protocol_pending, dispatch, head) != head);
+}
+
+void raven_xaml_protocol_dispatch_pending(void)
+{
+	struct protocol_dispatch *head = (struct protocol_dispatch *)InterlockedExchangePointer((PVOID volatile *)&protocol_pending, NULL);
+	struct protocol_dispatch *ordered = NULL;
+	while (head) {
+		struct protocol_dispatch *next = head->next;
+		head->next = ordered;
+		ordered = head;
+		head = next;
+	}
+	while (ordered) {
+		struct protocol_dispatch *next = ordered->next;
+		protocol_dispatch_invoke(&ordered->iface);
+		protocol_dispatch_release(&ordered->iface);
+		ordered = next;
+	}
+}
+
+static BOOL protocol_queue_dispatch(struct protocol_relay *relay, const WCHAR *uri, UINT32 length)
+{
+	struct protocol_dispatch *dispatch;
+	BOOL woke;
+	if (!length || length > 4096) return FALSE;
+	dispatch = ALLOC(sizeof(*dispatch) + length * sizeof(WCHAR));
+	if (!dispatch) return FALSE;
+	dispatch->iface.lpVtbl = &protocol_dispatch_vtable;
+	dispatch->refs = 1;
+	dispatch->length = length;
+	memcpy(dispatch->uri, uri, length * sizeof(WCHAR));
+	protocol_pending_push(dispatch);
+	if (relay->window) raven_window_signal(relay->window);
+	woke = PostThreadMessageW(relay->ui_thread, WM_NULL, 0, 0);
+	char line[128];
+	wsprintfA(line, "raven-startup: protocol callback queued ui_thread=%lu wake=%u\n",
+		(unsigned long)relay->ui_thread, woke);
+	raven_trace_note(line);
+	return TRUE;
+}
+
+static DWORD WINAPI protocol_relay_thread(void *parameter)
+{
+	struct protocol_relay *relay = parameter;
+	static volatile LONG open_failures;
+	for (;;) {
+		DWORD wait = WaitForSingleObject(relay->stop_event, 250);
+		if (wait != WAIT_TIMEOUT) break;
+		HANDLE file = CreateFileW(relay->path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+			NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+		if (file == INVALID_HANDLE_VALUE) {
+			DWORD error = GetLastError();
+			if (InterlockedIncrement(&open_failures) <= 8) {
+				char line[128];
+				wsprintfA(line, "raven-startup: protocol relay queue open error=%lu\n", (unsigned long)error);
+				raven_trace_note(line);
+			}
+			continue;
+		}
+		WCHAR uri[4097] = {0};
+		DWORD bytes = 0;
+		BOOL read = ReadFile(file, uri, sizeof(uri) - sizeof(WCHAR), &bytes, NULL);
+		CloseHandle(file);
+		DeleteFileW(relay->path);
+		char line[128];
+		wsprintfA(line, "raven-startup: protocol relay queue read=%u bytes=%lu\n", read, (unsigned long)bytes);
+		raven_trace_note(line);
+		if (!read || bytes < 16 || (bytes % sizeof(WCHAR))) continue;
+		UINT32 length = bytes / sizeof(WCHAR);
+		if (uri[length - 1] == 0) --length;
+		if (length < 8 || CompareStringOrdinal(uri, 8, L"shapr3d:", 8, TRUE) != CSTR_EQUAL) continue;
+		if (protocol_queue_dispatch(relay, uri, length))
+			raven_trace_note("raven-startup: queued protocol activation dispatched to running instance\n");
+	}
+	return 0;
+}
+
+static HANDLE protocol_relay_start(struct protocol_relay *relay, ICoreWindow *window)
+{
+	DWORD length = GetEnvironmentVariableW(L"RAVEN_PROTOCOL_QUEUE_FILE", relay->path, ARRAYSIZE(relay->path));
+	if (!length || length >= ARRAYSIZE(relay->path)) {
+		raven_trace_note("raven-startup: protocol relay path is unavailable\n");
+		return NULL;
+	}
+	relay->stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	if (!relay->stop_event) {
+		raven_trace_note("raven-startup: protocol relay stop event creation failed\n");
+		return NULL;
+	}
+	relay->ui_thread = GetCurrentThreadId();
+	relay->window = window;
+	if (window) ICoreWindow_AddRef(window);
+	HANDLE thread = CreateThread(NULL, 0, protocol_relay_thread, relay, 0, NULL);
+	if (!thread) {
+		if (relay->window) ICoreWindow_Release(relay->window);
+		relay->window = NULL;
+		CloseHandle(relay->stop_event);
+		relay->stop_event = NULL;
+		raven_trace_note("raven-startup: protocol relay thread creation failed\n");
+	}
+	return thread;
+}
+
 static HRESULT start_application(void)
 {
 	IInspectable *application = NULL, *window = NULL, *launch = NULL;
@@ -716,6 +897,8 @@ static HRESULT start_application(void)
 	ICoreWindow *core = NULL;
 	ICoreDispatcher *dispatcher = NULL;
 	struct window_created_args *args = NULL;
+	struct protocol_relay relay = {0};
+	HANDLE relay_thread = NULL;
 	HRESULT result = raven_xaml_application_current(&application);
 	if (GetEnvironmentVariableA("RAVEN_TRACE_STARTUP", NULL, 0)) {
 		char line[160]; wsprintfA(line, "raven-startup: current application hr=0x%08lx object=%p\n", (unsigned long)result, application); OutputDebugStringA(line);
@@ -745,13 +928,24 @@ static HRESULT start_application(void)
 		char line[128]; wsprintfA(line, "raven-startup: activation args hr=0x%08lx protocol=%u\n", (unsigned long)result, protocol_result != S_FALSE); OutputDebugStringA(line);
 	}
 	if (protocol_result != S_FALSE) raven_trace_note("raven-startup: invoking OnActivated\n");
-	if (SUCCEEDED(result)) result = protocol_result != S_FALSE ? overrides->lpVtbl->OnActivated(overrides, (uintptr_t)launch) : overrides->lpVtbl->OnLaunched(overrides, (uintptr_t)launch);
+	if (SUCCEEDED(result)) result = protocol_result != S_FALSE ? raven_application_dispatch_protocol_activation(launch) : overrides->lpVtbl->OnLaunched(overrides, (uintptr_t)launch);
 	if (protocol_result != S_FALSE) { char line[128]; wsprintfA(line, "raven-startup: OnActivated hr=0x%08lx\n", (unsigned long)result); raven_trace_note(line); }
 	if (SUCCEEDED(result)) result = raven_current_window(&core);
+	if (SUCCEEDED(result)) {
+		relay_thread = protocol_relay_start(&relay, core);
+		if (relay_thread) raven_trace_note("raven-startup: protocol relay listening for same-instance callbacks\n");
+	}
 	if (SUCCEEDED(result)) result = ICoreWindow_get_Dispatcher(core, &dispatcher);
 	if (SUCCEEDED(result)) result = ICoreDispatcher_ProcessEvents(dispatcher, CoreProcessEventsOption_ProcessUntilQuit);
 	if (GetEnvironmentVariableA("RAVEN_TRACE_STARTUP", NULL, 0)) { char line[128]; wsprintfA(line, "raven-startup: ProcessEvents hr=0x%08lx\n", (unsigned long)result); OutputDebugStringA(line); }
 done:
+	if (relay_thread) {
+		SetEvent(relay.stop_event);
+		WaitForSingleObject(relay_thread, INFINITE);
+		CloseHandle(relay_thread);
+	}
+	if (relay.window) ICoreWindow_Release(relay.window);
+	if (relay.stop_event) CloseHandle(relay.stop_event);
 	if (dispatcher) ICoreDispatcher_Release(dispatcher);
 	if (core) ICoreWindow_Release(core);
 	if (launch) IInspectable_Release(launch);

@@ -13,6 +13,7 @@
 #include <windows.foundation.h>
 #include <winstring.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #define ALLOC(n) HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (n))
 #define FREE(p) HeapFree(GetProcessHeap(), 0, (p))
@@ -123,6 +124,29 @@ static HRESULT WINAPI uri_name(uri_i *iface, HSTRING *out)
 { if (!out) return E_POINTER; return WindowsCreateString(class_name, ARRAYSIZE(class_name)-1, out); }
 static HRESULT WINAPI uri_trust(uri_i *iface, TrustLevel *out)
 { if (!out) return E_POINTER; *out = BaseTrust; return S_OK; }
+static void uri_trace_callback_caller(struct uri *self, const char *property, const void *caller)
+{
+	UINT32 length = 0;
+	const WCHAR *text = WindowsGetStringRawBuffer(self->raw, &length);
+	if (length >= 8 && CompareStringOrdinal(text, 8, L"shapr3d:", 8, FALSE) == CSTR_EQUAL) {
+		char note[128];
+		const uintptr_t address = (uintptr_t)caller;
+		wsprintfA(note, "raven-xaml: Shapr callback Uri.%s caller=%08lx%08lx\n", property,
+			(unsigned long)(address >> 32), (unsigned long)(address & 0xffffffff));
+		raven_trace_note(note);
+		uintptr_t *frame = (uintptr_t *)__builtin_frame_address(0);
+		for (UINT32 depth = 0; frame && depth < 8; ++depth) {
+			const uintptr_t ret = frame[1];
+			wsprintfA(note, "raven-xaml: Shapr callback frame %u=%08lx%08lx\n", depth,
+				(unsigned long)(ret >> 32), (unsigned long)(ret & 0xffffffff));
+			raven_trace_note(note);
+			uintptr_t *previous = (uintptr_t *)frame[0];
+			if (!previous || previous <= frame || (uintptr_t)previous - (uintptr_t)frame > 0x100000)
+				break;
+			frame = previous;
+		}
+	}
+}
 static HRESULT uri_slice(struct uri *self, UINT32 begin, UINT32 end, HSTRING *out)
 {
 	if (!out) return E_POINTER;
@@ -134,6 +158,7 @@ static HRESULT WINAPI uri_raw(uri_i *iface, HSTRING *out)
 	struct uri *self = (void *)iface;
 	if (!out) return E_POINTER;
 	raven_trace_note("raven-xaml: Uri.RawUri getter called\n");
+	uri_trace_callback_caller(self, "RawUri", __builtin_return_address(0));
 	UINT32 length = 0;
 	const WCHAR *text = WindowsGetStringRawBuffer(self->raw, &length);
 	if (length >= 8 && CompareStringOrdinal(text, 8, L"shapr3d:", 8, FALSE) == CSTR_EQUAL)
@@ -146,6 +171,7 @@ static HRESULT WINAPI uri_absolute(uri_i *iface, HSTRING *out)
 	UINT32 length = 0;
 	const WCHAR *text = WindowsGetStringRawBuffer(self->raw, &length);
 	raven_trace_note("raven-xaml: Uri.AbsoluteUri getter called\n");
+	uri_trace_callback_caller(self, "AbsoluteUri", __builtin_return_address(0));
 	uri_trace(text, length, "uri_absolute");
 	return uri_raw(iface, out);
 }
@@ -153,18 +179,21 @@ static HRESULT WINAPI uri_scheme(uri_i *iface, HSTRING *out)
 {
 	struct uri *s = (void *)iface;
 	raven_trace_note("raven-xaml: Uri.SchemeName getter called\n");
+	uri_trace_callback_caller(s, "SchemeName", __builtin_return_address(0));
 	return uri_slice(s, 0, s->scheme_end, out);
 }
 static HRESULT WINAPI uri_path(uri_i *iface, HSTRING *out)
 {
 	struct uri *s = (void *)iface;
 	raven_trace_note("raven-xaml: Uri.Path getter called\n");
+	uri_trace_callback_caller(s, "Path", __builtin_return_address(0));
 	return uri_slice(s, s->path_start, s->path_end, out);
 }
 static HRESULT WINAPI uri_query_string(uri_i *iface, HSTRING *out)
 {
 	struct uri *s = (void *)iface;
 	raven_trace_note("raven-xaml: Uri.Query getter called\n");
+	uri_trace_callback_caller(s, "Query", __builtin_return_address(0));
 	return uri_slice(s, s->path_end, s->query_end, out);
 }
 static HRESULT WINAPI uri_fragment(uri_i *iface, HSTRING *out)
@@ -180,6 +209,7 @@ static HRESULT WINAPI uri_notimpl_decoder(uri_i *iface, __x_ABI_CWindows_CFounda
 	if (!out) return E_POINTER;
 	*out = NULL;
 	raven_trace_note("raven-xaml: Uri.QueryParsed getter called\n");
+	uri_trace_callback_caller(self, "QueryParsed", __builtin_return_address(0));
 	/* URI.Query includes the leading question mark, while the decoder constructor accepts the query text. */
 	hr = uri_slice(self, self->path_end + (self->path_end < self->query_end), self->query_end, &query);
 	if (FAILED(hr)) return hr;

@@ -21,6 +21,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace raven {
@@ -518,8 +519,24 @@ void register_font_service(ApiRegistry &registry, KernelContext &)
 	});
 	// The component reports what it cannot do here; the text goes to the trace only.
 	registry.add("RavenTrace", 1, [](ApiCall &call) {
-		if (std::getenv("RAVEN_TRACE_DWRITE"))
-			std::fprintf(stderr, "%s\n", call.narrow(call[0], 512).c_str());
+		if (std::getenv("RAVEN_TRACE_DWRITE")) {
+			const auto message = call.narrow(call[0], 512);
+			const char *const prefixes = std::getenv("RAVEN_TRACE_DWRITE_PREFIX");
+			bool accepted = !prefixes;
+			if (prefixes) {
+				const std::string_view text(message), list(prefixes);
+				for (size_t begin = 0; begin < list.size();) {
+					const size_t end = list.find(',', begin);
+					auto prefix = list.substr(begin, end == list.npos ? list.size() - begin : end - begin);
+					while (!prefix.empty() && prefix.front() == ' ') prefix.remove_prefix(1);
+					while (!prefix.empty() && prefix.back() == ' ') prefix.remove_suffix(1);
+					if (!prefix.empty() && text.starts_with(prefix)) { accepted = true; break; }
+					if (end == list.npos) break;
+					begin = end + 1;
+				}
+			}
+			if (accepted) std::fprintf(stderr, "%s\n", message.c_str());
+		}
 	});
 }
 

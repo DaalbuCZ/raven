@@ -18,6 +18,7 @@
 #include <windows.applicationmodel.activation.h>
 #include "xaml_internal.h"
 #include "events.h"
+#include "windows_ui_xaml_application_overrides.h"
 
 #define ALLOC(size) HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (size))
 #define FREE(block) HeapFree(GetProcessHeap(), 0, (block))
@@ -34,6 +35,13 @@ static const WCHAR application_name[] = L"Windows.ApplicationModel.Core.CoreAppl
 static const WCHAR view_name[] = L"Windows.ApplicationModel.Core.CoreApplicationView";
 static const WCHAR launch_name[] = L"Windows.ApplicationModel.Activation.LaunchActivatedEventArgs";
 static const WCHAR protocol_name[] = L"Windows.ApplicationModel.Activation.ProtocolActivatedEventArgs";
+
+/* A packaged protocol activation can arrive once on startup and again through the desktop
+ * same-instance relay. OAuth codes are single use, so comparing the URI keeps a duplicate
+ * activation from exchanging the same code twice. Keep only the most recent URI in memory. */
+static WCHAR last_protocol_uri[4097];
+static UINT32 last_protocol_uri_length;
+static BOOL last_protocol_uri_valid;
 
 /* engine-internal, package.c: the package-relative application id the manifest beside the image declares, or nothing
  * when the process carries no manifest identity */
@@ -280,6 +288,7 @@ struct launch_args {
 	struct protocol_interface protocol;
 	IInspectable *uri;
 	ActivationKind kind;
+	ApplicationExecutionState previous_state;
 	struct raven_weak_source weak;
 };
 static HRESULT WINAPI args_query(IActivatedEventArgs *iface, REFIID iid, void **out)
@@ -353,7 +362,7 @@ static HRESULT WINAPI args_kind(IActivatedEventArgs *iface, ActivationKind *out)
 static HRESULT WINAPI args_state(IActivatedEventArgs *iface, ApplicationExecutionState *out)
 {
 	if (!out) return E_POINTER;
-	*out = ApplicationExecutionState_NotRunning;
+	*out = ((struct launch_args *)iface)->previous_state;
 	return S_OK;
 }
 static HRESULT WINAPI args_splash(IActivatedEventArgs *iface, ISplashScreen **out)
@@ -443,7 +452,8 @@ HRESULT raven_launch_arguments_create(IInspectable **out)
 	return S_OK;
 }
 
-HRESULT raven_protocol_arguments_create(const WCHAR *uri_text, UINT32 uri_length, IInspectable **out)
+HRESULT raven_protocol_arguments_create_with_state(const WCHAR *uri_text, UINT32 uri_length,
+	INT32 previous_state, IInspectable **out)
 {
 	struct launch_args *args;
 	HRESULT result;
@@ -455,6 +465,7 @@ HRESULT raven_protocol_arguments_create(const WCHAR *uri_text, UINT32 uri_length
 	args->iface.lpVtbl = &args_table;
 	args->refs = 1;
 	args->kind = ActivationKind_Protocol;
+	args->previous_state = previous_state;
 	args->protocol.lpVtbl = &protocol_table;
 	result = raven_xaml_uri_create(uri_text, uri_length, &args->uri);
 	if (FAILED(result)) { FREE(args); return result; }
@@ -462,6 +473,11 @@ HRESULT raven_protocol_arguments_create(const WCHAR *uri_text, UINT32 uri_length
 	InterlockedIncrement(&raven_xaml_objects);
 	*out = (IInspectable *)&args->iface;
 	return S_OK;
+}
+
+HRESULT raven_protocol_arguments_create(const WCHAR *uri_text, UINT32 uri_length, IInspectable **out)
+{
+	return raven_protocol_arguments_create_with_state(uri_text, uri_length, ApplicationExecutionState_NotRunning, out);
 }
 
 struct launch_dispatch {
@@ -524,6 +540,62 @@ struct session {
 	IFrameworkView *framework;
 	async_action *activation;
 };
+
+HRESULT raven_application_dispatch_protocol_activation(IInspectable *args)
+{
+	IInspectable *application = NULL;
+	__x_ABI_CWindows_CUI_CXaml_CIApplicationOverrides *overrides = NULL;
+	HRESULT result;
+	if (!args) return E_POINTER;
+	struct launch_args *activation = (struct launch_args *)args;
+	{
+		char line[128]; wsprintfA(line, "raven-startup: protocol dedupe args kind=%u has-uri=%u\n",
+			(unsigned)activation->kind, activation->uri != NULL); raven_trace_note(line);
+	}
+	if (activation->kind == ActivationKind_Protocol && activation->uri) {
+		__x_ABI_CWindows_CFoundation_CIUriRuntimeClass *uri = NULL;
+		HRESULT uri_result = IInspectable_QueryInterface(activation->uri,
+			&IID___x_ABI_CWindows_CFoundation_CIUriRuntimeClass, (void **)&uri);
+		{ char line[128]; wsprintfA(line, "raven-startup: protocol dedupe uri-query hr=0x%08lx\n", (unsigned long)uri_result); raven_trace_note(line); }
+		if (SUCCEEDED(uri_result)) {
+			HSTRING raw = NULL;
+			HRESULT raw_result = uri->lpVtbl->get_RawUri(uri, &raw);
+			{ char line[128]; wsprintfA(line, "raven-startup: protocol dedupe raw-uri hr=0x%08lx\n", (unsigned long)raw_result); raven_trace_note(line); }
+			if (SUCCEEDED(raw_result)) {
+				UINT32 length = 0;
+				const WCHAR *text = WindowsGetStringRawBuffer(raw, &length);
+				if (text && length <= ARRAYSIZE(last_protocol_uri) - 1) {
+					BOOL duplicate = last_protocol_uri_valid && length == last_protocol_uri_length &&
+						!memcmp(text, last_protocol_uri, length * sizeof(WCHAR));
+					char line[128]; wsprintfA(line, "raven-startup: protocol dedupe uri-length=%u previous=%u duplicate=%u\n",
+						length, last_protocol_uri_length, duplicate); raven_trace_note(line);
+					if (duplicate) {
+						raven_trace_note("raven-startup: duplicate protocol activation suppressed\n");
+						WindowsDeleteString(raw);
+						uri->lpVtbl->Release(uri);
+						return S_OK;
+					}
+					memcpy(last_protocol_uri, text, length * sizeof(WCHAR));
+					last_protocol_uri[length] = 0;
+					last_protocol_uri_length = length;
+					last_protocol_uri_valid = TRUE;
+				}
+				WindowsDeleteString(raw);
+			}
+			uri->lpVtbl->Release(uri);
+		}
+	}
+	result = raven_xaml_application_current(&application);
+	if (SUCCEEDED(result))
+		result = IInspectable_QueryInterface(application, &IID__x_ABI_CWindows_CUI_CXaml_CIApplicationOverrides,
+			(void **)&overrides);
+	if (SUCCEEDED(result))
+		result = overrides->lpVtbl->OnActivated(overrides, (uintptr_t)args);
+	if (overrides) overrides->lpVtbl->Release(overrides);
+	if (application) IInspectable_Release(application);
+	return result;
+}
+
 static void dispose_session(struct session *session)
 {
 	TlsSetValue(session_tls, NULL);
@@ -606,6 +678,7 @@ static HRESULT WINAPI activation_instance(IActivationFactory *iface, IInspectabl
  * independent ones; every instance owns its entries, its refcount and its own critical section, so two activated
  * results share nothing. The class is claimed: GetRuntimeClassName answers the runtime class name on every part. */
 static const WCHAR property_set_name[] = L"Windows.Foundation.Collections.PropertySet";
+static const WCHAR application_data_composite_value_name[] = L"Windows.Storage.ApplicationDataCompositeValue";
 
 struct property_entry {
 	HSTRING key;
@@ -617,6 +690,7 @@ struct property_set_object {
 	__FIMapView_2_HSTRING_IInspectable view;
 	LONG refs;
 	BOOL tracked;	/* activation-created instances count against DllCanUnloadNow; the Properties instance does not */
+	BOOL composite;	/* activation-created ApplicationDataCompositeValue shares the PropertySet map implementation */
 	CRITICAL_SECTION lock;
 	struct property_entry *entries;
 	UINT32 count;
@@ -709,7 +783,8 @@ static HRESULT WINAPI property_query(struct property_set_object *self, REFIID ii
 	static HRESULT WINAPI part##_iids(iface_type *iface, ULONG *count, IID **iids) \
 	{ (void)iface; return no_iids(count, iids); } \
 	static HRESULT WINAPI part##_class(iface_type *iface, HSTRING *out) \
-	{ (void)iface; return class_string(property_set_name, out); } \
+	{ struct property_set_object *self = CONTAINING_RECORD(iface, struct property_set_object, member); \
+		return class_string(self->composite ? application_data_composite_value_name : property_set_name, out); } \
 	static HRESULT WINAPI part##_trust(iface_type *iface, TrustLevel *out) \
 	{ (void)iface; return base_trust(out); }
 
@@ -949,7 +1024,7 @@ static const __FIMapView_2_HSTRING_IInspectableVtbl property_view_table = {
 
 /* Every instance — the process-wide Properties one and each activation result — starts with the one reference its
  * creator holds; tracked instances balance DllCanUnloadNow, which the Properties instance must never block. */
-static HRESULT property_set_create(struct property_set_object **out, BOOL tracked)
+static HRESULT property_set_create(struct property_set_object **out, BOOL tracked, BOOL composite)
 {
 	struct property_set_object *self = ALLOC(sizeof *self);
 	if (!self) return E_OUTOFMEMORY;
@@ -958,6 +1033,7 @@ static HRESULT property_set_create(struct property_set_object **out, BOOL tracke
 	self->view.lpVtbl = &property_view_table;
 	self->refs = 1;
 	self->tracked = tracked;
+	self->composite = composite;
 	self->entries = NULL;
 	self->count = 0;
 	self->capacity = 0;
@@ -971,14 +1047,14 @@ static HRESULT property_set_create(struct property_set_object **out, BOOL tracke
 /* The class factory. PropertySet is activatable: ActivateInstance really creates, and two results share nothing. */
 static LONG property_factory_refs;
 static IActivationFactory property_factory;
+static IActivationFactory composite_value_factory;
 static HRESULT WINAPI property_factory_query(IActivationFactory *iface, REFIID iid, void **out)
 {
-	(void)iface;
 	if (!out) return E_POINTER;
 	*out = NULL;
 	if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_IInspectable) ||
 		IsEqualIID(iid, &IID_IActivationFactory))
-		*out = &property_factory;
+		*out = iface;
 	else
 		return E_NOINTERFACE;
 	InterlockedIncrement(&property_factory_refs);
@@ -989,17 +1065,16 @@ static ULONG WINAPI property_factory_release(IActivationFactory *iface) { (void)
 static HRESULT WINAPI property_factory_iids(IActivationFactory *iface, ULONG *count, IID **iids)
 { (void)iface; return no_iids(count, iids); }
 static HRESULT WINAPI property_factory_class(IActivationFactory *iface, HSTRING *out)
-{ (void)iface; return class_string(property_set_name, out); }
+{ return class_string(iface == &composite_value_factory ? application_data_composite_value_name : property_set_name, out); }
 static HRESULT WINAPI property_factory_trust(IActivationFactory *iface, TrustLevel *out)
 { (void)iface; return base_trust(out); }
 static HRESULT WINAPI property_factory_activate(IActivationFactory *iface, IInspectable **out)
 {
 	struct property_set_object *self;
 	HRESULT result;
-	(void)iface;
 	if (!out) return E_POINTER;
 	*out = NULL;
-	result = property_set_create(&self, TRUE);
+	result = property_set_create(&self, TRUE, iface == &composite_value_factory);
 	if (FAILED(result)) return result;
 	*out = (IInspectable *)&self->base;
 	return S_OK;
@@ -1009,6 +1084,7 @@ static const IActivationFactoryVtbl property_factory_table = {
 	property_factory_iids, property_factory_class, property_factory_trust, property_factory_activate
 };
 static IActivationFactory property_factory = {&property_factory_table};
+static IActivationFactory composite_value_factory = {&property_factory_table};
 
 /* The activation-chain entry, exported so a guest reaches the factory before the class's catalog entry lands. */
 __declspec(dllexport) HRESULT raven_property_set_factory(HSTRING name, IActivationFactory **out)
@@ -1018,11 +1094,15 @@ __declspec(dllexport) HRESULT raven_property_set_factory(HSTRING name, IActivati
 	if (!out) return E_POINTER;
 	*out = NULL;
 	text = WindowsGetStringRawBuffer(name, &length);
-	if (!text || length != ARRAYSIZE(property_set_name) - 1 ||
-		CompareStringOrdinal(text, (int)length, property_set_name, -1, FALSE) != CSTR_EQUAL)
+	if (text && length == ARRAYSIZE(property_set_name) - 1 &&
+		CompareStringOrdinal(text, (int)length, property_set_name, -1, FALSE) == CSTR_EQUAL)
+		*out = &property_factory;
+	else if (text && length == ARRAYSIZE(application_data_composite_value_name) - 1 &&
+		CompareStringOrdinal(text, (int)length, application_data_composite_value_name, -1, FALSE) == CSTR_EQUAL)
+		*out = &composite_value_factory;
+	else
 		return CLASS_E_CLASSNOTAVAILABLE;
 	InterlockedIncrement(&property_factory_refs);
-	*out = &property_factory;
 	return S_OK;
 }
 
@@ -1280,7 +1360,7 @@ BOOL raven_application_notify(DWORD reason, void *reserved)
 		InitializeCriticalSection(&exiting.lock);
 		raven_weak_source_init(&core_application_weak, &application, &factory_refs, core_application_weak_query);
 		/* the process-wide Properties instance is created once here and holds its own reference for the engine's life */
-		if (FAILED(property_set_create(&property_set_properties, FALSE))) {
+		if (FAILED(property_set_create(&property_set_properties, FALSE, FALSE))) {
 			DeleteCriticalSection(&exiting.lock);
 			DeleteCriticalSection(&application_lock);
 			TlsFree(session_tls);

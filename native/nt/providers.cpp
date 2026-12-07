@@ -2585,6 +2585,29 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 				const auto code=uint32_t(process.api_arguments(1)[0]);
 				if (kernel_ptr && kernel_ptr->describe_stack)
 					std::cerr << "raven: " << api_name << '(' << code << ") from" << kernel_ptr->describe_stack() << '\n';
+				if (std::getenv("RAVEN_TRACE_ABORT_CONTEXT")) {
+					const auto registers = process.context().registers;
+					std::cerr << "raven: exit context code=" << code << " rax=" << std::hex << registers.rax
+						<< " rbx=" << registers.rbx << " rsi=" << registers.rsi << " rdi=" << registers.rdi
+						<< " rsp=" << registers.rsp;
+					try {
+						const auto object = process.read_memory(registers.rsi, sizeof(uint64_t));
+						uint64_t vtable = 0;
+						std::memcpy(&vtable, object.data(), sizeof vtable);
+						const auto slot = process.read_memory(vtable + 0x18, sizeof(uint64_t));
+						uint64_t target = 0;
+						std::memcpy(&target, slot.data(), sizeof target);
+						std::cerr << " rsi_vtable=" << vtable << " slot3=" << target;
+						for (const auto &[module_name, module] : modules.all())
+							if (target >= module->loaded.base() && target < module->loaded.base() + module->image.image_size) {
+								std::cerr << " (" << module_name << '+' << (target - module->loaded.base()) << ')';
+								break;
+							}
+					} catch (const std::exception &) {
+						std::cerr << " rsi_vtable=unreadable";
+					}
+					std::cerr << std::dec << '\n';
+				}
 				if (std::getenv("RAVEN_DUMP_EXIT_CONTEXT")) try {
 					const auto registers = process.context().registers;
 					std::cerr << "raven: exit context rip=" << std::hex << registers.rip << " rsp=" << registers.rsp
@@ -2593,7 +2616,8 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 						<< " r9=" << registers.r9 << " r10=" << registers.r10 << " r11=" << registers.r11
 						<< " rsi=" << registers.rsi << " rdi=" << registers.rdi << " r12=" << registers.r12
 						<< " r13=" << registers.r13 << " r14=" << registers.r14 << " r15=" << registers.r15 << std::dec << '\n';
-					for (const auto &[name, address] : {std::pair{"rsi", registers.rsi}, std::pair{"r14", registers.r14},
+					for (const auto &[name, address] : {std::pair{"rsi", registers.rsi}, std::pair{"rbx", registers.rbx},
+						std::pair{"r14", registers.r14},
 						std::pair{"r15-4", registers.r15 - 4}}) {
 						try {
 							const auto bytes = process.read_memory(address, 0x20);
@@ -2662,6 +2686,30 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 						std::cerr << " from " << module_name << '+' << std::hex << caller - module->loaded.base() << std::dec;
 				if (std::getenv("RAVEN_TRACE_STACK") && kernel_ptr && kernel_ptr->describe_stack)
 					std::cerr << " stack:" << kernel_ptr->describe_stack();
+				// Temporary Shapr3D diagnosis: abort is reached when a noexcept cleanup fails while unwinding.
+				// Preserve the caller's HRESULT and the interface method being cleaned up without dumping object data.
+				if ((api_name == "abort" || api_name == "ExitProcess") && std::getenv("RAVEN_TRACE_ABORT_CONTEXT")) {
+					const auto registers = process.context().registers;
+					std::cerr << "\nraven: abort context hr=" << std::hex << uint32_t(registers.rax)
+						<< " rsi=" << registers.rsi << " rdi=" << registers.rdi << std::dec;
+					try {
+						const auto object = process.read_memory(registers.rsi, sizeof(uint64_t));
+						uint64_t vtable = 0;
+						std::memcpy(&vtable, object.data(), sizeof vtable);
+						const auto method = process.read_memory(vtable + 0x18, sizeof(uint64_t));
+						uint64_t target = 0;
+						std::memcpy(&target, method.data(), sizeof target);
+						std::cerr << " vtable=" << std::hex << vtable << " slot3=" << target;
+						for (const auto &[module_name, module] : modules.all())
+							if (target >= module->loaded.base() && target < module->loaded.base() + module->image.image_size) {
+								std::cerr << " (" << module_name << '+' << (target - module->loaded.base()) << ')';
+								break;
+							}
+					} catch (const std::exception &) {
+						std::cerr << " vtable=unreadable";
+					}
+					std::cerr << std::dec << '\n';
+				}
 				if (threads_ptr)
 					std::cerr << " on thread " << threads_ptr->current_id();
 				std::cerr << '\n';
@@ -2689,9 +2737,11 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 						if (base) {
 							const uint64_t address = base + std::stoull(where.substr(plus + 1), nullptr, 16);
 							const size_t count = std::stoul(text.substr(third + 1));
+							const char *repeat_text = std::getenv("RAVEN_BREAK_EXEC_REPEAT_HITS");
+							const size_t repeat_hits = repeat_text ? std::stoul(repeat_text) : 0;
 							std::cerr << "raven: execute breakpoint armed at " << where << " after " << api_name << ':' << seen[api_name]
-								<< " for " << count << " instructions\n";
-							process.break_on_execute(address, count, [&modules, &process, address](uint64_t rip) {
+								<< (repeat_hits ? " for " + std::to_string(repeat_hits) + " hits\n" : " for " + std::to_string(count) + " instructions\n");
+							auto trace_break = [&modules, &process, address](uint64_t rip) {
 								const auto registers = process.context().registers;
 								std::cerr << "exec-step";
 								for (const auto &[name, module] : modules.all())
@@ -2704,6 +2754,17 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 									<< " r13 " << registers.r13 << " r14 " << registers.r14 << " r15 " << registers.r15
 									<< " rsp " << registers.rsp << std::dec << '\n';
 								if (rip == address && std::getenv("RAVEN_BREAK_EXEC_DUMP")) {
+					try {
+						const auto stack = process.read_memory(registers.rsp, 16 * sizeof(uint64_t));
+						std::cerr << "raven: execute breakpoint stack";
+						for (size_t offset = 0; offset + sizeof(uint64_t) <= stack.size(); offset += sizeof(uint64_t)) {
+							uint64_t value = 0;
+							std::memcpy(&value, stack.data() + offset, sizeof value);
+							std::cerr << " +" << std::hex << offset << '=' << value;
+						}
+						std::cerr << std::dec << '\n';
+					} catch (const std::exception &) {
+					}
 									for (const auto [name, object] : {std::pair{"rcx", registers.rcx}, std::pair{"r8", registers.r8}}) {
 										try {
 											const auto bytes = process.read_memory(object, 0x40);
@@ -2718,7 +2779,26 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 										}
 									}
 								}
-							});
+								if (rip == address && std::getenv("RAVEN_BREAK_EXEC_REFCOUNT")) try {
+									const auto header = process.read_memory(registers.rbx, 0x20);
+									uint64_t vtable = 0, count = 0;
+									std::memcpy(&vtable, header.data(), sizeof vtable);
+									std::memcpy(&count, header.data() + 0x18, sizeof count);
+									std::cerr << "raven: refcount object vtable=" << std::hex << vtable << " count=" << count;
+									for (const auto &[module_name, module] : modules.all())
+										if (vtable >= module->loaded.base() && vtable < module->loaded.base() + module->image.image_size) {
+											std::cerr << " (" << module_name << '+' << (vtable - module->loaded.base()) << ')';
+											break;
+										}
+									std::cerr << std::dec << '\n';
+								} catch (const std::exception &) {
+									std::cerr << "raven: refcount object unreadable\n";
+								}
+							};
+							if (repeat_hits)
+								process.break_on_execute_repeated(address, repeat_hits, std::move(trace_break));
+							else
+								process.break_on_execute(address, count, std::move(trace_break));
 						} else {
 							std::cerr << "raven: execute breakpoint module not loaded: " << where.substr(0, plus) << '\n';
 						}

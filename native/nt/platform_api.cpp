@@ -1,6 +1,7 @@
 #include <array>
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include "elevation.h"
 #include "hash.h"
 #include "host_names.h"
@@ -1281,6 +1282,8 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 	// programs built with C++/WinRT write themselves for references. A copy owns its characters in the same block; a reference points at
 	// the caller's.
 	const auto make_hstring = [&context](ApiCall &call, uint64_t source, uint32_t length, uint64_t out) -> uint32_t {
+		if (source == 0 && length && std::getenv("RAVEN_TRACE_HSTRING_INVALID"))
+			std::fprintf(stderr, "raven: HSTRING invalid source length=%u\n", length);
 		if (!out)
 			return 0x80070057U;
 		if (!length) {
@@ -1301,7 +1304,13 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 		call.store_pointer(out, block);
 		return 0;
 	};
-	registry.add("WindowsCreateString", 3, [make_hstring](ApiCall &call) { call.ret(make_hstring(call, call[0], call.u32(1), call[2])); });
+	registry.add("WindowsCreateString", 3, [make_hstring](ApiCall &call) {
+		const uint32_t status = make_hstring(call, call[0], call.u32(1), call[2]);
+		if (status == 0 && call.u32(1) == 2 && std::getenv("RAVEN_TRACE_HSTRING_INVALID"))
+			std::fprintf(stderr, "raven: HSTRING create length=2 source=%llx header=%llx\n",
+				static_cast<unsigned long long>(call[0]), static_cast<unsigned long long>(call.load_pointer(call[2])));
+		call.ret(status);
+	});
 	registry.add("WindowsDuplicateString", 2, [make_hstring](ApiCall &call) {
 		if (!call[0]) {
 			if (call[1])
@@ -1314,6 +1323,20 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 		(void)width;
 	});
 	registry.add("WindowsCreateStringReference", 4, [](ApiCall &call) {
+		if (call.u32(1) && (call[0] < 0x10000 || call[0] >= 0x0000800000000000ULL) &&
+			std::getenv("RAVEN_TRACE_HSTRING_INVALID")) {
+			uint64_t caller = 0;
+			try {
+				const auto registers = call.process.context().registers;
+				const auto stack = call.process.read_memory(registers.rsp, sizeof caller);
+				std::memcpy(&caller, stack.data(), sizeof caller);
+			} catch (const std::exception &) {
+			}
+			std::fprintf(stderr, "raven: HSTRING reference noncanonical source length=%u caller=%llx\n", call.u32(1),
+				static_cast<unsigned long long>(caller));
+		}
+		if (!call[0] && call.u32(1) && std::getenv("RAVEN_TRACE_HSTRING_INVALID"))
+			std::fprintf(stderr, "raven: HSTRING reference invalid source length=%u\n", call.u32(1));
 		if (!call[2] || !call[3]) {
 			call.ret(0x80070057U);
 			return;
@@ -1332,6 +1355,9 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 		std::memcpy(header.data() + 16, &source, width);
 		call.write(call[2], header);
 		call.store_pointer(call[3], call[2]);
+		if (length == 2 && std::getenv("RAVEN_TRACE_HSTRING_INVALID"))
+			std::fprintf(stderr, "raven: HSTRING reference length=2 source=%llx header=%llx\n",
+				static_cast<unsigned long long>(source), static_cast<unsigned long long>(call[2]));
 		call.ret(0);
 	});
 	registry.add("WindowsDeleteString", 1, [&context](ApiCall &call) {
@@ -1340,6 +1366,35 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 		call.ret(0);
 	});
 	registry.add("WindowsGetStringRawBuffer", 2, [](ApiCall &call) {
+		if (call[0] && std::getenv("RAVEN_TRACE_HSTRING_INVALID")) {
+			const uint32_t length = call.load<uint32_t>(call[0] + 4);
+			const uint64_t buffer = call.load_pointer(call[0] + 16);
+			if (length && !buffer)
+				std::fprintf(stderr, "raven: HSTRING invalid buffer length=%u\n", length);
+			if (length && (buffer < 0x10000 || buffer >= 0x0000800000000000ULL)) {
+				uint64_t caller = 0;
+				try {
+					const auto registers = call.process.context().registers;
+					const auto stack = call.process.read_memory(registers.rsp, sizeof caller);
+					std::memcpy(&caller, stack.data(), sizeof caller);
+				} catch (const std::exception &) {
+				}
+				const uint32_t flags = call.load<uint32_t>(call[0]);
+				std::fprintf(stderr, "raven: HSTRING raw buffer noncanonical handle=%llx length=%u flags=%08x caller=%llx\n",
+					static_cast<unsigned long long>(call[0]), length, flags, static_cast<unsigned long long>(caller));
+				try {
+					const auto header = call.read(call[0], 32);
+					std::fprintf(stderr, "raven: HSTRING header words");
+					for (size_t offset = 0; offset + sizeof(uint64_t) <= header.size(); offset += sizeof(uint64_t)) {
+						uint64_t word = 0;
+						std::memcpy(&word, header.data() + offset, sizeof word);
+						std::fprintf(stderr, " +%02zx=%016llx", offset, static_cast<unsigned long long>(word));
+					}
+					std::fprintf(stderr, "\n");
+				} catch (const std::exception &) {
+				}
+			}
+		}
 		if (!call[0]) {
 			if (call[1])
 				call.store<uint32_t>(call[1], 0);
@@ -1480,6 +1535,45 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 			}
 		}
 		record.exception = call[2];
+		if (error == 0x80131509U && record.exception && std::getenv("RAVEN_DUMP_MANAGED_EXCEPTION")) try {
+			const auto classify = [&context, &call](uint64_t value) {
+				for (const auto &[name, module] : context.modules.all())
+					if (value >= module->loaded.base() && value < module->loaded.base() + module->image.image_size) {
+						char description[96];
+						std::snprintf(description, sizeof description, "%s+%llx", name.c_str(),
+							static_cast<unsigned long long>(value - module->loaded.base()));
+						return std::string(description);
+					}
+				if (value < 0x10000 || value >= 0x0000800000000000ULL)
+					return std::string("immediate");
+				try {
+					const auto first = call.process.read_memory(value, sizeof(uint64_t));
+					uint64_t word = 0;
+					std::memcpy(&word, first.data(), sizeof word);
+					for (const auto &[name, module] : context.modules.all())
+						if (word >= module->loaded.base() && word < module->loaded.base() + module->image.image_size) {
+							char description[104];
+							std::snprintf(description, sizeof description, "object:%s+%llx", name.c_str(),
+								static_cast<unsigned long long>(word - module->loaded.base()));
+							return std::string(description);
+						}
+					return std::string("object");
+				} catch (const std::exception &) {
+					return std::string("unreadable");
+				}
+			};
+			std::fprintf(stderr, "raven: managed exception fields");
+			for (size_t offset = 0; offset < 0x80; offset += sizeof(uint64_t)) {
+				const auto bytes = call.process.read_memory(record.exception + offset, sizeof(uint64_t));
+				uint64_t value = 0;
+				std::memcpy(&value, bytes.data(), sizeof value);
+				const auto kind = classify(value);
+				std::fprintf(stderr, " +%02zx=%s", offset, kind.c_str());
+			}
+			std::fprintf(stderr, "\n");
+		} catch (const std::exception &) {
+			std::fprintf(stderr, "raven: managed exception layout unreadable\n");
+		}
 		if (std::getenv("RAVEN_TRACE_EXCEPTIONS")) {
 			std::fprintf(stderr, "raven: originated language error %08x exception %llx message \"", error,
 				static_cast<unsigned long long>(record.exception));			for (char16_t character : record.message) {
@@ -1737,6 +1831,15 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 		call.ret(0x80040154U);
 	});
 	registry.add("RoActivateInstance", 2, [](ApiCall &call) {
+		if (std::getenv("RAVEN_TRACE_FAIL") && call[0]) {
+			std::string name;
+			try {
+				const auto length = std::min<uint32_t>(call.load<uint32_t>(call[0] + 4), 200);
+				const auto text = call.read(call.load_pointer(call[0] + 16), length * 2);
+				for (size_t i = 0; i < length; ++i) name.push_back(text[i * 2 + 1] ? '?' : char(text[i * 2]));
+			} catch (const ApiFault &) {}
+			std::fprintf(stderr, "raven: no Windows Runtime activation class %s\n", name.c_str());
+		}
 		if (call[1])
 			call.store_pointer(call[1], 0);
 		call.ret(0x80040154U);

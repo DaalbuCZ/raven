@@ -20,6 +20,7 @@
 #define WIDL_using_Windows_Foundation
 #include <windows.h>
 #include <winstring.h>
+#include <stddef.h>
 #include "xaml_internal.h"
 #include "windows.foundation.h"
 #include "windows.system.threading.h"
@@ -418,5 +419,335 @@ HRESULT raven_thread_pool_factory(HSTRING name, IActivationFactory **out)
 	pool_factory_instance.statics.owner = &pool_factory_instance;
 	InterlockedIncrement(&pool_factory_instance.refs);
 	*out = (IActivationFactory *)&pool_factory_instance.activation;
+	return S_OK;
+}
+
+/* ---- Windows.System.Threading.ThreadPoolTimer ----
+ * Shapr creates these timers while exchanging its browser-auth code. Keep the timer and both
+ * delegate references alive until the worker has delivered its last callback. */
+static const WCHAR timer_class_name[] = L"Windows.System.Threading.ThreadPoolTimer";
+typedef struct timer_iface timer_iface;
+typedef struct timer_delegate timer_delegate;
+typedef struct timer_statics_iface timer_statics_iface;
+typedef struct timer_factory timer_factory;
+typedef struct __x_ABI_CWindows_CFoundation_CTimeSpan timer_timespan;
+
+static const IID timer_iid = {0x594ebe78, 0x55ea, 0x4a88, {0xa5,0x0d,0x34,0x02,0xae,0x1f,0x9c,0xf2}};
+static const IID timer_statics_iid = {0x1a8a9d02, 0xe482, 0x461b, {0xb8,0xc7,0x8e,0xfa,0xd1,0xcc,0xe5,0x90}};
+
+static void timer_trace(const char *message)
+{
+	if (GetEnvironmentVariableA("RAVEN_TRACE_THREAD_POOL_TIMER", NULL, 0))
+		raven_trace_note(message);
+}
+
+struct timer_iface_vtbl {
+	HRESULT (WINAPI *QueryInterface)(timer_iface *, REFIID, void **);
+	ULONG (WINAPI *AddRef)(timer_iface *);
+	ULONG (WINAPI *Release)(timer_iface *);
+	HRESULT (WINAPI *GetIids)(timer_iface *, ULONG *, IID **);
+	HRESULT (WINAPI *GetRuntimeClassName)(timer_iface *, HSTRING *);
+	HRESULT (WINAPI *GetTrustLevel)(timer_iface *, TrustLevel *);
+	HRESULT (WINAPI *get_Period)(timer_iface *, timer_timespan *);
+	HRESULT (WINAPI *get_Delay)(timer_iface *, timer_timespan *);
+	HRESULT (WINAPI *Cancel)(timer_iface *);
+};
+struct timer_iface { const struct timer_iface_vtbl *lpVtbl; };
+
+struct timer_delegate_vtbl {
+	HRESULT (WINAPI *QueryInterface)(timer_delegate *, REFIID, void **);
+	ULONG (WINAPI *AddRef)(timer_delegate *);
+	ULONG (WINAPI *Release)(timer_delegate *);
+	HRESULT (WINAPI *Invoke)(timer_delegate *, timer_iface *);
+};
+struct timer_delegate { const struct timer_delegate_vtbl *lpVtbl; };
+
+struct timer_statics_vtbl {
+	HRESULT (WINAPI *QueryInterface)(timer_statics_iface *, REFIID, void **);
+	ULONG (WINAPI *AddRef)(timer_statics_iface *);
+	ULONG (WINAPI *Release)(timer_statics_iface *);
+	HRESULT (WINAPI *GetIids)(timer_statics_iface *, ULONG *, IID **);
+	HRESULT (WINAPI *GetRuntimeClassName)(timer_statics_iface *, HSTRING *);
+	HRESULT (WINAPI *GetTrustLevel)(timer_statics_iface *, TrustLevel *);
+	HRESULT (WINAPI *CreatePeriodicTimer)(timer_statics_iface *, timer_delegate *, timer_timespan, timer_iface **);
+	HRESULT (WINAPI *CreateTimer)(timer_statics_iface *, timer_delegate *, timer_timespan, timer_iface **);
+	HRESULT (WINAPI *CreatePeriodicTimerWithCompletion)(timer_statics_iface *, timer_delegate *, timer_timespan, timer_delegate *, timer_iface **);
+	HRESULT (WINAPI *CreateTimerWithCompletion)(timer_statics_iface *, timer_delegate *, timer_timespan, timer_delegate *, timer_iface **);
+};
+struct timer_statics_iface { const struct timer_statics_vtbl *lpVtbl; timer_factory *owner; };
+struct timer_factory { IActivationFactory timer_activation; timer_statics_iface timer_statics; LONG refs; };
+
+struct thread_pool_timer {
+	timer_iface iface;
+	LONG refs;
+	CRITICAL_SECTION lock;
+	HANDLE cancel_event;
+	timer_delegate *elapsed;
+	timer_delegate *destroyed;
+	INT64 delay_ticks, period_ticks;
+	BOOL periodic, cancelled, worker_ref, finished;
+};
+
+static void timer_delegate_addref(timer_delegate *delegate)
+{
+	if (delegate) delegate->lpVtbl->AddRef(delegate);
+}
+static void timer_delegate_release(timer_delegate *delegate)
+{
+	if (delegate) delegate->lpVtbl->Release(delegate);
+}
+
+static HRESULT WINAPI timer_query(timer_iface *iface, REFIID iid, void **out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_IInspectable) || IsEqualGUID(iid, &timer_iid) || IsEqualGUID(iid, &IID_IAgileObject))
+		*out = iface;
+	else
+		return E_NOINTERFACE;
+	InterlockedIncrement(&((struct thread_pool_timer *)iface)->refs);
+	return S_OK;
+}
+static ULONG WINAPI timer_addref(timer_iface *iface)
+{
+	return (ULONG)InterlockedIncrement(&((struct thread_pool_timer *)iface)->refs);
+}
+static ULONG WINAPI timer_release(timer_iface *iface)
+{
+	struct thread_pool_timer *self = (void *)iface;
+	LONG refs = InterlockedDecrement(&self->refs);
+	if (refs == 1) {
+		EnterCriticalSection(&self->lock);
+		if (self->worker_ref && !self->finished) {
+			self->cancelled = TRUE;
+			SetEvent(self->cancel_event);
+		}
+		LeaveCriticalSection(&self->lock);
+	}
+	if (!refs) {
+		timer_delegate_release(self->elapsed);
+		timer_delegate_release(self->destroyed);
+		CloseHandle(self->cancel_event);
+		DeleteCriticalSection(&self->lock);
+		FREE(self);
+		InterlockedDecrement(&raven_xaml_objects);
+	}
+	return (ULONG)refs;
+}
+static HRESULT WINAPI timer_iids(timer_iface *iface, ULONG *count, IID **iids)
+{
+	(void)iface;
+	if (!count || !iids) return E_POINTER;
+	*iids = CoTaskMemAlloc(sizeof **iids);
+	if (!*iids) { *count = 0; return E_OUTOFMEMORY; }
+	**iids = timer_iid;
+	*count = 1;
+	return S_OK;
+}
+static HRESULT WINAPI timer_class(timer_iface *iface, HSTRING *name)
+{
+	(void)iface;
+	return class_string(timer_class_name, name);
+}
+static HRESULT WINAPI timer_trust(timer_iface *iface, TrustLevel *level)
+{
+	(void)iface;
+	return trust(level);
+}
+static HRESULT WINAPI timer_get_period(timer_iface *iface, timer_timespan *value)
+{
+	if (!value) return E_POINTER;
+	struct thread_pool_timer *self = (void *)iface;
+	value->Duration = self->periodic ? self->period_ticks : 0;
+	return S_OK;
+}
+static HRESULT WINAPI timer_get_delay(timer_iface *iface, timer_timespan *value)
+{
+	if (!value) return E_POINTER;
+	struct thread_pool_timer *self = (void *)iface;
+	value->Duration = self->delay_ticks;
+	return S_OK;
+}
+static HRESULT WINAPI timer_cancel(timer_iface *iface)
+{
+	struct thread_pool_timer *self = (void *)iface;
+	EnterCriticalSection(&self->lock);
+	self->cancelled = TRUE;
+	SetEvent(self->cancel_event);
+	LeaveCriticalSection(&self->lock);
+	return S_OK;
+}
+static const struct timer_iface_vtbl timer_vtbl = {
+	timer_query, timer_addref, timer_release, timer_iids, timer_class, timer_trust,
+	timer_get_period, timer_get_delay, timer_cancel
+};
+
+static DWORD timer_delay_ms(INT64 ticks)
+{
+	if (ticks <= 0) return 0;
+	UINT64 ms = ((UINT64)ticks + 9999) / 10000;
+	return ms >= 0xfffffffeULL ? 0xfffffffeU : (DWORD)ms;
+}
+static DWORD WINAPI timer_thread(void *context)
+{
+	struct thread_pool_timer *self = context;
+	const DWORD first_delay = timer_delay_ms(self->delay_ticks);
+	const DWORD repeat_delay = timer_delay_ms(self->period_ticks);
+	BOOL first = TRUE;
+	for (;;) {
+		DWORD delay = first ? first_delay : repeat_delay;
+		DWORD wait = WaitForSingleObject(self->cancel_event, delay);
+		if (wait != WAIT_TIMEOUT) break;
+		EnterCriticalSection(&self->lock);
+		BOOL invoke = !self->cancelled && self->elapsed != NULL;
+		timer_delegate *handler = invoke ? self->elapsed : NULL;
+		if (handler) timer_delegate_addref(handler);
+		LeaveCriticalSection(&self->lock);
+		if (handler) {
+			handler->lpVtbl->Invoke(handler, &self->iface);
+			timer_delegate_release(handler);
+		}
+		first = FALSE;
+		if (!self->periodic || self->period_ticks <= 0) break;
+	}
+	EnterCriticalSection(&self->lock);
+	self->finished = TRUE;
+	self->worker_ref = FALSE;
+	timer_delegate *destroyed = self->destroyed;
+	if (destroyed) timer_delegate_addref(destroyed);
+	LeaveCriticalSection(&self->lock);
+	if (destroyed) {
+		destroyed->lpVtbl->Invoke(destroyed, &self->iface);
+		timer_delegate_release(destroyed);
+	}
+	timer_release(&self->iface);
+	return 0;
+}
+
+static HRESULT create_thread_pool_timer(timer_delegate *elapsed, timer_timespan delay,
+	timer_delegate *destroyed, BOOL periodic, timer_iface **out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!elapsed || delay.Duration < 0) {
+		timer_trace("raven-xaml: ThreadPoolTimer create rejected arguments\n");
+		return E_INVALIDARG;
+	}
+	struct thread_pool_timer *self = ALLOC(sizeof *self);
+	if (!self) return E_OUTOFMEMORY;
+	self->iface.lpVtbl = &timer_vtbl;
+	self->refs = 1;
+	self->delay_ticks = delay.Duration;
+	self->period_ticks = periodic ? delay.Duration : 0;
+	self->periodic = periodic && delay.Duration > 0;
+	self->cancel_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	if (!self->cancel_event) { FREE(self); return HRESULT_FROM_WIN32(GetLastError()); }
+	InitializeCriticalSection(&self->lock);
+	self->elapsed = elapsed;
+	self->destroyed = destroyed;
+	timer_delegate_addref(elapsed);
+	timer_delegate_addref(destroyed);
+	InterlockedIncrement(&raven_xaml_objects);
+	EnterCriticalSection(&self->lock);
+	self->worker_ref = TRUE;
+	InterlockedIncrement(&self->refs);
+	LeaveCriticalSection(&self->lock);
+	HANDLE thread = CreateThread(NULL, 0, timer_thread, self, 0, NULL);
+	if (!thread) {
+		HRESULT error = HRESULT_FROM_WIN32(GetLastError());
+		EnterCriticalSection(&self->lock);
+		self->worker_ref = FALSE;
+		LeaveCriticalSection(&self->lock);
+		timer_release(&self->iface);
+		timer_release(&self->iface);
+		return error;
+	}
+	CloseHandle(thread);
+	timer_trace("raven-xaml: ThreadPoolTimer worker started\n");
+	*out = &self->iface;
+	return S_OK;
+}
+
+static HRESULT timer_factory_query(timer_factory *self, REFIID iid, void **out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_IInspectable) || IsEqualGUID(iid, &IID_IActivationFactory))
+		*out = &self->timer_activation;
+	else if (IsEqualGUID(iid, &timer_statics_iid))
+		*out = &self->timer_statics;
+	else
+		return E_NOINTERFACE;
+	InterlockedIncrement(&self->refs);
+	return S_OK;
+}
+#define TIMER_FACTORY_BOILERPLATE(part, type) \
+	static HRESULT WINAPI part##_query(type *This, REFIID iid, void **out) { return timer_factory_query(((timer_factory *)((char *)This - offsetof(timer_factory, part))), iid, out); } \
+	static ULONG WINAPI part##_addref(type *This) { return (ULONG)InterlockedIncrement(&((timer_factory *)((char *)This - offsetof(timer_factory, part)))->refs); } \
+	static ULONG WINAPI part##_release(type *This) { return (ULONG)InterlockedDecrement(&((timer_factory *)((char *)This - offsetof(timer_factory, part)))->refs); } \
+	static HRESULT WINAPI part##_iids(type *This, ULONG *count, IID **iids) { (void)This; return no_iids(count, iids); } \
+	static HRESULT WINAPI part##_name(type *This, HSTRING *name) { (void)This; return class_string(timer_class_name, name); } \
+	static HRESULT WINAPI part##_trust(type *This, TrustLevel *level) { (void)This; return trust(level); }
+
+TIMER_FACTORY_BOILERPLATE(timer_activation, IActivationFactory)
+TIMER_FACTORY_BOILERPLATE(timer_statics, timer_statics_iface)
+
+static HRESULT WINAPI timer_factory_activate(IActivationFactory *iface, IInspectable **out)
+{
+	(void)iface;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	return E_ILLEGAL_METHOD_CALL;
+}
+static const IActivationFactoryVtbl timer_activation_vtbl = {
+	timer_activation_query, timer_activation_addref, timer_activation_release,
+	timer_activation_iids, timer_activation_name, timer_activation_trust, timer_factory_activate
+};
+static HRESULT WINAPI statics_create_periodic(timer_statics_iface *iface, timer_delegate *handler,
+	timer_timespan period, timer_iface **out)
+{
+	(void)iface;
+	return create_thread_pool_timer(handler, period, NULL, TRUE, out);
+}
+static HRESULT WINAPI statics_create_once(timer_statics_iface *iface, timer_delegate *handler,
+	timer_timespan delay, timer_iface **out)
+{
+	(void)iface;
+	return create_thread_pool_timer(handler, delay, NULL, FALSE, out);
+}
+static HRESULT WINAPI statics_create_periodic_with_completion(timer_statics_iface *iface, timer_delegate *handler,
+	timer_timespan period, timer_delegate *destroyed, timer_iface **out)
+{
+	(void)iface;
+	return create_thread_pool_timer(handler, period, destroyed, TRUE, out);
+}
+static HRESULT WINAPI statics_create_once_with_completion(timer_statics_iface *iface, timer_delegate *handler,
+	timer_timespan delay, timer_delegate *destroyed, timer_iface **out)
+{
+	(void)iface;
+	return create_thread_pool_timer(handler, delay, destroyed, FALSE, out);
+}
+static const struct timer_statics_vtbl timer_statics_vtbl = {
+	timer_statics_query, timer_statics_addref, timer_statics_release, timer_statics_iids,
+	timer_statics_name, timer_statics_trust, statics_create_periodic, statics_create_once,
+	statics_create_periodic_with_completion, statics_create_once_with_completion
+};
+static timer_factory timer_factory_instance = {
+	{ &timer_activation_vtbl }, { &timer_statics_vtbl, NULL }, 0
+};
+
+HRESULT raven_thread_pool_timer_factory(HSTRING name, IActivationFactory **out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	UINT32 length = 0;
+	const WCHAR *text = WindowsGetStringRawBuffer(name, &length);
+	if (length != ARRAYSIZE(timer_class_name) - 1 ||
+		CompareStringOrdinal(text, (int)length, timer_class_name, (int)(ARRAYSIZE(timer_class_name) - 1), FALSE) != CSTR_EQUAL)
+		return CLASS_E_CLASSNOTAVAILABLE;
+	timer_trace("raven-xaml: ThreadPoolTimer factory activated\n");
+	timer_factory_instance.timer_statics.owner = &timer_factory_instance;
+	InterlockedIncrement(&timer_factory_instance.refs);
+	*out = &timer_factory_instance.timer_activation;
 	return S_OK;
 }

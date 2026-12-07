@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <string_view>
 
 namespace raven {
 
@@ -385,9 +386,25 @@ void register_process_api(ApiRegistry &registry, KernelContext &context)
 	// There is no debugger to receive these messages, so they go nowhere, as on Windows without one; RAVEN_TRACE_DEBUG plays the debugger
 	// and prints them.
 	static const bool debugger = std::getenv("RAVEN_TRACE_DEBUG") != nullptr;
+	static const char *const debug_prefixes = std::getenv("RAVEN_TRACE_DEBUG_PREFIX");
 	registry.add("OutputDebugStringA", 1, [](ApiCall &call) {
-		if (debugger && call[0])
-			std::fprintf(stderr, "debug: %s", call.narrow(call[0]).c_str());
+		if (debugger && call[0]) {
+			const auto message = call.narrow(call[0]);
+			bool accepted = !debug_prefixes;
+			if (debug_prefixes) {
+				const std::string_view text(message), list(debug_prefixes);
+				for (size_t begin = 0; begin < list.size();) {
+					const size_t end = list.find(',', begin);
+					auto prefix = list.substr(begin, end == list.npos ? list.size() - begin : end - begin);
+					while (!prefix.empty() && prefix.front() == ' ') prefix.remove_prefix(1);
+					while (!prefix.empty() && prefix.back() == ' ') prefix.remove_suffix(1);
+					if (!prefix.empty() && text.starts_with(prefix)) { accepted = true; break; }
+					if (end == list.npos) break;
+					begin = end + 1;
+				}
+			}
+			if (accepted) std::fprintf(stderr, "debug: %s", message.c_str());
+		}
 		// A component can arm a hardware watch on an address with a "raven-watch <hex>" line; the next write names its writer.
 		if (call[0]) {
 			const auto text = call.narrow(call[0]);

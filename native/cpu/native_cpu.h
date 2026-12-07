@@ -123,6 +123,8 @@ public:
 	void watch_write(uint64_t address);
 	// Diagnostics: stop at one guest instruction address, then single-step a bounded instruction window.
 	void break_on_execute(uint64_t address, size_t count, std::function<void(uint64_t)> sink);
+	// Diagnostics: observe a bounded number of executions at one guest instruction address.
+	void break_on_execute_repeated(uint64_t address, size_t hits, std::function<void(uint64_t)> sink);
 	// Diagnostics: single-step the next count instructions of the guest, reporting each instruction pointer to the sink.
 	void trace_instructions(size_t count, std::function<void(uint64_t)> sink);
 	// Guest threads share one traced process: the scheduler saves the running thread and loads the next between API calls.

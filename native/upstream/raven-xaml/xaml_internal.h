@@ -207,6 +207,10 @@ HRESULT raven_xaml_application_current(IInspectable **out);
 HRESULT raven_xaml_window_current(IInspectable **out);
 HRESULT raven_launch_arguments_create(IInspectable **out);
 HRESULT raven_protocol_arguments_create(const WCHAR *uri, UINT32 length, IInspectable **out);
+HRESULT raven_protocol_arguments_create_with_state(const WCHAR *uri, UINT32 length,
+	INT32 previous_state, IInspectable **out);
+void raven_xaml_protocol_dispatch_pending(void);
+HRESULT raven_application_dispatch_protocol_activation(IInspectable *args);
 HRESULT raven_xaml_load_into(const void *data, uint32_t size, IInspectable *target);
 /* The tolerant form: the framework dictionary's merge skips what the engine cannot apply instead of refusing. */
 HRESULT raven_xaml_load_into_tolerant(const void *data, uint32_t size, IInspectable *target);
@@ -236,6 +240,7 @@ HRESULT raven_xaml_string_box_handle(IInspectable *object, HSTRING *handle);
 HRESULT raven_dispatcher_queue_current(__x_ABI_CWindows_CSystem_CIDispatcherQueue **out);
 HRESULT raven_window_post(__x_ABI_CWindows_CUI_CCore_CICoreWindow *window,
 	__x_ABI_CWindows_CUI_CCore_CIDispatchedHandler *callback, LONG priority, boolean *accepted);
+void raven_window_signal(__x_ABI_CWindows_CUI_CCore_CICoreWindow *window);
 HRESULT raven_window_timer(__x_ABI_CWindows_CUI_CCore_CICoreWindow *window, UINT_PTR id, BOOL *handled);
 HRESULT raven_window_composition_surface(__x_ABI_CWindows_CUI_CCore_CICoreWindow *window, HWND *hwnd, float *scale);
 HRESULT raven_composition_factory(HSTRING name, IActivationFactory **out);

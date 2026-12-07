@@ -320,6 +320,26 @@ static void trace_action_invoke(async_action *action, dispatched_handler *handle
 	raven_trace_note(line);
 }
 
+static void trace_action_ref(const char *operation, async_action *action, dispatched_handler *handler, ULONG refs)
+{
+	char flag[8] = "", line[256], *out = line;
+	if (!GetEnvironmentVariableA("RAVEN_TRACE_XAML_ACTION_FAILURE", flag, sizeof flag))
+		return;
+	out = trace_text(out, "raven-xaml: async action ref ");
+	out = trace_text(out, operation);
+	out = trace_text(out, " action=");
+	out = trace_hex(out, (uintptr_t)action);
+	out = trace_text(out, " id=");
+	out = trace_decimal(out, ((struct action *)action)->id);
+	out = trace_text(out, " handler=");
+	out = trace_hex(out, (uintptr_t)handler);
+	out = trace_text(out, " refs=");
+	out = trace_decimal(out, refs);
+	*out++ = '\n';
+	*out = 0;
+	raven_trace_note(line);
+}
+
 static void trace_action_invoke_failure(async_action *action, dispatched_handler *handler, HRESULT result,
 	core_dispatcher *dispatcher, struct window *window, DWORD thread)
 {
@@ -1437,6 +1457,7 @@ static HRESULT WINAPI dispatcher_process_events(core_dispatcher *iface, __x_ABI_
 		struct queued *node;
 		MSG message;
 		BOOL desktop_event = FALSE;
+		raven_xaml_protocol_dispatch_pending();
 		HRESULT event_error = raven_desktop_error(window->desktop);
 		if (FAILED(event_error)) return event_error;
 		/* Retrieve one desktop event before dispatcher work, so input and paint keep moving. */
@@ -1515,8 +1536,14 @@ static HRESULT WINAPI dispatcher_process_events(core_dispatcher *iface, __x_ABI_
 					trace_dispatched_invoke(node->handler, iface, window, GetCurrentThreadId());
 				invoked = __x_ABI_CWindows_CUI_CCore_CIDispatchedHandler_Invoke(node->handler);
 			}
-		__x_ABI_CWindows_CUI_CCore_CIDispatchedHandler_Release(node->handler);
-		if (node->action) node->action->lpVtbl->Release(node->action);
+		if (node->action) {
+			ULONG handler_refs = __x_ABI_CWindows_CUI_CCore_CIDispatchedHandler_Release(node->handler);
+			trace_action_ref("handler-release", node->action, node->handler, handler_refs);
+			ULONG action_refs = node->action->lpVtbl->Release(node->action);
+			trace_action_ref("action-release", node->action, node->handler, action_refs);
+		} else {
+			__x_ABI_CWindows_CUI_CCore_CIDispatchedHandler_Release(node->handler);
+		}
 		FREE(node);
 		if (FAILED(invoked)) return invoked;
 		dispatched = TRUE;
@@ -1563,6 +1590,11 @@ HRESULT raven_window_post(core_window *iface, dispatched_handler *callback, LONG
 	return S_OK;
 }
 
+void raven_window_signal(core_window *iface)
+{
+	if (iface) SetEvent(((struct window *)iface)->ready);
+}
+
 static HRESULT WINAPI dispatcher_run_async(core_dispatcher *iface, __x_ABI_CWindows_CUI_CCore_CCoreDispatcherPriority priority,
 	dispatched_handler *callback, async_action **operation)
 {
@@ -1590,7 +1622,8 @@ static HRESULT WINAPI dispatcher_run_async(core_dispatcher *iface, __x_ABI_CWind
 		action_release((async_action *)action);
 		return E_OUTOFMEMORY;
 	}
-	__x_ABI_CWindows_CUI_CCore_CIDispatchedHandler_AddRef(callback);
+	ULONG handler_refs = __x_ABI_CWindows_CUI_CCore_CIDispatchedHandler_AddRef(callback);
+	trace_action_ref("handler-queue-addref", (async_action *)action, callback, handler_refs);
 	node->handler = callback;
 	node->action = (async_action *)action;
 	node->priority = priority;
@@ -2393,6 +2426,7 @@ HRESULT raven_launcher_factory(HSTRING name, IActivationFactory **out);
 HRESULT raven_codec_query_factory(HSTRING name, IActivationFactory **out);
 /* The thread pool lives in thread_pool.c; Win2D's async machinery schedules work through it. */
 HRESULT raven_thread_pool_factory(HSTRING name, IActivationFactory **out);
+HRESULT raven_thread_pool_timer_factory(HSTRING name, IActivationFactory **out);
 /* DeviceInformation lives in device_information.c; the app's setup path asks for the class at the graphics stage. */
 HRESULT raven_xaml_device_information_factory(HSTRING name, IActivationFactory **out);
 /* Windows.Data.Json.JsonObject is used by Shapr's browser-auth handoff to parse its app activation response. */
@@ -2517,6 +2551,8 @@ __declspec(dllexport) HRESULT WINAPI DllGetActivationFactory(HSTRING name, IActi
 			result = raven_codec_query_factory(name, out);
 		if (result == CLASS_E_CLASSNOTAVAILABLE)
 			result = raven_thread_pool_factory(name, out);
+		if (result == CLASS_E_CLASSNOTAVAILABLE)
+			result = raven_thread_pool_timer_factory(name, out);
 		if (result == CLASS_E_CLASSNOTAVAILABLE)
 			result = raven_xaml_device_information_factory(name, out);
 		if (result == CLASS_E_CLASSNOTAVAILABLE) {

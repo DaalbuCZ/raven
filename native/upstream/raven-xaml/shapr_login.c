@@ -152,7 +152,7 @@ HRESULT raven_xaml_shapr_login_fallback(IInspectable *connector, IInspectable *b
 		raven_trace_note(connection_id == signup_connection_id ?
 			"raven-xaml: Shapr WelcomePage sign-up fallback bound\n" :
 			"raven-xaml: Shapr WelcomePage login fallback bound\n");
-	if (SUCCEEDED(result) && connection_id == signup_connection_id && auto_login_enabled() &&
+	if (SUCCEEDED(result) && connection_id == login_connection_id && auto_login_enabled() &&
 		InterlockedCompareExchange(&auto_login_started, 1, 0) == 0) {
 		const HRESULT launched = login_invoke(handler, button, NULL);
 		if (FAILED(launched)) InterlockedExchange(&auto_login_started, 0);
