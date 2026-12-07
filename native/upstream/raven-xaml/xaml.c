@@ -22,6 +22,7 @@
 #include "xaml_internal.h"
 #include "desktop_window.h"
 #include "dispatcher_queue.h"
+#include "dispatcher_timer.h"
 #include "corewindow_interop.h"
 #include "xaml_styles.h" /* the DependencyProperty statics entry the chain below reaches */
 #include "pointer.h" /* the PointerDevice statics entry the chain below reaches */
@@ -2547,6 +2548,8 @@ __declspec(dllexport) HRESULT WINAPI DllGetActivationFactory(HSTRING name, IActi
 			result = raven_package_factory(name, out);
 		if (result == CLASS_E_CLASSNOTAVAILABLE)
 			result = raven_dispatcher_queue_factory(name, out);
+		if (result == CLASS_E_CLASSNOTAVAILABLE)
+			result = raven_dispatcher_timer_factory(name, out);
 		if (result == CLASS_E_CLASSNOTAVAILABLE)
 			result = raven_codec_query_factory(name, out);
 		if (result == CLASS_E_CLASSNOTAVAILABLE)
