@@ -51,8 +51,9 @@ static ULONG WINAPI value_AddRef(value_i *This) { return InterlockedIncrement(&(
 static ULONG WINAPI value_Release(value_i *This) { return boxed_release((struct boxed_value *)This); }
 static HRESULT WINAPI value_GetIids(value_i *This, ULONG *count, IID **iids) {
  struct boxed_value *self=(struct boxed_value *)This; if (!count || !iids) return E_POINTER; *count=0; *iids=NULL;
- IID *list=ALLOC(2*sizeof(IID)); if (!list) return E_OUTOFMEMORY;
- list[0]=IID___x_ABI_CWindows_CFoundation_CIPropertyValue; list[1]=*reference_iid(self->type); *count=2; *iids=list; return S_OK; }
+ const IID *reference=reference_iid(self->type); ULONG size=reference ? 2 : 1;
+ IID *list=ALLOC(size*sizeof(IID)); if (!list) return E_OUTOFMEMORY;
+ list[0]=IID___x_ABI_CWindows_CFoundation_CIPropertyValue; if(reference)list[1]=*reference; *count=size; *iids=list; return S_OK; }
 static HRESULT WINAPI value_GetRuntimeClassName(value_i *This,HSTRING *out) { (void)This; if (!out) return E_POINTER; return WindowsCreateString(class_name, ARRAYSIZE(class_name)-1, out); }
 static HRESULT WINAPI value_GetTrustLevel(value_i *This,TrustLevel *out) { (void)This; if (!out) return E_POINTER; *out=BaseTrust; return S_OK; }
 static HRESULT WINAPI value_get_Type(value_i *This,property_type *out) { if(!out)return E_POINTER; *out=((struct boxed_value*)This)->type; return S_OK; }
@@ -119,7 +120,7 @@ static HRESULT boxed_create(property_type type,const void *data,size_t size,IIns
  struct boxed_value *v=ALLOC(sizeof *v); if(!v)return E_OUTOFMEMORY;
  v->value.lpVtbl=(void *)&value_table; v->reference.lpVtbl=(void *)&reference_table; v->refs=1; v->type=type;
  if((int)type==12) { HRESULT hr=WindowsDuplicateString(*(HSTRING const *)data,&v->data.s); if(FAILED(hr)){FREE(v);return hr;} }
- else memcpy(&v->data,data,size);
+ else if(size) memcpy(&v->data,data,size);
  raven_weak_source_init(&v->weak,v,&v->refs,(raven_weak_query_fn)boxed_query); InterlockedIncrement(&raven_xaml_objects); *out=(IInspectable *)&v->value; return S_OK;
 }
 HRESULT raven_double_value_create(DOUBLE value, IInspectable **out) {
@@ -133,7 +134,7 @@ static HRESULT WINAPI statics_CreateSingle(statics_i *This,FLOAT value,IInspecta
 static HRESULT WINAPI statics_CreateDouble(statics_i *This,DOUBLE value,IInspectable **property_value) { (void)This; return raven_double_value_create(value,property_value); }
 static HRESULT WINAPI statics_CreateBoolean(statics_i *This,boolean value,IInspectable **property_value) { (void)This; return boxed_create((property_type)11,&value,sizeof value,property_value); }
 static HRESULT WINAPI statics_CreateString(statics_i *This,HSTRING value,IInspectable **property_value) { (void)This; return boxed_create((property_type)12,&value,sizeof value,property_value); }
-static HRESULT WINAPI statics_CreateEmpty(__x_ABI_CWindows_CFoundation_CIPropertyValueStatics *This, IInspectable **property_value) { (void)This; if (!property_value) return E_POINTER; *property_value=NULL; { raven_trace_not_implemented(__func__); return E_NOTIMPL; } }
+static HRESULT WINAPI statics_CreateEmpty(__x_ABI_CWindows_CFoundation_CIPropertyValueStatics *This, IInspectable **property_value) { (void)This; return boxed_create((property_type)0,NULL,0,property_value); }
 static HRESULT WINAPI statics_CreateUInt8(__x_ABI_CWindows_CFoundation_CIPropertyValueStatics *This, BYTE value, IInspectable **property_value) { (void)This; (void)value; if (!property_value) return E_POINTER; *property_value=NULL; { raven_trace_not_implemented(__func__); return E_NOTIMPL; } }
 static HRESULT WINAPI statics_CreateInt16(__x_ABI_CWindows_CFoundation_CIPropertyValueStatics *This, INT16 value, IInspectable **property_value) { (void)This; (void)value; if (!property_value) return E_POINTER; *property_value=NULL; { raven_trace_not_implemented(__func__); return E_NOTIMPL; } }
 static HRESULT WINAPI statics_CreateUInt16(__x_ABI_CWindows_CFoundation_CIPropertyValueStatics *This, UINT16 value, IInspectable **property_value) { (void)This; (void)value; if (!property_value) return E_POINTER; *property_value=NULL; { raven_trace_not_implemented(__func__); return E_NOTIMPL; } }
