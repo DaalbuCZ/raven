@@ -1306,6 +1306,10 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 	};
 	registry.add("WindowsCreateString", 3, [make_hstring](ApiCall &call) {
 		const uint32_t status = make_hstring(call, call[0], call.u32(1), call[2]);
+		if (status == 0 && std::getenv("RAVEN_TRACE_HSTRING_INVALID"))
+			std::fprintf(stderr, "raven: HSTRING create source=%llx length=%u out=%llx handle=%llx\n",
+				static_cast<unsigned long long>(call[0]), call.u32(1), static_cast<unsigned long long>(call[2]),
+				static_cast<unsigned long long>(call.load_pointer(call[2])));
 		if (status == 0 && call.u32(1) == 2 && std::getenv("RAVEN_TRACE_HSTRING_INVALID"))
 			std::fprintf(stderr, "raven: HSTRING create length=2 source=%llx header=%llx\n",
 				static_cast<unsigned long long>(call[0]), static_cast<unsigned long long>(call.load_pointer(call[2])));
@@ -1355,6 +1359,10 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 		std::memcpy(header.data() + 16, &source, width);
 		call.write(call[2], header);
 		call.store_pointer(call[3], call[2]);
+		if (std::getenv("RAVEN_TRACE_HSTRING_INVALID"))
+			std::fprintf(stderr, "raven: HSTRING reference source=%llx length=%u header=%llx out=%llx handle=%llx\n",
+				static_cast<unsigned long long>(call[0]), length, static_cast<unsigned long long>(call[2]),
+				static_cast<unsigned long long>(call[3]), static_cast<unsigned long long>(call.load_pointer(call[3])));
 		if (length == 2 && std::getenv("RAVEN_TRACE_HSTRING_INVALID"))
 			std::fprintf(stderr, "raven: HSTRING reference length=2 source=%llx header=%llx\n",
 				static_cast<unsigned long long>(source), static_cast<unsigned long long>(call[2]));

@@ -996,13 +996,20 @@ void register_exception_api(ApiRegistry &registry, KernelContext &context, Nativ
 				std::fprintf(stderr, " compare_this=%llx", static_cast<unsigned long long>(compare_this));
 				if (compare_this) {
 					try {
-						const auto bytes = context.process.read_memory(compare_this, 0x18);
+						const auto bytes = context.process.read_memory(compare_this, 0x40);
 						uint64_t header = 0, field8 = 0, nested = 0;
 						std::memcpy(&header, bytes.data(), sizeof header);
 						std::memcpy(&field8, bytes.data() + 8, sizeof field8);
 						std::memcpy(&nested, bytes.data() + 0x10, sizeof nested);
 						std::fprintf(stderr, " fields=%s,%s,%s", header ? "nonzero" : "null",
 							field8 ? "nonzero" : "null", nested ? "nonzero" : "null");
+						std::fprintf(stderr, " object_words=");
+						for (size_t offset = 0; offset < bytes.size(); offset += sizeof(uint64_t)) {
+							uint64_t word = 0;
+							std::memcpy(&word, bytes.data() + offset, sizeof word);
+							std::fprintf(stderr, "%s%llx", offset ? "," : "",
+								static_cast<unsigned long long>(word));
+						}
 						if (const auto *owner = unwinder.module_at(header))
 							std::fprintf(stderr, " header_owner=%s+%llx", owner->name.c_str(),
 								static_cast<unsigned long long>(header - owner->loaded.base()));
