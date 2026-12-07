@@ -1308,6 +1308,12 @@ static TextLayout *make_layout(const WCHAR *text, UINT32 length, const WCHAR *fa
 	TextLayout *layout;
 	UINT32 index;
 	init_text_tables();
+	if (!wide_pointer_is_readable(family))
+		family = L"Segoe UI";
+	if (!wide_pointer_is_readable(locale))
+		locale = L"en-us";
+	if (length && !wide_pointer_is_readable(text))
+		return NULL;
 	layout = ALLOC(sizeof(TextLayout));
 	if (!layout)
 		return NULL;

@@ -307,8 +307,23 @@ static WCHAR *widen(const char *text)
 	return result;
 }
 
+static BOOL wide_pointer_is_readable(const WCHAR *text)
+{
+	const uintptr_t address = (uintptr_t)text;
+	MEMORY_BASIC_INFORMATION memory;
+	if (!address)
+		return TRUE;
+	if (address < 0x10000 || address >= 0x0000800000000000ULL || (address & (sizeof(WCHAR) - 1)))
+		return FALSE;
+	memset(&memory, 0, sizeof(memory));
+	return VirtualQuery(text, &memory, sizeof(memory)) == sizeof(memory) && memory.State == MEM_COMMIT &&
+		!(memory.Protect & (PAGE_NOACCESS | PAGE_GUARD));
+}
+
 static WCHAR *wdup(const WCHAR *text)
 {
+	if (!wide_pointer_is_readable(text))
+		return NULL;
 	size_t length = wlen(text);
 	WCHAR *copy = ALLOC((length + 1) * sizeof(WCHAR));
 	if (copy)

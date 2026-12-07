@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include "kernel_context.h"
 #include "exceptions.h"
 #include "unwind.h"
@@ -1065,14 +1066,63 @@ void register_exception_api(ApiRegistry &registry, KernelContext &context, Nativ
 				std::fprintf(stderr, "\n");
 			}
 		}
-		if (std::getenv("RAVEN_SHAPR_COMPARE_NULL_AS_ZERO") && fault.signal == SIGSEGV && fault.fault_address == 0x28) {
+		if (fault.signal == SIGSEGV) {
 			const auto *module = unwinder.module_at(rip);
 			if (module && module->name == "shapr.native.dll" &&
-				rip - module->loaded.base() == 0xe9e2c && context_register(origin, 3) == 0x28) {
-				std::fprintf(stderr, "raven: Shapr compare compatibility: null nested value treated as zero\n");
-				set_context_register(origin, 0, 0);
-				set_context_rip(origin, rip + 2); // skip the faulting mov eax,[rbx]
-				exceptions->redirect_to(origin, context.process.callback_depth());
+				rip - module->loaded.base() == 0xe9e2c && context_register(origin, 3) == fault.fault_address) {
+				uint64_t caller = 0;
+				try {
+					const auto bytes = context.process.read_memory(context_rsp(origin) + 0x58, sizeof caller);
+					std::memcpy(&caller, bytes.data(), sizeof caller);
+				} catch (const std::exception &) {
+				}
+				const auto *caller_module = unwinder.module_at(caller);
+				const uint64_t caller_rva = caller_module ? caller - caller_module->loaded.base() : 0;
+				const bool is_numeric_scalar = caller_rva == 0x2572198;
+				const bool get_boolean = caller_rva == 0x256e588;
+				if (std::getenv("RAVEN_SHAPR_EMPTY_PROPERTYVALUE_NONNUMERIC") && caller_module &&
+					caller_module->name == "shapr.native.dll" && (is_numeric_scalar || get_boolean)) {
+					const uint64_t rsp = context_rsp(origin);
+					try {
+						const auto saved_this = context.process.read_memory(rsp + 0x60, sizeof(uint64_t));
+						uint64_t compare_this = 0, vtable = 0, nested = 1, type = ~uint64_t(0), output = 0;
+						std::memcpy(&compare_this, saved_this.data(), sizeof compare_this);
+						const auto compare_this_bytes = context.process.read_memory(compare_this, 0x18);
+						std::memcpy(&vtable, compare_this_bytes.data(), sizeof vtable);
+						std::memcpy(&type, compare_this_bytes.data() + 8, sizeof type);
+						std::memcpy(&nested, compare_this_bytes.data() + 0x10, sizeof nested);
+						const auto saved_rdi = context.process.read_memory(rsp + 0x50, sizeof output);
+						const auto saved_rbx = context.process.read_memory(rsp + 0x60, sizeof(uint64_t));
+						std::memcpy(&output, saved_rdi.data(), sizeof output);
+						uint64_t restored_rbx = 0;
+						std::memcpy(&restored_rbx, saved_rbx.data(), sizeof restored_rbx);
+						const uint32_t expected_type = is_numeric_scalar ? 0 : 1;
+						std::fprintf(stderr, "raven: Shapr property probe caller=%llx object=%llx vtable=%llx type=%llx nested=%llx out=%llx\n",
+							static_cast<unsigned long long>(caller_rva), static_cast<unsigned long long>(compare_this),
+							static_cast<unsigned long long>(vtable), static_cast<unsigned long long>(type),
+							static_cast<unsigned long long>(nested), static_cast<unsigned long long>(output));
+						const bool invalid_nested = !nested || (get_boolean && fault.fault_address == nested + 0x28);
+						if (vtable - module->loaded.base() == 0x3237360 && invalid_nested && uint32_t(type) == expected_type && output) {
+							const std::array<uint8_t, 1> false_value{0};
+							context.process.write_memory(output, false_value);
+							std::fprintf(stderr, "raven: Shapr empty IPropertyValue compatibility: %s=false\n",
+								is_numeric_scalar ? "IsNumericScalar" : "GetBoolean");
+							set_context_rsp(origin, rsp + 0x60);
+							set_context_rip(origin, caller_module->loaded.base() + (is_numeric_scalar ? 0x25721c0 : 0x256e5c0));
+							set_context_register(origin, 0, 0);
+							set_context_register(origin, 3, restored_rbx);
+							set_context_register(origin, 7, output);
+							exceptions->redirect_to(origin, context.process.callback_depth());
+						}
+					} catch (const std::exception &) {
+					}
+				}
+				if (fault.fault_address == 0x28 && std::getenv("RAVEN_SHAPR_COMPARE_NULL_AS_ZERO")) {
+					std::fprintf(stderr, "raven: Shapr compare compatibility: null nested value treated as zero\n");
+					set_context_register(origin, 0, 0);
+					set_context_rip(origin, rip + 2); // skip the faulting mov eax,[rbx]
+					exceptions->redirect_to(origin, context.process.callback_depth());
+				}
 			}
 		}
 		auto record = exceptions->new_record(status, 0, rip, parameters);
