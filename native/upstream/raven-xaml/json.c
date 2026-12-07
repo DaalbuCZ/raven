@@ -25,9 +25,17 @@ typedef __x_ABI_CWindows_CData_CJson_CIJsonObject json_object_i;
 typedef __x_ABI_CWindows_CData_CJson_CIJsonObjectVtbl json_object_vtbl;
 typedef __x_ABI_CWindows_CData_CJson_CIJsonValue json_value_i;
 typedef __x_ABI_CWindows_CData_CJson_CIJsonValueVtbl json_value_vtbl;
+typedef __x_ABI_CWindows_CData_CJson_CIJsonArray json_array_i;
+typedef __x_ABI_CWindows_CData_CJson_CIJsonArrayVtbl json_array_vtbl;
 typedef __x_ABI_CWindows_CFoundation_CIStringable stringable_i;
 typedef __FIMap_2_HSTRING_Windows__CData__CJson__CIJsonValue json_map_i;
 typedef __FIMap_2_HSTRING_Windows__CData__CJson__CIJsonValueVtbl json_map_vtbl;
+typedef __FIMapView_2_HSTRING_Windows__CData__CJson__CIJsonValue json_map_view_i;
+typedef __FIMapView_2_HSTRING_Windows__CData__CJson__CIJsonValueVtbl json_map_view_vtbl;
+typedef __FIVector_1_Windows__CData__CJson__CIJsonValue json_vector_i;
+typedef __FIVector_1_Windows__CData__CJson__CIJsonValueVtbl json_vector_vtbl;
+typedef __FIVectorView_1_Windows__CData__CJson__CIJsonValue json_vector_view_i;
+typedef __FIVectorView_1_Windows__CData__CJson__CIJsonValueVtbl json_vector_view_vtbl;
 
 static const WCHAR json_object_class_name[] = L"Windows.Data.Json.JsonObject";
 static const WCHAR json_value_class_name[] = L"Windows.Data.Json.JsonValue";
@@ -79,11 +87,31 @@ struct json_document {
 struct json_instance {
 	json_object_i object;
 	json_value_i value;
+	json_array_i array;
 	json_map_i map;
+	json_vector_i vector;
 	stringable_i stringable;
 	LONG refs;
 	struct json_document *document;
 	struct json_node *node;
+};
+
+/* A JsonObject's map view keeps the parsed document alive and exposes a stable range of its entries. */
+struct json_map_view {
+	const json_map_view_vtbl *lpVtbl;
+	LONG refs;
+	struct json_document *document;
+	struct json_node *object;
+	struct json_node *first;
+	UINT32 count;
+};
+
+struct json_vector_view {
+	const json_vector_view_vtbl *lpVtbl;
+	LONG refs;
+	struct json_document *document;
+	struct json_node *first;
+	UINT32 count;
 };
 
 struct json_parser {
@@ -94,8 +122,28 @@ struct json_parser {
 
 static const json_object_vtbl json_object_table;
 static const json_value_vtbl json_value_table;
+static const json_array_vtbl json_array_table;
 static const json_map_vtbl json_map_table;
+static const json_map_view_vtbl json_map_view_table;
+static const json_vector_vtbl json_vector_table;
+static const json_vector_view_vtbl json_vector_view_table;
 static const __x_ABI_CWindows_CFoundation_CIStringableVtbl json_stringable_table;
+
+static BOOL json_trace_enabled(void)
+{
+	WCHAR enabled[2];
+	return GetEnvironmentVariableW(L"RAVEN_TRACE_JSON", enabled, ARRAYSIZE(enabled)) && enabled[0] == L'1';
+}
+
+static void json_trace(const char *operation, enum json_type type, UINT32 index, HRESULT result)
+{
+	if (json_trace_enabled()) {
+		char line[128];
+		wsprintfA(line, "raven-json: %s type=%u index=%u hr=%08lx\n", operation,
+			(unsigned)type, (unsigned)index, (unsigned long)result);
+		OutputDebugStringA(line);
+	}
+}
 
 static void json_node_free(struct json_node *node)
 {
@@ -321,7 +369,9 @@ static struct json_instance *json_instance_create(struct json_document *document
 	if (!instance) return NULL;
 	instance->object.lpVtbl = &json_object_table;
 	instance->value.lpVtbl = &json_value_table;
+	instance->array.lpVtbl = &json_array_table;
 	instance->map.lpVtbl = &json_map_table;
+	instance->vector.lpVtbl = &json_vector_table;
 	instance->stringable.lpVtbl = &json_stringable_table;
 	instance->refs = 1;
 	instance->document = document;
@@ -349,8 +399,12 @@ static HRESULT json_instance_query(struct json_instance *self, REFIID iid, void 
 		*out = &self->value;
 	else if (self->node->type == json_object && IsEqualIID(iid, &IID___x_ABI_CWindows_CData_CJson_CIJsonObject))
 		*out = &self->object;
+	else if (self->node->type == json_array && IsEqualIID(iid, &IID___x_ABI_CWindows_CData_CJson_CIJsonArray))
+		*out = &self->array;
 	else if (self->node->type == json_object && IsEqualIID(iid, &IID___FIMap_2_HSTRING_Windows__CData__CJson__CIJsonValue))
 		*out = &self->map;
+	else if (self->node->type == json_array && IsEqualIID(iid, &IID___FIVector_1_Windows__CData__CJson__CIJsonValue))
+		*out = &self->vector;
 	else if (IsEqualIID(iid, &IID___x_ABI_CWindows_CFoundation_CIStringable))
 		*out = &self->stringable;
 	else if (IsEqualIID(iid, &IID_IWeakReferenceSource))
@@ -439,23 +493,38 @@ static HRESULT WINAPI json_object_get_object(json_object_i *iface, HSTRING name,
 	struct json_node *node = json_find(self->node, name);
 	if (!out) return E_POINTER;
 	*out = NULL;
-	if (!node) return JSON_E_BOUNDS;
-	if (node->type != json_object) return E_INVALIDARG;
+	if (!node) { json_trace("GetNamedObject", json_object, 0, JSON_E_BOUNDS); return JSON_E_BOUNDS; }
+	if (node->type != json_object) { json_trace("GetNamedObject", node->type, 0, E_INVALIDARG); return E_INVALIDARG; }
 	child = json_instance_create(self->document, node);
-	if (!child) return E_OUTOFMEMORY;
+	if (!child) { json_trace("GetNamedObject", node->type, 0, E_OUTOFMEMORY); return E_OUTOFMEMORY; }
 	*out = &child->object;
+	json_trace("GetNamedObject", node->type, 0, S_OK);
 	return S_OK;
 }
 static HRESULT WINAPI json_object_get_array(json_object_i *iface, HSTRING name, __x_ABI_CWindows_CData_CJson_CIJsonArray **out)
-{ (void)iface; (void)name; if (!out) return E_POINTER; *out = NULL; return E_NOTIMPL; }
+{
+	struct json_instance *self = json_from_object(iface), *array;
+	struct json_node *node = json_find(self->node, name);
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!node) { json_trace("GetNamedArray", json_array, 0, JSON_E_BOUNDS); return JSON_E_BOUNDS; }
+	if (node->type != json_array) { json_trace("GetNamedArray", node->type, 0, E_INVALIDARG); return E_INVALIDARG; }
+	array = json_instance_create(self->document, node);
+	if (!array) { json_trace("GetNamedArray", node->type, 0, E_OUTOFMEMORY); return E_OUTOFMEMORY; }
+	*out = &array->array;
+	json_trace("GetNamedArray", node->type, 0, S_OK);
+	return S_OK;
+}
 static HRESULT WINAPI json_object_get_string(json_object_i *iface, HSTRING name, HSTRING *out)
 {
 	struct json_node *node = json_find(json_from_object(iface)->node, name);
 	if (!out) return E_POINTER;
 	*out = NULL;
-	if (!node) return JSON_E_BOUNDS;
-	if (node->type != json_string_value) return E_INVALIDARG;
-	return WindowsDuplicateString(node->text, out);
+	if (!node) { json_trace("GetNamedString", json_null, 0, JSON_E_BOUNDS); return JSON_E_BOUNDS; }
+	if (node->type != json_string_value) { json_trace("GetNamedString", node->type, 0, E_INVALIDARG); return E_INVALIDARG; }
+	HRESULT result = WindowsDuplicateString(node->text, out);
+	json_trace("GetNamedString", node->type, 0, result);
+	return result;
 }
 static HRESULT WINAPI json_object_get_number(json_object_i *iface, HSTRING name, DOUBLE *out)
 {
@@ -527,8 +596,361 @@ static HRESULT WINAPI json_value_get_boolean(json_value_i *iface, boolean *out)
 	*out = text && text[0] == L't';
 	return S_OK;
 }
+static UINT32 json_array_size(struct json_node *array)
+{
+	UINT32 size = 0;
+	for (struct json_node *node = array->children; node; node = node->next) ++size;
+	return size;
+}
+static struct json_node *json_array_at(struct json_node *array, UINT32 index)
+{
+	struct json_node *node = array->children;
+	while (node && index--) node = node->next;
+	return node;
+}
+static struct json_vector_view *json_vector_view_create(struct json_document *document,
+	struct json_node *first, UINT32 count)
+{
+	struct json_vector_view *view = JSON_ALLOC(sizeof(*view));
+	if (!view) return NULL;
+	view->lpVtbl = &json_vector_view_table;
+	view->refs = 1;
+	view->document = document;
+	view->first = first;
+	view->count = count;
+	json_document_addref(document);
+	InterlockedIncrement(&raven_xaml_objects);
+	return view;
+}
+static HRESULT WINAPI json_array_query(json_array_i *iface, REFIID iid, void **out)
+{ return json_instance_query(CONTAINING_RECORD(iface, struct json_instance, array), iid, out); }
+static ULONG WINAPI json_array_addref(json_array_i *iface)
+{ return json_instance_addref(CONTAINING_RECORD(iface, struct json_instance, array)); }
+static ULONG WINAPI json_array_release(json_array_i *iface)
+{ return json_instance_release(CONTAINING_RECORD(iface, struct json_instance, array)); }
+static HRESULT WINAPI json_array_iids(json_array_i *iface, ULONG *count, IID **iids)
+{
+	static const IID list[] = {IID___x_ABI_CWindows_CData_CJson_CIJsonArray,
+		IID___FIVector_1_Windows__CData__CJson__CIJsonValue};
+	(void)iface;
+	if (!count || !iids) return E_POINTER;
+	IID *copy = CoTaskMemAlloc(sizeof(list));
+	if (!copy) return E_OUTOFMEMORY;
+	memcpy(copy, list, sizeof(list));
+	*count = ARRAYSIZE(list);
+	*iids = copy;
+	return S_OK;
+}
+static HRESULT WINAPI json_array_name(json_array_i *iface, HSTRING *name)
+{ return json_inspectable_name(CONTAINING_RECORD(iface, struct json_instance, array), name); }
+static HRESULT WINAPI json_array_trust(json_array_i *iface, TrustLevel *level)
+{ (void)iface; return json_inspectable_trust(level); }
+static HRESULT WINAPI json_array_get_object_at(json_array_i *iface, UINT32 index, json_object_i **out)
+{
+	struct json_instance *self = CONTAINING_RECORD(iface, struct json_instance, array);
+	struct json_node *node;
+	struct json_instance *value;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	node = json_array_at(self->node, index);
+	if (!node) { json_trace("GetObjectAt", json_null, index, JSON_E_BOUNDS); return JSON_E_BOUNDS; }
+	if (node->type != json_object) { json_trace("GetObjectAt", node->type, index, E_INVALIDARG); return E_INVALIDARG; }
+	value = json_instance_create(self->document, node);
+	if (!value) { json_trace("GetObjectAt", node->type, index, E_OUTOFMEMORY); return E_OUTOFMEMORY; }
+	*out = &value->object;
+	json_trace("GetObjectAt", node->type, index, S_OK);
+	return S_OK;
+}
+static HRESULT WINAPI json_array_get_array_at(json_array_i *iface, UINT32 index, json_array_i **out)
+{
+	struct json_instance *self = CONTAINING_RECORD(iface, struct json_instance, array);
+	struct json_node *node;
+	struct json_instance *value;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	node = json_array_at(self->node, index);
+	if (!node) { json_trace("GetArrayAt", json_null, index, JSON_E_BOUNDS); return JSON_E_BOUNDS; }
+	if (node->type != json_array) { json_trace("GetArrayAt", node->type, index, E_INVALIDARG); return E_INVALIDARG; }
+	value = json_instance_create(self->document, node);
+	if (!value) { json_trace("GetArrayAt", node->type, index, E_OUTOFMEMORY); return E_OUTOFMEMORY; }
+	*out = &value->array;
+	json_trace("GetArrayAt", node->type, index, S_OK);
+	return S_OK;
+}
+static HRESULT WINAPI json_array_get_string_at(json_array_i *iface, UINT32 index, HSTRING *out)
+{
+	struct json_node *node = json_array_at(CONTAINING_RECORD(iface, struct json_instance, array)->node, index);
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!node) { json_trace("GetStringAt", json_null, index, JSON_E_BOUNDS); return JSON_E_BOUNDS; }
+	if (node->type != json_string_value) { json_trace("GetStringAt", node->type, index, E_INVALIDARG); return E_INVALIDARG; }
+	HRESULT result = WindowsDuplicateString(node->text, out);
+	json_trace("GetStringAt", node->type, index, result);
+	return result;
+}
+static HRESULT WINAPI json_array_get_number_at(json_array_i *iface, UINT32 index, DOUBLE *out)
+{
+	struct json_node *node = json_array_at(CONTAINING_RECORD(iface, struct json_instance, array)->node, index);
+	if (!out) return E_POINTER;
+	if (!node) { json_trace("GetNumberAt", json_null, index, JSON_E_BOUNDS); return JSON_E_BOUNDS; }
+	if (node->type != json_number) return E_INVALIDARG;
+	*out = node->number;
+	json_trace("GetNumberAt", node->type, index, S_OK);
+	return S_OK;
+}
+static HRESULT WINAPI json_array_get_boolean_at(json_array_i *iface, UINT32 index, boolean *out)
+{
+	struct json_node *node = json_array_at(CONTAINING_RECORD(iface, struct json_instance, array)->node, index);
+	const WCHAR *text;
+	if (!out) return E_POINTER;
+	if (!node) { json_trace("GetBooleanAt", json_null, index, JSON_E_BOUNDS); return JSON_E_BOUNDS; }
+	if (node->type != json_boolean) return E_INVALIDARG;
+	text = WindowsGetStringRawBuffer(node->raw, NULL);
+	*out = text && text[0] == L't';
+	json_trace("GetBooleanAt", node->type, index, S_OK);
+	return S_OK;
+}
+static const json_array_vtbl json_array_table = {
+	json_array_query, json_array_addref, json_array_release, json_array_iids, json_array_name, json_array_trust,
+	json_array_get_object_at, json_array_get_array_at, json_array_get_string_at,
+	json_array_get_number_at, json_array_get_boolean_at
+};
+static HRESULT WINAPI json_vector_query(json_vector_i *iface, REFIID iid, void **out)
+{ return json_instance_query(CONTAINING_RECORD(iface, struct json_instance, vector), iid, out); }
+static ULONG WINAPI json_vector_addref(json_vector_i *iface)
+{ return json_instance_addref(CONTAINING_RECORD(iface, struct json_instance, vector)); }
+static ULONG WINAPI json_vector_release(json_vector_i *iface)
+{ return json_instance_release(CONTAINING_RECORD(iface, struct json_instance, vector)); }
+static HRESULT WINAPI json_vector_iids(json_vector_i *iface, ULONG *count, IID **iids)
+{
+	static const IID list[] = {IID___FIVector_1_Windows__CData__CJson__CIJsonValue};
+	(void)iface;
+	if (!count || !iids) return E_POINTER;
+	IID *copy = CoTaskMemAlloc(sizeof(list));
+	if (!copy) return E_OUTOFMEMORY;
+	memcpy(copy, list, sizeof(list));
+	*count = ARRAYSIZE(list);
+	*iids = copy;
+	return S_OK;
+}
+static HRESULT WINAPI json_vector_name(json_vector_i *iface, HSTRING *name)
+{ return json_inspectable_name(CONTAINING_RECORD(iface, struct json_instance, vector), name); }
+static HRESULT WINAPI json_vector_trust(json_vector_i *iface, TrustLevel *level)
+{ (void)iface; return json_inspectable_trust(level); }
+static HRESULT WINAPI json_vector_get_at(json_vector_i *iface, UINT32 index, json_value_i **out)
+{
+	struct json_instance *self = CONTAINING_RECORD(iface, struct json_instance, vector);
+	struct json_node *node;
+	struct json_instance *value;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	node = json_array_at(self->node, index);
+	if (!node) { json_trace("IVector.GetAt", json_null, index, JSON_E_BOUNDS); return JSON_E_BOUNDS; }
+	value = json_instance_create(self->document, node);
+	if (!value) { json_trace("IVector.GetAt", node->type, index, E_OUTOFMEMORY); return E_OUTOFMEMORY; }
+	*out = &value->value;
+	json_trace("IVector.GetAt", node->type, index, S_OK);
+	return S_OK;
+}
+static HRESULT WINAPI json_vector_size(json_vector_i *iface, UINT32 *out)
+{
+	struct json_node *node = CONTAINING_RECORD(iface, struct json_instance, vector)->node;
+	if (!out) return E_POINTER;
+	*out = json_array_size(node);
+	json_trace("IVector.get_Size", node->type, *out, S_OK);
+	return S_OK;
+}
+static HRESULT WINAPI json_vector_get_view(json_vector_i *iface, json_vector_view_i **out)
+{
+	struct json_instance *self = CONTAINING_RECORD(iface, struct json_instance, vector);
+	struct json_vector_view *view;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	view = json_vector_view_create(self->document, self->node->children, json_array_size(self->node));
+	if (!view) { json_trace("IVector.GetView", self->node->type, 0, E_OUTOFMEMORY); return E_OUTOFMEMORY; }
+	*out = (json_vector_view_i *)view;
+	json_trace("IVector.GetView", self->node->type, view->count, S_OK);
+	return S_OK;
+}
+static HRESULT WINAPI json_vector_index_of(json_vector_i *iface, json_value_i *element, UINT32 *index, boolean *found)
+{
+	struct json_instance *self = CONTAINING_RECORD(iface, struct json_instance, vector);
+	struct json_instance *needle;
+	UINT32 at = 0;
+	if (!index || !found) return E_POINTER;
+	*index = 0; *found = FALSE;
+	if (!element) return E_POINTER;
+	needle = json_from_value(element);
+	for (struct json_node *node = self->node->children; node; node = node->next, ++at) {
+		if (needle->document == self->document && needle->node == node) { *index = at; *found = TRUE; break; }
+	}
+	return S_OK;
+}
+static HRESULT WINAPI json_vector_set_at(json_vector_i *iface, UINT32 index, json_value_i *value)
+{ (void)iface; (void)index; (void)value; return E_NOTIMPL; }
+static HRESULT WINAPI json_vector_insert_at(json_vector_i *iface, UINT32 index, json_value_i *value)
+{ (void)iface; (void)index; (void)value; return E_NOTIMPL; }
+static HRESULT WINAPI json_vector_remove_at(json_vector_i *iface, UINT32 index)
+{ (void)iface; (void)index; return E_NOTIMPL; }
+static HRESULT WINAPI json_vector_append(json_vector_i *iface, json_value_i *value)
+{ (void)iface; (void)value; return E_NOTIMPL; }
+static HRESULT WINAPI json_vector_remove_at_end(json_vector_i *iface)
+{ (void)iface; return E_NOTIMPL; }
+static HRESULT WINAPI json_vector_clear(json_vector_i *iface)
+{ (void)iface; return E_NOTIMPL; }
+static HRESULT WINAPI json_vector_get_many(json_vector_i *iface, UINT32 start, UINT32 capacity, json_value_i **items, UINT32 *actual)
+{
+	struct json_instance *self = CONTAINING_RECORD(iface, struct json_instance, vector);
+	struct json_node *node = self->node->children;
+	UINT32 size = json_array_size(self->node), count = 0;
+	if (!actual || (capacity && !items)) return E_POINTER;
+	*actual = 0;
+	if (start > size) return JSON_E_BOUNDS;
+	while (start-- && node) node = node->next;
+	while (count < capacity && node) {
+		struct json_instance *value = json_instance_create(self->document, node);
+		if (!value) {
+			while (count) {
+				--count;
+				IInspectable_Release((IInspectable *)items[count]);
+			}
+			return E_OUTOFMEMORY;
+		}
+		items[count++] = &value->value;
+		node = node->next;
+	}
+	*actual = count;
+	return S_OK;
+}
+static HRESULT WINAPI json_vector_replace_all(json_vector_i *iface, UINT32 count, json_value_i **items)
+{ (void)iface; (void)count; (void)items; return E_NOTIMPL; }
+static const json_vector_vtbl json_vector_table = {
+	json_vector_query, json_vector_addref, json_vector_release, json_vector_iids, json_vector_name, json_vector_trust,
+	json_vector_get_at, json_vector_size, json_vector_get_view, json_vector_index_of,
+	json_vector_set_at, json_vector_insert_at, json_vector_remove_at, json_vector_append,
+	json_vector_remove_at_end, json_vector_clear, json_vector_get_many, json_vector_replace_all
+};
+static HRESULT WINAPI json_vector_view_query(json_vector_view_i *iface, REFIID iid, void **out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IInspectable) &&
+		!IsEqualIID(iid, &IID___FIVectorView_1_Windows__CData__CJson__CIJsonValue)) return E_NOINTERFACE;
+	*out = iface;
+	InterlockedIncrement(&((struct json_vector_view *)iface)->refs);
+	return S_OK;
+}
+static ULONG WINAPI json_vector_view_addref(json_vector_view_i *iface)
+{ return (ULONG)InterlockedIncrement(&((struct json_vector_view *)iface)->refs); }
+static ULONG WINAPI json_vector_view_release(json_vector_view_i *iface)
+{
+	struct json_vector_view *self = (struct json_vector_view *)iface;
+	LONG refs = InterlockedDecrement(&self->refs);
+	if (!refs) {
+		json_document_release(self->document);
+		JSON_FREE(self);
+		InterlockedDecrement(&raven_xaml_objects);
+	}
+	return (ULONG)refs;
+}
+static HRESULT WINAPI json_vector_view_iids(json_vector_view_i *iface, ULONG *count, IID **iids)
+{
+	static const IID list[] = {IID___FIVectorView_1_Windows__CData__CJson__CIJsonValue};
+	(void)iface;
+	if (!count || !iids) return E_POINTER;
+	IID *copy = CoTaskMemAlloc(sizeof(list));
+	if (!copy) return E_OUTOFMEMORY;
+	memcpy(copy, list, sizeof(list));
+	*count = ARRAYSIZE(list);
+	*iids = copy;
+	return S_OK;
+}
+static HRESULT WINAPI json_vector_view_name(json_vector_view_i *iface, HSTRING *name)
+{
+	static const WCHAR text[] = L"Windows.Foundation.Collections.IVectorView`1<Windows.Data.Json.IJsonValue>";
+	(void)iface;
+	if (!name) return E_POINTER;
+	return WindowsCreateString(text, ARRAYSIZE(text) - 1, name);
+}
+static HRESULT WINAPI json_vector_view_trust(json_vector_view_i *iface, TrustLevel *level)
+{ (void)iface; return json_inspectable_trust(level); }
+static HRESULT WINAPI json_vector_view_get_at(json_vector_view_i *iface, UINT32 index, json_value_i **out)
+{
+	struct json_vector_view *self = (struct json_vector_view *)iface;
+	struct json_node *node = self->first;
+	struct json_instance *value;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (index >= self->count) { json_trace("IVectorView.GetAt", json_null, index, JSON_E_BOUNDS); return JSON_E_BOUNDS; }
+	while (index-- && node) node = node->next;
+	if (!node) { json_trace("IVectorView.GetAt", json_null, index, JSON_E_BOUNDS); return JSON_E_BOUNDS; }
+	value = json_instance_create(self->document, node);
+	if (!value) { json_trace("IVectorView.GetAt", node->type, index, E_OUTOFMEMORY); return E_OUTOFMEMORY; }
+	*out = &value->value;
+	json_trace("IVectorView.GetAt", node->type, index, S_OK);
+	return S_OK;
+}
+static HRESULT WINAPI json_vector_view_size(json_vector_view_i *iface, UINT32 *out)
+{
+	struct json_vector_view *self = (struct json_vector_view *)iface;
+	if (!out) return E_POINTER;
+	*out = self->count;
+	json_trace("IVectorView.get_Size", json_array, *out, S_OK);
+	return S_OK;
+}
+static HRESULT WINAPI json_vector_view_index_of(json_vector_view_i *iface, json_value_i *element, UINT32 *index, BOOLEAN *found)
+{
+	struct json_vector_view *self = (struct json_vector_view *)iface;
+	struct json_instance *needle;
+	struct json_node *node = self->first;
+	if (!index || !found) return E_POINTER;
+	*index = 0; *found = FALSE;
+	if (!element) return E_POINTER;
+	needle = json_from_value(element);
+	for (UINT32 i = 0; i < self->count && node; ++i, node = node->next)
+		if (needle->document == self->document && needle->node == node) { *index = i; *found = TRUE; break; }
+	return S_OK;
+}
+static HRESULT WINAPI json_vector_view_get_many(json_vector_view_i *iface, UINT32 start, UINT32 capacity, json_value_i **items, UINT32 *actual)
+{
+	struct json_vector_view *self = (struct json_vector_view *)iface;
+	struct json_node *node = self->first;
+	UINT32 count = 0;
+	if (!actual || (capacity && !items)) return E_POINTER;
+	*actual = 0;
+	if (start > self->count) return JSON_E_BOUNDS;
+	while (start-- && node) node = node->next;
+	while (count < capacity && node) {
+		struct json_instance *value = json_instance_create(self->document, node);
+		if (!value) {
+			while (count) {
+				--count;
+				IInspectable_Release((IInspectable *)items[count]);
+			}
+			return E_OUTOFMEMORY;
+		}
+		items[count++] = &value->value;
+		node = node->next;
+	}
+	*actual = count;
+	return S_OK;
+}
+static const json_vector_view_vtbl json_vector_view_table = {
+	json_vector_view_query, json_vector_view_addref, json_vector_view_release, json_vector_view_iids,
+	json_vector_view_name, json_vector_view_trust, json_vector_view_get_at, json_vector_view_size,
+	json_vector_view_index_of, json_vector_view_get_many
+};
 static HRESULT WINAPI json_value_get_array(json_value_i *iface, __x_ABI_CWindows_CData_CJson_CIJsonArray **out)
-{ (void)iface; if (!out) return E_POINTER; *out = NULL; return E_NOTIMPL; }
+{
+	struct json_instance *self = json_from_value(iface), *array;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (self->node->type != json_array) return E_INVALIDARG;
+	array = json_instance_create(self->document, self->node);
+	if (!array) return E_OUTOFMEMORY;
+	*out = &array->array;
+	return S_OK;
+}
 static HRESULT WINAPI json_value_get_object(json_value_i *iface, json_object_i **out)
 {
 	struct json_instance *self = json_from_value(iface), *object;
@@ -554,7 +976,13 @@ static HRESULT WINAPI json_map_name(json_map_i *iface, HSTRING *name)
 static HRESULT WINAPI json_map_trust(json_map_i *iface, TrustLevel *level)
 { (void)iface; return json_inspectable_trust(level); }
 static HRESULT WINAPI json_map_lookup(json_map_i *iface, HSTRING key, json_value_i **out)
-{ struct json_instance *self = json_from_map(iface); return json_make_value(self, json_find(self->node, key), out); }
+{
+	struct json_instance *self = json_from_map(iface);
+	struct json_node *node = json_find(self->node, key);
+	HRESULT result = json_make_value(self, node, out);
+	json_trace("IMap.Lookup", node ? node->type : json_null, 0, result);
+	return result;
+}
 static HRESULT WINAPI json_map_size(json_map_i *iface, UINT32 *out)
 {
 	UINT32 size = 0;
@@ -565,8 +993,139 @@ static HRESULT WINAPI json_map_size(json_map_i *iface, UINT32 *out)
 }
 static HRESULT WINAPI json_map_has_key(json_map_i *iface, HSTRING key, boolean *out)
 { if (!out) return E_POINTER; *out = json_find(json_from_map(iface)->node, key) != NULL; return S_OK; }
+static struct json_node *json_map_view_find(struct json_map_view *self, HSTRING key)
+{
+	UINT32 key_length = 0;
+	const WCHAR *text = WindowsGetStringRawBuffer(key, &key_length);
+	struct json_node *node = self->first;
+	for (UINT32 i = 0; i < self->count && node; ++i, node = node->next) {
+		UINT32 length = 0;
+		const WCHAR *candidate = WindowsGetStringRawBuffer(node->key, &length);
+		if (text && candidate && length == key_length &&
+			CompareStringOrdinal(text, (int)length, candidate, (int)length, FALSE) == CSTR_EQUAL)
+			return node;
+	}
+	return NULL;
+}
+static struct json_map_view *json_map_view_create(struct json_document *document, struct json_node *object,
+	struct json_node *first, UINT32 count)
+{
+	struct json_map_view *view = JSON_ALLOC(sizeof(*view));
+	if (!view) return NULL;
+	view->lpVtbl = &json_map_view_table;
+	view->refs = 1;
+	view->document = document;
+	view->object = object;
+	view->first = first;
+	view->count = count;
+	json_document_addref(document);
+	InterlockedIncrement(&raven_xaml_objects);
+	return view;
+}
+static HRESULT WINAPI json_map_view_query(json_map_view_i *iface, REFIID iid, void **out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IInspectable) &&
+		!IsEqualIID(iid, &IID_IAgileObject) &&
+		!IsEqualIID(iid, &IID___FIMapView_2_HSTRING_Windows__CData__CJson__CIJsonValue)) return E_NOINTERFACE;
+	*out = iface;
+	InterlockedIncrement(&((struct json_map_view *)iface)->refs);
+	return S_OK;
+}
+static ULONG WINAPI json_map_view_addref(json_map_view_i *iface)
+{ return (ULONG)InterlockedIncrement(&((struct json_map_view *)iface)->refs); }
+static ULONG WINAPI json_map_view_release(json_map_view_i *iface)
+{
+	struct json_map_view *self = (struct json_map_view *)iface;
+	LONG refs = InterlockedDecrement(&self->refs);
+	if (!refs) {
+		json_document_release(self->document);
+		JSON_FREE(self);
+		InterlockedDecrement(&raven_xaml_objects);
+	}
+	return (ULONG)refs;
+}
+static HRESULT WINAPI json_map_view_iids(json_map_view_i *iface, ULONG *count, IID **iids)
+{
+	static const IID list[] = {IID___FIMapView_2_HSTRING_Windows__CData__CJson__CIJsonValue};
+	(void)iface;
+	if (!count || !iids) return E_POINTER;
+	IID *copy = CoTaskMemAlloc(sizeof(list));
+	if (!copy) return E_OUTOFMEMORY;
+	memcpy(copy, list, sizeof(list));
+	*count = ARRAYSIZE(list);
+	*iids = copy;
+	return S_OK;
+}
+static HRESULT WINAPI json_map_view_name(json_map_view_i *iface, HSTRING *name)
+{
+	static const WCHAR text[] = L"Windows.Foundation.Collections.IMapView`2<String,Windows.Data.Json.IJsonValue>";
+	(void)iface;
+	if (!name) return E_POINTER;
+	return WindowsCreateString(text, ARRAYSIZE(text) - 1, name);
+}
+static HRESULT WINAPI json_map_view_trust(json_map_view_i *iface, TrustLevel *level)
+{ (void)iface; return json_inspectable_trust(level); }
+static HRESULT WINAPI json_map_view_lookup(json_map_view_i *iface, HSTRING key, json_value_i **out)
+{
+	struct json_map_view *self = (struct json_map_view *)iface;
+	struct json_node *node;
+	struct json_instance *value;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	node = json_map_view_find(self, key);
+	if (!node) { json_trace("IMapView.Lookup", json_null, 0, JSON_E_BOUNDS); return JSON_E_BOUNDS; }
+	value = json_instance_create(self->document, node);
+	if (!value) { json_trace("IMapView.Lookup", node->type, 0, E_OUTOFMEMORY); return E_OUTOFMEMORY; }
+	*out = &value->value;
+	json_trace("IMapView.Lookup", node->type, 0, S_OK);
+	return S_OK;
+}
+static HRESULT WINAPI json_map_view_size(json_map_view_i *iface, UINT32 *size)
+{ if (!size) return E_POINTER; *size = ((struct json_map_view *)iface)->count; return S_OK; }
+static HRESULT WINAPI json_map_view_has_key(json_map_view_i *iface, HSTRING key, boolean *found)
+{ if (!found) return E_POINTER; *found = json_map_view_find((struct json_map_view *)iface, key) != NULL; return S_OK; }
+static HRESULT WINAPI json_map_view_split(json_map_view_i *iface, json_map_view_i **first, json_map_view_i **second)
+{
+	struct json_map_view *self = (struct json_map_view *)iface;
+	struct json_node *middle = self->first;
+	UINT32 first_count;
+	struct json_map_view *left, *right;
+	if (!first || !second) return E_POINTER;
+	*first = NULL;
+	*second = NULL;
+	if (self->count < 2) return S_OK;
+	first_count = self->count / 2;
+	for (UINT32 i = 0; i < first_count && middle; ++i) middle = middle->next;
+	left = json_map_view_create(self->document, self->object, self->first, first_count);
+	if (!left) return E_OUTOFMEMORY;
+	right = json_map_view_create(self->document, self->object, middle, self->count - first_count);
+	if (!right) { json_map_view_release((json_map_view_i *)left); return E_OUTOFMEMORY; }
+	*first = (json_map_view_i *)left;
+	*second = (json_map_view_i *)right;
+	return S_OK;
+}
+static const json_map_view_vtbl json_map_view_table = {
+	json_map_view_query, json_map_view_addref, json_map_view_release, json_map_view_iids,
+	json_map_view_name, json_map_view_trust, json_map_view_lookup, json_map_view_size,
+	json_map_view_has_key, json_map_view_split
+};
 static HRESULT WINAPI json_map_get_view(json_map_i *iface, __FIMapView_2_HSTRING_Windows__CData__CJson__CIJsonValue **out)
-{ (void)iface; if (!out) return E_POINTER; *out = NULL; return E_NOTIMPL; }
+{
+	struct json_instance *self = json_from_map(iface);
+	struct json_node *node = self->node->children;
+	UINT32 count = 0;
+	struct json_map_view *view;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	for (struct json_node *entry = node; entry; entry = entry->next) ++count;
+	view = json_map_view_create(self->document, self->node, node, count);
+	if (!view) { json_trace("IMap.GetView", self->node->type, 0, E_OUTOFMEMORY); return E_OUTOFMEMORY; }
+	*out = (json_map_view_i *)view;
+	json_trace("IMap.GetView", self->node->type, count, S_OK);
+	return S_OK;
+}
 static HRESULT WINAPI json_map_insert(json_map_i *iface, HSTRING key, json_value_i *value, boolean *replaced)
 { (void)iface; (void)key; (void)value; if (replaced) *replaced = FALSE; return E_NOTIMPL; }
 static HRESULT WINAPI json_map_remove(json_map_i *iface, HSTRING key)
