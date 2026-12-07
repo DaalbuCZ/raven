@@ -35,7 +35,7 @@ struct GuestFls {
 			const uint64_t value = index < found->second.size() ? found->second[index] : 0;
 			const uint64_t arguments[] = {value};
 			if (std::getenv("RAVEN_TRACE_DEBUG"))
-				std::cerr << "raven-fls: callback " << index << " 0x" << std::hex << callbacks[index]
+				std::cerr << "raven-fls: thread " << thread << " callback " << index << " 0x" << std::hex << callbacks[index]
 					<< " value 0x" << value << std::dec << "\n";
 			const auto result = call(callbacks[index], std::span<const uint64_t>(arguments, 1));
 			if (result.stop != NativeStop::returned)
