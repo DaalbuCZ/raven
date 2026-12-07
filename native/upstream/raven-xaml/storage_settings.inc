@@ -11,7 +11,7 @@ typedef __x_ABI_CWindows_CFoundation_CIPropertyValueStatics property_statics_i;
 typedef __x_ABI_CWindows_CFoundation_CPropertyType property_type;
 extern HRESULT raven_property_value_statics(property_statics_i **out);
 
-#define SETTINGS_LIMIT 16384U
+#define SETTINGS_LIMIT 32768U
 #define SETTINGS_MAGIC 0x31535652U
 struct settings_record {
 	UINT32 magic, key_length, type, length;
@@ -376,7 +376,8 @@ static HRESULT settings_encode(IInspectable *object, struct settings_record *rec
 				if (length > SETTINGS_LIMIT / sizeof(WCHAR)) {
 					char enabled[2], note[128];
 					if (GetEnvironmentVariableA("RAVEN_TRACE_XAML_ACTION_FAILURE", enabled, sizeof enabled) && enabled[0] && enabled[0] != '0') {
-						wsprintfA(note, "raven-storage: settings string length %lu exceeds 4096 characters\n", (unsigned long)length);
+						wsprintfA(note, "raven-storage: settings string length %lu exceeds %lu characters\n",
+							(unsigned long)length, (unsigned long)(SETTINGS_LIMIT / sizeof(WCHAR)));
 						raven_trace_note(note);
 					}
 					RAVEN_XAML_INVALIDARG(); result = E_INVALIDARG;
