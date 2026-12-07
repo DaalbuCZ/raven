@@ -1323,7 +1323,13 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 			return;
 		}
 		const size_t width = call.pointer_width();
-		call.ret(make_hstring(call, call.load_pointer(call[0] + 16), call.load<uint32_t>(call[0] + 4), call[1]));
+		const uint32_t length = call.load<uint32_t>(call[0] + 4);
+		const uint32_t status = make_hstring(call, call.load_pointer(call[0] + 16), length, call[1]);
+		if (status == 0 && std::getenv("RAVEN_TRACE_HSTRING_INVALID"))
+			std::fprintf(stderr, "raven: HSTRING duplicate source=%llx length=%u out=%llx handle=%llx\n",
+				static_cast<unsigned long long>(call[0]), length, static_cast<unsigned long long>(call[1]),
+				static_cast<unsigned long long>(call.load_pointer(call[1])));
+		call.ret(status);
 		(void)width;
 	});
 	registry.add("WindowsCreateStringReference", 4, [](ApiCall &call) {
@@ -1498,6 +1504,10 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 		context.allocator.release(characters);
 		preallocated_strings->erase(found);
 		call.store_pointer(call[1], used ? block : 0);
+		if (std::getenv("RAVEN_TRACE_HSTRING_INVALID"))
+			std::fprintf(stderr, "raven: HSTRING promote buffer=%llx length=%u used=%u out=%llx handle=%llx\n",
+				static_cast<unsigned long long>(call[0]), length, used, static_cast<unsigned long long>(call[1]),
+				static_cast<unsigned long long>(call.load_pointer(call[1])));
 		call.ret(0);
 	});
 	// Two strings in code unit order, a null string being the empty one.
