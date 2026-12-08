@@ -2701,19 +2701,15 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 							WindowsDeleteString(runtime_name);
 						}
 					}
-				/* The menu flyout is an inert placeholder; its generated callback expects the real
-				 * MenuFlyoutBase implementation, so skip only this non-visual connector. */
+				/* MenuFlyout is a non-visual element but still carries named page fields in its
+				 * generated connector, so it must be connected like other XAML objects. */
 					if (connect_target) {
 						HSTRING connect_name = NULL;
 						if (SUCCEEDED(IInspectable_GetRuntimeClassName(connect_target, &connect_name)) && connect_name) {
-							static const WCHAR menu_flyout_name[] = L"Windows.UI.Xaml.Controls.MenuFlyout";
 							static const WCHAR menu_flyout_item_name[] = L"Windows.UI.Xaml.Controls.MenuFlyoutItem";
 							UINT32 name_length = 0;
 							const WCHAR *name = WindowsGetStringRawBuffer(connect_name, &name_length);
-							if (CompareStringOrdinal(name, (int)name_length, menu_flyout_name, -1, FALSE) == CSTR_EQUAL) {
-								skip_connector_dispatch = TRUE;
-								raven_trace_note("raven-xaml: inert MenuFlyout connector target skipped\n");
-							} else if (CompareStringOrdinal(name, (int)name_length, menu_flyout_item_name, -1, FALSE) == CSTR_EQUAL) {
+							if (CompareStringOrdinal(name, (int)name_length, menu_flyout_item_name, -1, FALSE) == CSTR_EQUAL) {
 								/* MenuFlyoutItem is a text-only placeholder. Generated connectors cast to the platform's
 								 * concrete menu-item implementation and return E_NOINTERFACE for this placeholder. */
 								skip_connector_dispatch = TRUE;

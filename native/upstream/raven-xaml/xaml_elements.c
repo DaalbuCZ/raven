@@ -85,6 +85,9 @@ static const WCHAR menu_flyout_class[] = L"Windows.UI.Xaml.Controls.MenuFlyout";
 static const WCHAR menu_flyout_separator_class[] = L"Windows.UI.Xaml.Controls.MenuFlyoutSeparator";
 static const WCHAR items_repeater_class[] = L"Microsoft.UI.Xaml.Controls.ItemsRepeater";
 static const WCHAR menu_flyout_item_class[] = L"Windows.UI.Xaml.Controls.MenuFlyoutItem";
+static const IID iid_menu_flyout = {0xad3210f1, 0x985b, 0x4171, {0xbb, 0xba, 0x67, 0xbc, 0xc7, 0x29, 0x64, 0x9b}};
+static const IID iid_flyout = {0x6584ebdf, 0xcbc7, 0x4e19, {0x84, 0x3a, 0xa1, 0x4f, 0x24, 0xa7, 0x93, 0xea}};
+static const IID iid_flyout_base = {0x723eea0b, 0xd12e, 0x430d, {0xa9, 0xf0, 0x9b, 0xb3, 0x2b, 0xbf, 0x99, 0x13}};
 static const WCHAR autosuggestbox_class[] = L"Windows.UI.Xaml.Controls.AutoSuggestBox";
 static const WCHAR listview_class[] = L"Windows.UI.Xaml.Controls.ListView";
 static const WCHAR gridview_class[] = L"Windows.UI.Xaml.Controls.GridView";
@@ -188,6 +191,9 @@ static const IID *const element_family_iids[] = {
 	&iid_ui_element7,
 	&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIPanel,
 	&IID__x_ABI_CWindows_CUI_CXaml_CControls_CITextBlock,
+	&iid_menu_flyout,
+	&iid_flyout,
+	&iid_flyout_base,
 	&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIButton,
 	&iid_selector,
 	&IID__x_ABI_CWindows_CUI_CXaml_CControls_CPrimitives_CIButtonBase,
@@ -764,6 +770,64 @@ static void store_name(HSTRING *slot, const WCHAR *text, UINT32 length)
 
 struct children_vector;
 struct textblock;
+struct menu_flyout_part;
+struct menu_flyout_vtbl {
+	HRESULT (STDMETHODCALLTYPE *QueryInterface)(struct menu_flyout_part *This, REFIID iid, void **out);
+	ULONG (STDMETHODCALLTYPE *AddRef)(struct menu_flyout_part *This);
+	ULONG (STDMETHODCALLTYPE *Release)(struct menu_flyout_part *This);
+	HRESULT (STDMETHODCALLTYPE *GetIids)(struct menu_flyout_part *This, ULONG *count, IID **iids);
+	HRESULT (STDMETHODCALLTYPE *GetRuntimeClassName)(struct menu_flyout_part *This, HSTRING *name);
+	HRESULT (STDMETHODCALLTYPE *GetTrustLevel)(struct menu_flyout_part *This, TrustLevel *level);
+	HRESULT (STDMETHODCALLTYPE *get_Items)(struct menu_flyout_part *This, void **items);
+	HRESULT (STDMETHODCALLTYPE *get_MenuFlyoutPresenterStyle)(struct menu_flyout_part *This, IInspectable **style);
+	HRESULT (STDMETHODCALLTYPE *put_MenuFlyoutPresenterStyle)(struct menu_flyout_part *This, IInspectable *style);
+};
+struct menu_flyout_part {
+	const struct menu_flyout_vtbl *lpVtbl;
+	struct textblock *owner;
+};
+static const struct menu_flyout_vtbl menu_flyout_table;
+
+struct flyout_base_part;
+struct flyout_base_vtbl {
+	HRESULT (STDMETHODCALLTYPE *QueryInterface)(struct flyout_base_part *This, REFIID iid, void **out);
+	ULONG (STDMETHODCALLTYPE *AddRef)(struct flyout_base_part *This);
+	ULONG (STDMETHODCALLTYPE *Release)(struct flyout_base_part *This);
+	HRESULT (STDMETHODCALLTYPE *GetIids)(struct flyout_base_part *This, ULONG *count, IID **iids);
+	HRESULT (STDMETHODCALLTYPE *GetRuntimeClassName)(struct flyout_base_part *This, HSTRING *name);
+	HRESULT (STDMETHODCALLTYPE *GetTrustLevel)(struct flyout_base_part *This, TrustLevel *level);
+	HRESULT (STDMETHODCALLTYPE *get_Placement)(struct flyout_base_part *This, UINT32 *value);
+	HRESULT (STDMETHODCALLTYPE *put_Placement)(struct flyout_base_part *This, UINT32 value);
+	HRESULT (STDMETHODCALLTYPE *add_Opened)(struct flyout_base_part *This, IUnknown *handler, EventRegistrationToken *token);
+	HRESULT (STDMETHODCALLTYPE *remove_Opened)(struct flyout_base_part *This, EventRegistrationToken token);
+	HRESULT (STDMETHODCALLTYPE *add_Closed)(struct flyout_base_part *This, IUnknown *handler, EventRegistrationToken *token);
+	HRESULT (STDMETHODCALLTYPE *remove_Closed)(struct flyout_base_part *This, EventRegistrationToken token);
+	HRESULT (STDMETHODCALLTYPE *add_Opening)(struct flyout_base_part *This, IUnknown *handler, EventRegistrationToken *token);
+	HRESULT (STDMETHODCALLTYPE *remove_Opening)(struct flyout_base_part *This, EventRegistrationToken token);
+	HRESULT (STDMETHODCALLTYPE *ShowAt)(struct flyout_base_part *This, IInspectable *placement_target);
+	HRESULT (STDMETHODCALLTYPE *Hide)(struct flyout_base_part *This);
+};
+struct flyout_base_part { const struct flyout_base_vtbl *lpVtbl; struct textblock *owner; };
+static const struct flyout_base_vtbl flyout_base_table;
+
+/* Flyout's default interface is distinct from its FlyoutBase interface. The generated
+ * DashboardPage connector casts SyncMenuFlyout through IFlyout before storing the
+ * named field, so the lightweight placeholder must expose that face as well. */
+struct flyout_part;
+struct flyout_vtbl {
+	HRESULT (STDMETHODCALLTYPE *QueryInterface)(struct flyout_part *This, REFIID iid, void **out);
+	ULONG (STDMETHODCALLTYPE *AddRef)(struct flyout_part *This);
+	ULONG (STDMETHODCALLTYPE *Release)(struct flyout_part *This);
+	HRESULT (STDMETHODCALLTYPE *GetIids)(struct flyout_part *This, ULONG *count, IID **iids);
+	HRESULT (STDMETHODCALLTYPE *GetRuntimeClassName)(struct flyout_part *This, HSTRING *name);
+	HRESULT (STDMETHODCALLTYPE *GetTrustLevel)(struct flyout_part *This, TrustLevel *level);
+	HRESULT (STDMETHODCALLTYPE *get_Content)(struct flyout_part *This, IInspectable **content);
+	HRESULT (STDMETHODCALLTYPE *put_Content)(struct flyout_part *This, IInspectable *content);
+	HRESULT (STDMETHODCALLTYPE *get_FlyoutPresenterStyle)(struct flyout_part *This, IInspectable **style);
+	HRESULT (STDMETHODCALLTYPE *put_FlyoutPresenterStyle)(struct flyout_part *This, IInspectable *style);
+};
+struct flyout_part { const struct flyout_vtbl *lpVtbl; struct textblock *owner; };
+static const struct flyout_vtbl flyout_table;
 
 struct children_vector_vtbl {
 	HRESULT (STDMETHODCALLTYPE *QueryInterface)(struct children_vector *This, REFIID riid, void **object);
@@ -2798,6 +2862,9 @@ struct textblock {
 	struct autosuggestbox_part autosuggestbox;
 	struct autosuggest_control_part autosuggest_control;
 	struct ui_element7_part ui_element7;
+	struct menu_flyout_part menu_flyout;
+	struct flyout_part flyout;
+	struct flyout_base_part flyout_base;
 	struct element_ui ui;
 	LONG refs;
 	HSTRING name, text;
@@ -2817,7 +2884,9 @@ struct textblock {
 	/* The Style the element was given (an owned reference); put_Style applied its setters into the fields above at the
 	 * put, so the reference records what was applied rather than overriding the own state at read time. */
 	IInspectable *style;
+	IInspectable *flyout_content;
 	IInspectable *resources;
+	IInspectable *menu_items;
 	/* TextBlock.Inlines is an IVector-shaped collection; the XBF loader appends through its generic vector ABI. */
 	struct children_vector *inlines;
 	HSTRING inline_text_cache;
@@ -3123,9 +3192,188 @@ static float float_of_word(uint64_t word)
 
 static ULONG WINAPI textblock_addref(textblock1 *iface);
 static ULONG WINAPI textblock_release(textblock1 *iface);
+static HRESULT WINAPI textblock_query(textblock1 *iface, REFIID iid, void **out);
 static HRESULT WINAPI textblock_iids(textblock1 *iface, ULONG *count, IID **iids);
 static HRESULT WINAPI textblock_name(textblock1 *iface, HSTRING *name);
 static HRESULT WINAPI textblock_trust(textblock1 *iface, TrustLevel *level);
+
+static HRESULT STDMETHODCALLTYPE menu_flyout_query(struct menu_flyout_part *iface, REFIID iid, void **out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (equal_iid(iid, &iid_menu_flyout)) {
+		InterlockedIncrement(&iface->owner->refs);
+		*out = iface;
+		return S_OK;
+	}
+	return textblock_query((textblock1 *)iface->owner, iid, out);
+}
+
+static ULONG STDMETHODCALLTYPE menu_flyout_addref(struct menu_flyout_part *iface)
+{ return (ULONG)InterlockedIncrement(&iface->owner->refs); }
+
+static ULONG STDMETHODCALLTYPE menu_flyout_release(struct menu_flyout_part *iface)
+{ return textblock_release((textblock1 *)iface->owner); }
+
+static HRESULT STDMETHODCALLTYPE menu_flyout_iids(struct menu_flyout_part *iface, ULONG *count, IID **iids)
+{
+	(void)iface;
+	if (!count || !iids) return E_POINTER;
+	*iids = (IID *)CoTaskMemAlloc(sizeof **iids);
+	if (!*iids) { *count = 0; return E_OUTOFMEMORY; }
+	(*iids)[0] = iid_menu_flyout;
+	*count = 1;
+	return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE menu_flyout_name(struct menu_flyout_part *iface, HSTRING *name)
+{
+	(void)iface;
+	if (!name) return E_POINTER;
+	return WindowsCreateString(menu_flyout_class, (UINT32)lstrlenW(menu_flyout_class), name);
+}
+
+static HRESULT STDMETHODCALLTYPE menu_flyout_trust(struct menu_flyout_part *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+
+static HRESULT STDMETHODCALLTYPE menu_flyout_get_items(struct menu_flyout_part *iface, void **items)
+{
+	if (!items) return E_POINTER;
+	*items = NULL;
+	if (!iface->owner->menu_items) return E_UNEXPECTED;
+	IInspectable_AddRef(iface->owner->menu_items);
+	*items = iface->owner->menu_items;
+	return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE menu_flyout_get_presenter_style(struct menu_flyout_part *iface, IInspectable **style)
+{
+	if (!style) return E_POINTER;
+	*style = iface->owner->style;
+	if (*style) IInspectable_AddRef(*style);
+	return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE menu_flyout_put_presenter_style(struct menu_flyout_part *iface, IInspectable *style)
+{
+	if (style) IInspectable_AddRef(style);
+	if (iface->owner->style) IInspectable_Release(iface->owner->style);
+	iface->owner->style = style;
+	return S_OK;
+}
+
+static const struct menu_flyout_vtbl menu_flyout_table = {
+	menu_flyout_query, menu_flyout_addref, menu_flyout_release,
+	menu_flyout_iids, menu_flyout_name, menu_flyout_trust,
+	menu_flyout_get_items, menu_flyout_get_presenter_style, menu_flyout_put_presenter_style,
+};
+
+static HRESULT STDMETHODCALLTYPE flyout_base_query(struct flyout_base_part *iface, REFIID iid, void **out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (equal_iid(iid, &iid_flyout_base)) {
+		InterlockedIncrement(&iface->owner->refs);
+		*out = iface;
+		return S_OK;
+	}
+	return textblock_query((textblock1 *)iface->owner, iid, out);
+}
+static ULONG STDMETHODCALLTYPE flyout_base_addref(struct flyout_base_part *iface)
+{ return (ULONG)InterlockedIncrement(&iface->owner->refs); }
+static ULONG STDMETHODCALLTYPE flyout_base_release(struct flyout_base_part *iface)
+{ return textblock_release((textblock1 *)iface->owner); }
+static HRESULT STDMETHODCALLTYPE flyout_base_iids(struct flyout_base_part *iface, ULONG *count, IID **iids)
+{
+	(void)iface;
+	if (!count || !iids) return E_POINTER;
+	*iids = (IID *)CoTaskMemAlloc(sizeof **iids);
+	if (!*iids) { *count = 0; return E_OUTOFMEMORY; }
+	(*iids)[0] = iid_flyout_base;
+	*count = 1;
+	return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE flyout_base_name(struct flyout_base_part *iface, HSTRING *name)
+{
+	static const WCHAR runtime_name[] = L"Windows.UI.Xaml.Controls.Primitives.FlyoutBase";
+	(void)iface;
+	if (!name) return E_POINTER;
+	return WindowsCreateString(runtime_name, (UINT32)(ARRAYSIZE(runtime_name) - 1), name);
+}
+static HRESULT STDMETHODCALLTYPE flyout_base_trust(struct flyout_base_part *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT STDMETHODCALLTYPE flyout_base_get_placement(struct flyout_base_part *iface, UINT32 *value)
+{ (void)iface; if (!value) return E_POINTER; *value = 0; return S_OK; }
+static HRESULT STDMETHODCALLTYPE flyout_base_put_placement(struct flyout_base_part *iface, UINT32 value)
+{ (void)iface; (void)value; return S_OK; }
+static HRESULT STDMETHODCALLTYPE flyout_base_add_event(struct flyout_base_part *iface, IUnknown *handler, EventRegistrationToken *token)
+{ (void)iface; (void)handler; if (!token) return E_POINTER; token->value = 0; return S_OK; }
+static HRESULT STDMETHODCALLTYPE flyout_base_remove_event(struct flyout_base_part *iface, EventRegistrationToken token)
+{ (void)iface; (void)token; return S_OK; }
+static HRESULT STDMETHODCALLTYPE flyout_base_show_at(struct flyout_base_part *iface, IInspectable *placement_target)
+{ (void)iface; (void)placement_target; return S_OK; }
+static HRESULT STDMETHODCALLTYPE flyout_base_hide(struct flyout_base_part *iface)
+{ (void)iface; return S_OK; }
+static const struct flyout_base_vtbl flyout_base_table = {
+	flyout_base_query, flyout_base_addref, flyout_base_release,
+	flyout_base_iids, flyout_base_name, flyout_base_trust,
+	flyout_base_get_placement, flyout_base_put_placement,
+	flyout_base_add_event, flyout_base_remove_event,
+	flyout_base_add_event, flyout_base_remove_event,
+	flyout_base_add_event, flyout_base_remove_event,
+	flyout_base_show_at, flyout_base_hide,
+};
+
+static HRESULT STDMETHODCALLTYPE flyout_query(struct flyout_part *iface, REFIID iid, void **out)
+{ return textblock_query((textblock1 *)iface->owner, iid, out); }
+static ULONG STDMETHODCALLTYPE flyout_addref(struct flyout_part *iface)
+{ return textblock_addref((textblock1 *)iface->owner); }
+static ULONG STDMETHODCALLTYPE flyout_release(struct flyout_part *iface)
+{ return textblock_release((textblock1 *)iface->owner); }
+static HRESULT STDMETHODCALLTYPE flyout_iids(struct flyout_part *iface, ULONG *count, IID **iids)
+{ return textblock_iids((textblock1 *)iface->owner, count, iids); }
+static HRESULT STDMETHODCALLTYPE flyout_name(struct flyout_part *iface, HSTRING *name)
+{
+	(void)iface;
+	if (!name) return E_POINTER;
+	return WindowsCreateString(flyout_class, (UINT32)lstrlenW(flyout_class), name);
+}
+static HRESULT STDMETHODCALLTYPE flyout_trust(struct flyout_part *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT STDMETHODCALLTYPE flyout_get_content(struct flyout_part *iface, IInspectable **content)
+{
+	if (!content) return E_POINTER;
+	*content = iface->owner->flyout_content;
+	if (*content) IInspectable_AddRef(*content);
+	return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE flyout_put_content(struct flyout_part *iface, IInspectable *content)
+{
+	if (content) IInspectable_AddRef(content);
+	if (iface->owner->flyout_content) IInspectable_Release(iface->owner->flyout_content);
+	iface->owner->flyout_content = content;
+	return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE flyout_get_presenter_style(struct flyout_part *iface, IInspectable **style)
+{
+	if (!style) return E_POINTER;
+	*style = iface->owner->style;
+	if (*style) IInspectable_AddRef(*style);
+	return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE flyout_put_presenter_style(struct flyout_part *iface, IInspectable *style)
+{
+	if (style) IInspectable_AddRef(style);
+	if (iface->owner->style) IInspectable_Release(iface->owner->style);
+	iface->owner->style = style;
+	return S_OK;
+}
+static const struct flyout_vtbl flyout_table = {
+	flyout_query, flyout_addref, flyout_release,
+	flyout_iids, flyout_name, flyout_trust,
+	flyout_get_content, flyout_put_content,
+	flyout_get_presenter_style, flyout_put_presenter_style,
+};
 
 static HRESULT WINAPI textblock_query(textblock1 *iface, REFIID iid, void **out)
 {
@@ -3136,6 +3384,31 @@ static HRESULT WINAPI textblock_query(textblock1 *iface, REFIID iid, void **out)
 		equal_iid(iid, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CITextBlock)) {
 		InterlockedIncrement(&((struct textblock *)iface)->refs);
 		*out = iface;
+		return S_OK;
+	}
+	if (((struct textblock *)iface)->runtime_class_name == menu_flyout_class && equal_iid(iid, &iid_menu_flyout)) {
+		struct textblock *self = (struct textblock *)iface;
+		self->menu_flyout.lpVtbl = &menu_flyout_table;
+		self->menu_flyout.owner = self;
+		InterlockedIncrement(&self->refs);
+		*out = &self->menu_flyout;
+		return S_OK;
+	}
+	if (((struct textblock *)iface)->runtime_class_name == flyout_class && equal_iid(iid, &iid_flyout)) {
+		struct textblock *self = (struct textblock *)iface;
+		self->flyout.lpVtbl = &flyout_table;
+		self->flyout.owner = self;
+		InterlockedIncrement(&self->refs);
+		*out = &self->flyout;
+		return S_OK;
+	}
+	if ((((struct textblock *)iface)->runtime_class_name == menu_flyout_class ||
+		((struct textblock *)iface)->runtime_class_name == flyout_class) && equal_iid(iid, &iid_flyout_base)) {
+		struct textblock *self = (struct textblock *)iface;
+		self->flyout_base.lpVtbl = &flyout_base_table;
+		self->flyout_base.owner = self;
+		InterlockedIncrement(&self->refs);
+		*out = &self->flyout_base;
 		return S_OK;
 	}
 	if (((struct textblock *)iface)->hyperlink && equal_iid(iid, &iid_inline_hyperlink)) {
@@ -3284,6 +3557,10 @@ static ULONG WINAPI textblock_release(textblock1 *iface)
 			self->style->lpVtbl->Release(self->style);
 		if (self->resources)
 			self->resources->lpVtbl->Release(self->resources);
+		if (self->menu_items)
+			IInspectable_Release(self->menu_items);
+		if (self->flyout_content)
+			IInspectable_Release(self->flyout_content);
 		if (self->data_context)
 			IInspectable_Release(self->data_context);
 		if (self->combobox_template)
@@ -3773,6 +4050,10 @@ static struct textblock *create_textblock_named(const WCHAR *runtime_class_name)
 	textblock->autosuggest_control.owner = textblock;
 	textblock->ui_element7.lpVtbl = &ui_element7_table;
 	textblock->ui_element7.owner = textblock;
+	textblock->menu_flyout.lpVtbl = &menu_flyout_table;
+	textblock->menu_flyout.owner = textblock;
+	textblock->flyout_base.lpVtbl = &flyout_base_table;
+	textblock->flyout_base.owner = textblock;
 	InitializeCriticalSection(&textblock->ui_character_received.lock);
 	InitializeCriticalSection(&textblock->ui_process_keyboard_accelerators.lock);
 	InitializeCriticalSection(&textblock->ui_preview_key_down.lock);
@@ -5778,10 +6059,22 @@ HRESULT __declspec(dllexport) raven_xaml_elements_named_collection(IInspectable 
 			const BOOL menu_flyout = same_text(runtime_text, name_length, menu_flyout_class);
 			WindowsDeleteString(runtime_name);
 			if (menu_flyout) {
+			struct menu_flyout_part *flyout = NULL;
+			HRESULT hr = object->lpVtbl->QueryInterface(object, &iid_menu_flyout, (void **)&flyout);
+			if (FAILED(hr) || !flyout) return FAILED(hr) ? hr : E_NOINTERFACE;
+			struct textblock *self = flyout->owner;
+			if (!self->menu_items) {
 				struct children_vector *items = create_children(&IID___FIVector_1_UIElement, vector_class_name, FALSE);
-				if (!items) return E_OUTOFMEMORY;
-				*out = (IInspectable *)items;
-				return S_OK;
+				if (!items) {
+					flyout->lpVtbl->Release(flyout);
+					return E_OUTOFMEMORY;
+				}
+				self->menu_items = (IInspectable *)items;
+			}
+			IInspectable_AddRef(self->menu_items);
+			*out = self->menu_items;
+			flyout->lpVtbl->Release(flyout);
+			return S_OK;
 			}
 		}
 	}
@@ -6462,6 +6755,12 @@ HRESULT raven_xaml_elements_set_object(IInspectable *object, const WCHAR *name, 
 		return result;
 	}
 	if (same_text(name, length, L"Content")) {
+		struct flyout_part *flyout = NULL;
+		if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &iid_flyout, (void **)&flyout)) && flyout) {
+			result = flyout->lpVtbl->put_Content(flyout, value);
+			flyout->lpVtbl->Release(flyout);
+			return result;
+		}
 		if (FAILED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIContentControl, (void **)&content)) || !content)
 			return S_FALSE;
 		result = content->lpVtbl->put_Content(content, (uint64_t)(uintptr_t)value);
