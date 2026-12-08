@@ -65,3 +65,21 @@ interface __x_ABI_CWindows_CUI_CXaml_CControls_CIControl { CONST_VTBL control1_v
 DEFINE_GUID(IID___x_ABI_CWindows_CUI_CXaml_CControls_CIControl, 0xa8912263, 0x2951, 0x4f58, 0xa9, 0xc5, 0x5a, 0x13,
 	0x4e, 0xaa, 0x7f, 0x07);
 
+/* IControl5 is the Windows.UI.Xaml.winmd continuation face for Control. */
+typedef struct __x_ABI_CWindows_CUI_CXaml_CControls_CIControl5 control5;
+typedef struct __x_ABI_CWindows_CUI_CXaml_CControls_CIControl5Vtbl {
+	BEGIN_INTERFACE
+	HRESULT (STDMETHODCALLTYPE *QueryInterface)(control5 *This, REFIID riid, void **object);
+	ULONG (STDMETHODCALLTYPE *AddRef)(control5 *This);
+	ULONG (STDMETHODCALLTYPE *Release)(control5 *This);
+	HRESULT (STDMETHODCALLTYPE *GetIids)(control5 *This, ULONG *count, IID **iids);
+	HRESULT (STDMETHODCALLTYPE *GetRuntimeClassName)(control5 *This, HSTRING *name);
+	HRESULT (STDMETHODCALLTYPE *GetTrustLevel)(control5 *This, TrustLevel *level);
+	HRESULT (STDMETHODCALLTYPE *get_DefaultStyleResourceUri)(control5 *This, IInspectable **value);
+	HRESULT (STDMETHODCALLTYPE *put_DefaultStyleResourceUri)(control5 *This, IInspectable *value);
+	END_INTERFACE
+} control5_vtbl;
+interface __x_ABI_CWindows_CUI_CXaml_CControls_CIControl5 { CONST_VTBL control5_vtbl *lpVtbl; };
+DEFINE_GUID(IID___x_ABI_CWindows_CUI_CXaml_CControls_CIControl5, 0x5ebb51d5, 0x9e58, 0x49b7, 0xbc, 0x2d, 0x01, 0x55,
+	0xff, 0x11, 0x86, 0x64);
+

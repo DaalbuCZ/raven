@@ -503,7 +503,6 @@ static HRESULT create_reference(const struct metadata *m, uint16_t reference, II
 	if (FAILED(metadata_type_name(m, reference, buffer, MAX_NAME, &length)))
 		{ raven_trace_note("raven-xaml: E_INVALIDARG at xaml_loader.c:375\n"); { RAVEN_XAML_INVALIDARG(); return E_INVALIDARG; } }
 	if (CompareStringOrdinal(buffer, (int)length, L"Shapr3D.UILibrary.RotatingIcon", -1, FALSE) == CSTR_EQUAL ||
-		CompareStringOrdinal(buffer, (int)length, L"Shapr3D.Sync.SyncMenu", -1, FALSE) == CSTR_EQUAL ||
 		CompareStringOrdinal(buffer, (int)length, L"Shapr3D.Dashboard.OpenDownCommandBar", -1, FALSE) == CSTR_EQUAL ||
 		CompareStringOrdinal(buffer, (int)length, L"Microsoft.UI.Xaml.Controls.AnimatedIcon", -1, FALSE) == CSTR_EQUAL ||
 		CompareStringOrdinal(buffer, (int)length, L"Shapr3D.Editor.NonModals.NonModalPanel", -1, FALSE) == CSTR_EQUAL) {
@@ -2672,8 +2671,6 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 					if (SUCCEEDED(metadata_type_name(m, scope_type_references[depth - 1], connected_type,
 						ARRAYSIZE(connected_type), &connected_length)) &&
 						(CompareStringOrdinal(connected_type, (int)connected_length, L"Shapr3D.UILibrary.RotatingIcon",
-							-1, FALSE) == CSTR_EQUAL ||
-						CompareStringOrdinal(connected_type, (int)connected_length, L"Shapr3D.Sync.SyncMenu",
 							-1, FALSE) == CSTR_EQUAL ||
 						CompareStringOrdinal(connected_type, (int)connected_length, L"Shapr3D.Dashboard.OpenDownCommandBar",
 							-1, FALSE) == CSTR_EQUAL ||

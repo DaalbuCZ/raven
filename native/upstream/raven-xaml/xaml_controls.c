@@ -34,6 +34,22 @@
 #include <string.h>
 #include "events.h"
 
+/* WinUI's native tracker owner uses opaque pointer handles, distinct from IReferenceTracker. */
+typedef struct tracker_handle_entry *TrackerHandle;
+typedef struct ITrackerOwner ITrackerOwner;
+typedef struct ITrackerOwnerVtbl {
+	HRESULT (STDMETHODCALLTYPE *QueryInterface)(ITrackerOwner *, REFIID, void **);
+	ULONG (STDMETHODCALLTYPE *AddRef)(ITrackerOwner *);
+	ULONG (STDMETHODCALLTYPE *Release)(ITrackerOwner *);
+	HRESULT (STDMETHODCALLTYPE *CreateTrackerHandle)(ITrackerOwner *, TrackerHandle *);
+	HRESULT (STDMETHODCALLTYPE *DeleteTrackerHandle)(ITrackerOwner *, TrackerHandle);
+	HRESULT (STDMETHODCALLTYPE *SetTrackerValue)(ITrackerOwner *, TrackerHandle, IUnknown *);
+	boolean (STDMETHODCALLTYPE *TryGetSafeTrackerValue)(ITrackerOwner *, TrackerHandle, IUnknown **);
+} ITrackerOwnerVtbl;
+struct ITrackerOwner { const ITrackerOwnerVtbl *lpVtbl; };
+static const IID IID_ITrackerOwner = {0xeb24c20b, 0x9816, 0x4ac7, {0x8c, 0xff, 0x36, 0xf6, 0x7a, 0x11, 0x8f, 0x4e}};
+struct tracker_handle_entry { struct tracker_handle_entry *next; IUnknown *value; };
+
 typedef __x_ABI_CWindows_CUI_CXaml_CControls_CIFrame frame1;
 typedef __x_ABI_CWindows_CUI_CXaml_CControls_CIFrame2 frame2;
 typedef __x_ABI_CWindows_CUI_CXaml_CControls_CIFrame3 frame3;
@@ -436,6 +452,8 @@ struct frame_content_vtbl {
 };
 struct frame_content_part { const struct frame_content_vtbl *lpVtbl; struct frame *owner; };
 struct frame_control_part { const control1_vtbl *lpVtbl; struct frame *owner; };
+struct frame_control5_part { const control5_vtbl *lpVtbl; struct frame *owner; };
+struct frame_tracker_owner_part { const ITrackerOwnerVtbl *lpVtbl; struct frame *owner; };
 struct frame_inner_part { const IInspectableVtbl *lpVtbl; struct frame *owner; };
 struct frame_peer_bridge_part { const frame_peer_bridge_vtbl *lpVtbl; struct frame *owner; };
 struct frame_peer_shim_part { const frame_peer_shim_vtbl *lpVtbl; struct frame *owner; };
@@ -467,6 +485,8 @@ struct frame {
 	struct raven_tracker_part tracker;
 	struct frame_dependency_part dependency;
 	struct frame_control_part control;
+	struct frame_control5_part control5;
+	struct frame_tracker_owner_part tracker_owner;
 	struct frame_content_part content;
 	struct frame_usercontrol_part usercontrol;
 	struct frame_page_part page_face;
@@ -517,6 +537,8 @@ struct frame {
 	HSTRING name;
 	HSTRING source_type;
 	IInspectable *page, *background, *content_template, *content_selector, *content_transitions;
+	IInspectable *default_style_resource_uri;
+	TrackerHandle tracker_handles;
 	IInspectable *usercontrol_content;
 	/* The standalone ContentDialog's own surface the projected IContentDialog/IContentDialog2 faces store:
 	 * the title objects, the button texts and commands, the styles, the default button and the button-enable
@@ -610,6 +632,9 @@ FRAME_BOILERPLATE(frame3_part, frame3, frame3_query, frame3_addref, frame3_relea
 FRAME_BOILERPLATE(frame4_part, frame4, frame4_query, frame4_addref, frame4_release)
 FRAME_BOILERPLATE(frame5_part, frame5, frame5_query, frame5_addref, frame5_release)
 FRAME_BOILERPLATE(frame_control_part, control1, frame_control_query, frame_control_addref, frame_control_release)
+FRAME_BOILERPLATE(frame_control5_part, control5, frame_control5_query, frame_control5_addref, frame_control5_release)
+FRAME_BOILERPLATE(frame_tracker_owner_part, ITrackerOwner, frame_tracker_owner_query, frame_tracker_owner_addref,
+	frame_tracker_owner_release)
 FRAME_BOILERPLATE(frame_content_part, struct frame_content_part, frame_content_query, frame_content_addref, frame_content_release)
 FRAME_BOILERPLATE(frame_theme_iface, frame_theme_iface, frame_theme_query, frame_theme_addref, frame_theme_release)
 FRAME_BOILERPLATE(frame_peer_bridge_part, frame_peer_bridge_part, frame_peer_bridge_query, frame_peer_bridge_addref, frame_peer_bridge_release)
@@ -662,6 +687,63 @@ FRAME_INSPECTABLE(frame3, frame3, frame_class)
 FRAME_INSPECTABLE(frame4, frame4, frame_class)
 FRAME_INSPECTABLE(frame5, frame5, frame_class)
 FRAME_INSPECTABLE(control1, frame_control, frame_class)
+FRAME_INSPECTABLE(control5, frame_control5, frame_class)
+
+static HRESULT WINAPI frame_tracker_owner_create_handle(ITrackerOwner *iface, TrackerHandle *out)
+{
+	struct frame *self = ((struct frame_tracker_owner_part *)iface)->owner;
+	TrackerHandle entry;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	entry = ALLOC(sizeof *entry);
+	if (!entry) return E_OUTOFMEMORY;
+	entry->next = self->tracker_handles;
+	self->tracker_handles = entry;
+	*out = entry;
+	return S_OK;
+}
+static HRESULT WINAPI frame_tracker_owner_delete_handle(ITrackerOwner *iface, TrackerHandle handle)
+{
+	struct frame *self = ((struct frame_tracker_owner_part *)iface)->owner;
+	TrackerHandle *at = &self->tracker_handles;
+	while (*at && *at != handle) at = &(*at)->next;
+	if (!*at) return E_INVALIDARG;
+	TrackerHandle entry = *at;
+	*at = entry->next;
+	if (entry->value) IUnknown_Release(entry->value);
+	FREE(entry);
+	return S_OK;
+}
+static HRESULT WINAPI frame_tracker_owner_set_value(ITrackerOwner *iface, TrackerHandle handle, IUnknown *value)
+{
+	struct frame *self = ((struct frame_tracker_owner_part *)iface)->owner;
+	for (TrackerHandle entry = self->tracker_handles; entry; entry = entry->next) {
+		if (entry != handle) continue;
+		if (value) IUnknown_AddRef(value);
+		if (entry->value) IUnknown_Release(entry->value);
+		entry->value = value;
+		return S_OK;
+	}
+	return E_INVALIDARG;
+}
+static boolean WINAPI frame_tracker_owner_try_get(ITrackerOwner *iface, TrackerHandle handle, IUnknown **out)
+{
+	struct frame *self = ((struct frame_tracker_owner_part *)iface)->owner;
+	if (!out) return FALSE;
+	*out = NULL;
+	for (TrackerHandle entry = self->tracker_handles; entry; entry = entry->next) {
+		if (entry != handle || !entry->value) continue;
+		IUnknown_AddRef(entry->value);
+		*out = entry->value;
+		return TRUE;
+	}
+	return FALSE;
+}
+static const ITrackerOwnerVtbl frame_tracker_owner_table = {
+	frame_tracker_owner_query, frame_tracker_owner_addref, frame_tracker_owner_release,
+	frame_tracker_owner_create_handle, frame_tracker_owner_delete_handle,
+	frame_tracker_owner_set_value, frame_tracker_owner_try_get,
+};
 FRAME_INSPECTABLE(struct frame_content_part, frame_content, frame_class)
 FRAME_INSPECTABLE(frame_theme_iface, frame_theme, frame_class)
 FRAME_INSPECTABLE(frame_peer_bridge_part, frame_peer_bridge, frame_class)
@@ -1231,6 +1313,34 @@ static const control1_vtbl frame_control_table = {
 	.remove_IsEnabledChanged = frame_control_remove_IsEnabledChanged,
 	.ApplyTemplate = frame_control_unimplemented,
 	.Focus = frame_control_unimplemented2,
+};
+
+/* Control's versioned style-resource URI face; Frame has no custom style URI by default. */
+static HRESULT WINAPI frame_control5_get_default_style_resource_uri(control5 *iface, IInspectable **value)
+{
+	struct frame *self = ((struct frame_control5_part *)iface)->owner;
+	if (!value) return E_POINTER;
+	*value = self->default_style_resource_uri;
+	if (*value) IInspectable_AddRef(*value);
+	return S_OK;
+}
+static HRESULT WINAPI frame_control5_put_default_style_resource_uri(control5 *iface, IInspectable *value)
+{
+	struct frame *self = ((struct frame_control5_part *)iface)->owner;
+	if (value) IInspectable_AddRef(value);
+	if (self->default_style_resource_uri) IInspectable_Release(self->default_style_resource_uri);
+	self->default_style_resource_uri = value;
+	return S_OK;
+}
+static const control5_vtbl frame_control5_table = {
+	.QueryInterface = frame_control5_query,
+	.AddRef = frame_control5_addref,
+	.Release = frame_control5_release,
+	.GetIids = frame_control5_iids,
+	.GetRuntimeClassName = frame_control5_name,
+	.GetTrustLevel = frame_control5_trust,
+	.get_DefaultStyleResourceUri = frame_control5_get_default_style_resource_uri,
+	.put_DefaultStyleResourceUri = frame_control5_put_default_style_resource_uri,
 };
 
 /* shortcut: template and transition values are retained, but are not applied to Frame's rendering yet. */
@@ -2055,6 +2165,12 @@ static HRESULT frame_query_any(struct frame *self, REFIID iid, void **out)
 		 * inside the marshal, before the slot pair would be entered. */
 		*out = &self->control;
 	}
+	else if (equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CControls_CIControl5)) {
+		*out = &self->control5;
+	}
+	else if (equal_iid(iid, &IID_ITrackerOwner)) {
+		*out = &self->tracker_owner;
+	}
 	else if (self->standalone_usercontrol && equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CControls_CIUserControl))
 		*out = &self->usercontrol;
 	else if (self->standalone_contentdialog && equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CControls_CIContentDialog))
@@ -2140,6 +2256,7 @@ static HRESULT frame_get_public_iids(struct frame *self, ULONG *count, IID **iid
 		&IID_frame_theme,
 		&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIContentControl,
 		&IID___x_ABI_CWindows_CUI_CXaml_CControls_CIControl,
+		&IID___x_ABI_CWindows_CUI_CXaml_CControls_CIControl5,
 		&IID___x_ABI_CWindows_CUI_CXaml_CIDependencyObject,
 		&IID_IAgileObject,
 		&IID___x_ABI_CWindows_CUI_CXaml_CHosting_CIReferenceTracker,
@@ -2521,6 +2638,14 @@ static ULONG frame_release(struct frame *self)
 			IInspectable_Release(self->navigation_parameter);
 		if (self->background)
 			IInspectable_Release(self->background);
+		if (self->default_style_resource_uri)
+			IInspectable_Release(self->default_style_resource_uri);
+		while (self->tracker_handles) {
+			TrackerHandle entry = self->tracker_handles;
+			self->tracker_handles = entry->next;
+			if (entry->value) IUnknown_Release(entry->value);
+			FREE(entry);
+		}
 		if (self->font_family)
 			IInspectable_Release(self->font_family);
 		if (self->foreground)
@@ -3183,6 +3308,10 @@ static struct frame *create_frame(void)
 	frame->usercontrol.owner = frame;
 	frame->control.lpVtbl = &frame_control_table;
 	frame->control.owner = frame;
+	frame->control5.lpVtbl = &frame_control5_table;
+	frame->control5.owner = frame;
+	frame->tracker_owner.lpVtbl = &frame_tracker_owner_table;
+	frame->tracker_owner.owner = frame;
 	frame->dependency.lpVtbl = &frame_dependency_table;
 	frame->dependency.owner = frame;
 	frame->page_face.lpVtbl = &frame_page_table;
