@@ -1686,10 +1686,17 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 					std::fprintf(stderr, "\\u%04x", static_cast<unsigned>(character));
 			}
 			std::fprintf(stderr, "\"\n");
-			// TEMPORARY DIAGNOSIS AID (Shapr3D ThemedImage NotImplementedException): the originating thread's
-			// stack, its pointer-like values resolved to modules — the managed call chain that led to the
-			// RoOriginateLanguageException, which names the throwing site's callers. Removed after the round.
+			// Opt-in diagnosis aid: print the managed call chain that led to RoOriginateLanguageException.
+			// The PE unwind tables provide reliable frames; the raw stack scan below remains useful when a
+			// guest frame cannot be unwound.
 			if (std::getenv("RAVEN_DUMP_THROW_STACK")) try {
+				// The raw scan below is useful when the guest stack is not unwindable, but it can mistake data
+				// words for return addresses. Prefer the PE unwind tables when they are available.
+				if (context.describe_stack) {
+					const auto stack = context.describe_stack();
+					if (!stack.empty())
+						std::fprintf(stderr, "raven: originated unwound stack:%s\n", stack.c_str());
+				}
 				// The patched marshalling-failure helper's call counter (RAVEN_SYNTHESIZE_TYPENAME),
 				// read at the originate: how many rounds through the sl+0x86218c site this launch has
 				// made when the exception was reported — the occurrence number the synthetic product
