@@ -26,6 +26,7 @@
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include "xaml_internal.h"
+#include "dispatcher_timer.h"
 #include "windows_ui_xaml_application.h"
 #include "windows_ui_xaml_dictionary.h"
 #include "windows_ui_xaml_style.h"
@@ -373,17 +374,107 @@ static HRESULT create_reference(const struct metadata *m, uint16_t reference, II
 	UINT32 length = 0;
 	if (reference & 0x8000) {
 		const uint32_t stable = reference & 0x7FFF;
+		if (stable == 542) { /* CommandBar: render its dashboard slot as a plain panel until command-bar behavior exists. */
+			static const WCHAR placeholder_name[] = L"Windows.UI.Xaml.Controls.Grid";
+			return create_known(placeholder_name, ARRAYSIZE(placeholder_name) - 1, out);
+		}
+		if (stable == 557) { /* AppBarButton: its clickable surface is covered by the engine's Button implementation. */
+			static const WCHAR button_name[] = L"Windows.UI.Xaml.Controls.Button";
+			return create_known(button_name, ARRAYSIZE(button_name) - 1, out);
+		}
+		if (stable == 945) { /* AppBarElementContainer: its dashboard contents can sit directly in a panel. */
+			static const WCHAR placeholder_name[] = L"Windows.UI.Xaml.Controls.Grid";
+			return create_known(placeholder_name, ARRAYSIZE(placeholder_name) - 1, out);
+		}
+		if (stable == 427) { /* AppBarSeparator: an empty panel occupies the dashboard separator slot. */
+			static const WCHAR placeholder_name[] = L"Windows.UI.Xaml.Controls.Grid";
+			return create_known(placeholder_name, ARRAYSIZE(placeholder_name) - 1, out);
+		}
+		if (stable == 489) { /* ToggleSwitch in the dashboard sync menu; keep the surrounding page loadable. */
+			static const WCHAR placeholder_name[] = L"Windows.UI.Xaml.Controls.Grid";
+			return create_known(placeholder_name, ARRAYSIZE(placeholder_name) - 1, out);
+		}
+		if (stable == 482) { /* SymbolIcon: the FontIcon element provides the same lightweight glyph surface. */
+			static const WCHAR fonticon_name[] = L"Windows.UI.Xaml.Controls.FontIcon";
+			return create_known(fonticon_name, ARRAYSIZE(fonticon_name) - 1, out);
+		}
+		if (stable == 749) { /* MenuFlyoutSubItem in the sync menu is an inert text-only menu placeholder. */
+			static const WCHAR item_name[] = L"Windows.UI.Xaml.Controls.MenuFlyoutItem";
+			return create_known(item_name, ARRAYSIZE(item_name) - 1, out);
+		}
+		if (stable == 435) { /* ContentControl: Button supplies the content-control base interface and content slot. */
+			static const WCHAR button_name[] = L"Windows.UI.Xaml.Controls.Button";
+			return create_known(button_name, ARRAYSIZE(button_name) - 1, out);
+		}
+		if (stable == 412) { /* TransitionCollection: its animated entries are inert in the headless renderer. */
+			static const WCHAR placeholder_name[] = L"Windows.UI.Xaml.Controls.Grid";
+			return create_known(placeholder_name, ARRAYSIZE(placeholder_name) - 1, out);
+		}
+		if (stable == 238) { /* MenuFlyout: the dashboard's flyout template is not rendered yet. */
+			static const WCHAR placeholder_name[] = L"Windows.UI.Xaml.Controls.MenuFlyout";
+			return create_known(placeholder_name, ARRAYSIZE(placeholder_name) - 1, out);
+		}
+		if (stable == 440) { /* FontIcon: used by the dashboard's built-in icon elements. */
+			static const WCHAR fonticon_name[] = L"Windows.UI.Xaml.Controls.FontIcon";
+			const HRESULT result = create_known(fonticon_name, ARRAYSIZE(fonticon_name) - 1, out);
+			char note[96];
+			wsprintfA(note, "raven-xaml: FontIcon activation hr=0x%08lx\n", (unsigned long)result);
+			raven_trace_note(note);
+			return result;
+		}
+		if (stable == 213) { /* Flyout: the dashboard declares a few empty flyout controls. */
+			static const WCHAR flyout_name[] = L"Windows.UI.Xaml.Controls.Flyout";
+			return create_known(flyout_name, ARRAYSIZE(flyout_name) - 1, out);
+		}
+		if (stable == 523) { /* MenuFlyoutSeparator: an empty UIElement in the dashboard menu. */
+			static const WCHAR separator_name[] = L"Windows.UI.Xaml.Controls.MenuFlyoutSeparator";
+			return create_known(separator_name, ARRAYSIZE(separator_name) - 1, out);
+		}
+		if (stable == 521) { /* MenuFlyoutItem: retain menu item content in the dashboard template. */
+			static const WCHAR item_name[] = L"Windows.UI.Xaml.Controls.MenuFlyoutItem";
+			return create_known(item_name, ARRAYSIZE(item_name) - 1, out);
+		}
+		if (stable == 554) { /* ToggleMenuFlyoutItem: the dashboard uses it only for an inert nav menu entry. */
+			static const WCHAR item_name[] = L"Windows.UI.Xaml.Controls.MenuFlyoutItem";
+			return create_known(item_name, ARRAYSIZE(item_name) - 1, out);
+		}
+		if (stable == 499) { /* AutoSuggestBox: used for dashboard project filtering. */
+			static const WCHAR box_name[] = L"Windows.UI.Xaml.Controls.AutoSuggestBox";
+			return create_known(box_name, ARRAYSIZE(box_name) - 1, out);
+		}
+		if (stable == 571) { /* ListView: the dashboard's recent project list. */
+			static const WCHAR listview_name[] = L"Windows.UI.Xaml.Controls.ListView";
+			return create_known(listview_name, ARRAYSIZE(listview_name) - 1, out);
+		}
+		if (stable == 570) { /* GridView: preserve the CLR runtime type while using the shared inert list-control surface. */
+			static const WCHAR gridview_name[] = L"Windows.UI.Xaml.Controls.GridView";
+			return create_known(gridview_name, ARRAYSIZE(gridview_name) - 1, out);
+		}
+		if (stable == 429) { /* BitmapIcon: the lightweight Image element preserves the dashboard icon slot. */
+			static const WCHAR image_name[] = L"Windows.UI.Xaml.Controls.Image";
+			return create_known(image_name, ARRAYSIZE(image_name) - 1, out);
+		}
+		if (stable == 515) { /* ItemsWrapGrid: a plain panel is enough for the dashboard's inactive item templates. */
+			static const WCHAR grid_name[] = L"Windows.UI.Xaml.Controls.Grid";
+			return create_known(grid_name, ARRAYSIZE(grid_name) - 1, out);
+		}
 		if (stable == 194) /* DataTemplate */
 			return raven_xaml_data_template_create(out);
-		if (stable == 380 || stable == 447 || stable == 566) {
+		if (stable == 227) /* ItemsPanelTemplate: retain the dashboard's inert panel template as a data-template placeholder. */
+			return raven_xaml_data_template_create(out);
+		if (stable == 199 || stable == 380 || stable == 447 || stable == 566 || stable == 728) {
 			static const WCHAR run_name[] = L"Windows.UI.Xaml.Documents.Run";
 		static const WCHAR hyperlink_name[] = L"Windows.UI.Xaml.Documents.Hyperlink";
 		static const WCHAR combo_name[] = L"Windows.UI.Xaml.Controls.ComboBox";
+		static const WCHAR splitview_name[] = L"Windows.UI.Xaml.Controls.SplitView";
+		static const WCHAR timer_name[] = L"Windows.UI.Xaml.DispatcherTimer";
 			HSTRING key = NULL;
 			IActivationFactory *factory = NULL;
-			const WCHAR *class_name = stable == 380 ? run_name : stable == 447 ? hyperlink_name : combo_name;
+			const WCHAR *class_name = stable == 199 ? timer_name : stable == 728 ? splitview_name :
+				stable == 380 ? run_name : stable == 447 ? hyperlink_name : combo_name;
 			HRESULT made = WindowsCreateString(class_name, (UINT32)lstrlenW(class_name), &key);
-			if (SUCCEEDED(made)) made = raven_xaml_elements_factory(key, &factory);
+			if (SUCCEEDED(made))
+				made = stable == 199 ? raven_dispatcher_timer_factory(key, &factory) : raven_xaml_elements_factory(key, &factory);
 			if (key) WindowsDeleteString(key);
 			if (SUCCEEDED(made) && factory) {
 				made = factory->lpVtbl->ActivateInstance(factory, out);
@@ -411,6 +502,31 @@ static HRESULT create_reference(const struct metadata *m, uint16_t reference, II
 	}
 	if (FAILED(metadata_type_name(m, reference, buffer, MAX_NAME, &length)))
 		{ raven_trace_note("raven-xaml: E_INVALIDARG at xaml_loader.c:375\n"); { RAVEN_XAML_INVALIDARG(); return E_INVALIDARG; } }
+	if (CompareStringOrdinal(buffer, (int)length, L"Shapr3D.UILibrary.RotatingIcon", -1, FALSE) == CSTR_EQUAL ||
+		CompareStringOrdinal(buffer, (int)length, L"Shapr3D.Sync.SyncMenu", -1, FALSE) == CSTR_EQUAL ||
+		CompareStringOrdinal(buffer, (int)length, L"Shapr3D.Dashboard.OpenDownCommandBar", -1, FALSE) == CSTR_EQUAL ||
+		CompareStringOrdinal(buffer, (int)length, L"Microsoft.UI.Xaml.Controls.AnimatedIcon", -1, FALSE) == CSTR_EQUAL ||
+		CompareStringOrdinal(buffer, (int)length, L"Shapr3D.Editor.NonModals.NonModalPanel", -1, FALSE) == CSTR_EQUAL) {
+		static const WCHAR placeholder_name[] = L"Windows.UI.Xaml.Controls.Grid";
+		return create_known(placeholder_name, ARRAYSIZE(placeholder_name) - 1, out);
+	}
+	if (CompareStringOrdinal(buffer, (int)length, L"Microsoft.UI.Xaml.Controls.TextCommandBarFlyout", -1, FALSE) == CSTR_EQUAL) {
+		static const WCHAR flyout_name[] = L"Windows.UI.Xaml.Controls.MenuFlyout";
+		return create_known(flyout_name, ARRAYSIZE(flyout_name) - 1, out);
+	}
+	static const WCHAR toggle_menu_item_suffix[] = L"ToggleMenuFlyoutItem";
+	if (length >= ARRAYSIZE(toggle_menu_item_suffix) - 1 &&
+		CompareStringOrdinal(buffer + length - (ARRAYSIZE(toggle_menu_item_suffix) - 1),
+			ARRAYSIZE(toggle_menu_item_suffix) - 1, toggle_menu_item_suffix, -1, FALSE) == CSTR_EQUAL) {
+		/* DashboardPage.xaml names ToggleMenuFlyoutItem through its local metadata table, not a stable type id. */
+		static const WCHAR item_name[] = L"Windows.UI.Xaml.Controls.MenuFlyoutItem";
+		return create_known(item_name, ARRAYSIZE(item_name) - 1, out);
+	}
+	if (CompareStringOrdinal(buffer, (int)length, L"Shapr3D.Dashboard.NavMenuItemTemplateSelector", -1, FALSE) == CSTR_EQUAL) {
+		/* The dashboard's nav selector only customizes a menu that Raven currently leaves inert. */
+		static const WCHAR placeholder_name[] = L"Windows.UI.Xaml.Controls.Grid";
+		return create_known(placeholder_name, ARRAYSIZE(placeholder_name) - 1, out);
+	}
 	{
 		const HRESULT known = create_known(buffer, length, out);
 		if (CompareStringOrdinal(buffer, (int)length, L"Windows.UI.Xaml.Documents.Run", -1, FALSE) == CSTR_EQUAL) {
@@ -422,7 +538,20 @@ static HRESULT create_reference(const struct metadata *m, uint16_t reference, II
 		if (known != CLASS_E_CLASSNOTAVAILABLE)
 			return known;
 	}
-	return raven_xaml_create_named(buffer, length, out);
+	{
+		const HRESULT result = raven_xaml_create_named(buffer, length, out);
+		if (FAILED(result)) {
+			static unsigned trace_count;
+			char note[384], ascii[MAX_NAME * 4] = {0};
+			if (trace_count++ < 256) {
+				WideCharToMultiByte(CP_UTF8, 0, buffer, (int)length, ascii, sizeof ascii - 1, NULL, NULL);
+				wsprintfA(note, "raven-xaml: unavailable local type ref=0x%04x name='%s' hr=0x%08lx\n",
+					reference, ascii, (unsigned long)result);
+				raven_trace_note(note);
+			}
+		}
+		return result;
+	}
 }
 
 /* The template-path classes a compiled document names by stable index or through its own tables: ControlTemplate (the
@@ -432,8 +561,20 @@ static HRESULT create_reference(const struct metadata *m, uint16_t reference, II
  * the provider path. */
 static HRESULT create_known(const WCHAR *name, UINT32 length, IInspectable **out)
 {
+	static const WCHAR grid_name[] = L"Windows.UI.Xaml.Controls.Grid";
+	static const WCHAR button_name[] = L"Windows.UI.Xaml.Controls.Button";
 	static const WCHAR template_name[] = L"Windows.UI.Xaml.Controls.ControlTemplate";
 	static const WCHAR presenter_name[] = L"Windows.UI.Xaml.Controls.ContentPresenter";
+	static const WCHAR fonticon_name[] = L"Windows.UI.Xaml.Controls.FontIcon";
+	static const WCHAR flyout_name[] = L"Windows.UI.Xaml.Controls.Flyout";
+	static const WCHAR menu_flyout_name[] = L"Windows.UI.Xaml.Controls.MenuFlyout";
+	static const WCHAR separator_name[] = L"Windows.UI.Xaml.Controls.MenuFlyoutSeparator";
+	static const WCHAR items_repeater_name[] = L"Microsoft.UI.Xaml.Controls.ItemsRepeater";
+	static const WCHAR menu_flyout_item_name[] = L"Windows.UI.Xaml.Controls.MenuFlyoutItem";
+	static const WCHAR autosuggestbox_name[] = L"Windows.UI.Xaml.Controls.AutoSuggestBox";
+	static const WCHAR listview_name[] = L"Windows.UI.Xaml.Controls.ListView";
+	static const WCHAR gridview_name[] = L"Windows.UI.Xaml.Controls.GridView";
+	static const WCHAR image_name[] = L"Windows.UI.Xaml.Controls.Image";
 	static const WCHAR run_name[] = L"Windows.UI.Xaml.Documents.Run";
 	static const WCHAR hyperlink_name[] = L"Windows.UI.Xaml.Documents.Hyperlink";
 	static const WCHAR combo_name[] = L"Windows.UI.Xaml.Controls.ComboBox";
@@ -456,7 +597,19 @@ static HRESULT create_known(const WCHAR *name, UINT32 length, IInspectable **out
 		return raven_solid_brush_create(out);
 	} else if (CompareStringOrdinal(name, (int)length, template_name, -1, FALSE) == CSTR_EQUAL) {
 		result = raven_xaml_control_template_factory(&factory);
-	} else if (CompareStringOrdinal(name, (int)length, presenter_name, -1, FALSE) == CSTR_EQUAL ||
+	} else if (CompareStringOrdinal(name, (int)length, grid_name, -1, FALSE) == CSTR_EQUAL ||
+		CompareStringOrdinal(name, (int)length, button_name, -1, FALSE) == CSTR_EQUAL ||
+		CompareStringOrdinal(name, (int)length, presenter_name, -1, FALSE) == CSTR_EQUAL ||
+		CompareStringOrdinal(name, (int)length, fonticon_name, -1, FALSE) == CSTR_EQUAL ||
+		CompareStringOrdinal(name, (int)length, flyout_name, -1, FALSE) == CSTR_EQUAL ||
+		CompareStringOrdinal(name, (int)length, menu_flyout_name, -1, FALSE) == CSTR_EQUAL ||
+		CompareStringOrdinal(name, (int)length, separator_name, -1, FALSE) == CSTR_EQUAL ||
+		CompareStringOrdinal(name, (int)length, items_repeater_name, -1, FALSE) == CSTR_EQUAL ||
+		CompareStringOrdinal(name, (int)length, menu_flyout_item_name, -1, FALSE) == CSTR_EQUAL ||
+		CompareStringOrdinal(name, (int)length, autosuggestbox_name, -1, FALSE) == CSTR_EQUAL ||
+		CompareStringOrdinal(name, (int)length, listview_name, -1, FALSE) == CSTR_EQUAL ||
+		CompareStringOrdinal(name, (int)length, gridview_name, -1, FALSE) == CSTR_EQUAL ||
+		CompareStringOrdinal(name, (int)length, image_name, -1, FALSE) == CSTR_EQUAL ||
 		CompareStringOrdinal(name, (int)length, run_name, -1, FALSE) == CSTR_EQUAL ||
 		CompareStringOrdinal(name, (int)length, hyperlink_name, -1, FALSE) == CSTR_EQUAL ||
 		CompareStringOrdinal(name, (int)length, combo_name, -1, FALSE) == CSTR_EQUAL ||
@@ -981,15 +1134,27 @@ static HRESULT element_collection_property(IInspectable *object, const WCHAR *na
 {
 	if (!object || !out) return E_POINTER;
 	*out = NULL;
+	/* The dashboard's CommandBar stand-in is a Grid: keep its primary command controls as panel children. */
+	if (length == 15 && !memcmp(name, L"PrimaryCommands", 15 * sizeof(WCHAR))) {
+		__x_ABI_CWindows_CUI_CXaml_CControls_CIPanel *panel = NULL;
+		HRESULT result = IInspectable_QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIPanel, (void **)&panel);
+		if (FAILED(result)) return result;
+		result = panel->lpVtbl->get_Children(panel, (uint64_t)(uintptr_t)out);
+		panel->lpVtbl->Release(panel);
+		return result;
+	}
 	/* The visual-state tree's collections (VisualStateManager.VisualStateGroups, a group's States, a state's
 	 * Setters) before the panel and grid faces: the shape elements and the visual-state objects answer them. */
-	if ((length == 17 && !memcmp(name, L"VisualStateGroups", 17 * sizeof(WCHAR))) ||
+	if ((length == 5 && !memcmp(name, L"Items", 5 * sizeof(WCHAR))) ||
+		(length == 17 && !memcmp(name, L"VisualStateGroups", 17 * sizeof(WCHAR))) ||
 		(length == 6 && !memcmp(name, L"States", 6 * sizeof(WCHAR))) ||
 		(length == 7 && !memcmp(name, L"Setters", 7 * sizeof(WCHAR)))) {
 		HRESULT result = raven_xaml_elements_named_collection(object, name, length, out);
 		if (result != S_FALSE)
 			return result;
 		*out = NULL;
+		if (length == 5 && !memcmp(name, L"Items", 5 * sizeof(WCHAR)))
+			return S_FALSE;
 	}
 	if (length == 7 && !memcmp(name, L"Inlines", 7 * sizeof(WCHAR))) {
 		__x_ABI_CWindows_CUI_CXaml_CControls_CITextBlock *textblock = NULL;
@@ -1055,7 +1220,7 @@ static HRESULT append_dictionary(IInspectable *collection, IInspectable *item)
 	 * xaml_elements.c derives and validates; the vtable is the twelve IVector`1 methods after the IInspectable
 	 * six and the loader only appends. */
 	{
-		static const IID vector_ui_element_iid = {0x393d6210, 0xfa21, 0x573a, {0xa2, 0x38, 0xf0, 0xe8, 0x73, 0x3b, 0x3c, 0x94}};
+		static const IID vector_ui_element_iid = {0xb4c1e3ac, 0x8768, 0x5b9d, {0xa6, 0x61, 0xf6, 0x33, 0x30, 0xb8, 0x50, 0x7b}};
 		static const IID vector_row_definition_iid = {0x2a17524a, 0x48ef, 0x579b, {0x9e, 0x63, 0xe1, 0xce, 0x52, 0xad, 0xca, 0xe2}};
 		static const IID vector_column_definition_iid = {0xcaf7c66c, 0x1ccb, 0x5ada, {0xaf, 0xce, 0xfc, 0x62, 0xd2, 0xdb, 0x2c, 0x66}};
 		struct element_vector_vtbl {
@@ -1128,8 +1293,22 @@ static HRESULT add_to_dictionary(IInspectable *object, const struct value *key, 
 	IInspectable *key_object = NULL, *value_object = NULL;
 	boolean replaced = FALSE;
 	HRESULT result;
-	if (!object || !key || key->kind != value_string || !key->text)
+	if (!key)
 		{ raven_trace_not_implemented(__func__); return E_NOTIMPL; }
+	if (!object) {
+		char note[256], key_name[128] = {0};
+		if (key->kind == value_string && key->text)
+			WideCharToMultiByte(CP_UTF8, 0, key->text, (int)key->length, key_name, sizeof key_name - 1, NULL, NULL);
+		wsprintfA(note, "raven-xaml: dictionary entry skipped (missing dictionary target key='%s')\n", key_name);
+		raven_trace_note(note);
+		return S_FALSE;
+	}
+	if (key->kind != value_string || !key->text) {
+		/* XBF dictionaries can use projected value objects as keys. This loader can preserve string keys but has no
+		 * reliable identity box for every struct/type key; skip that resource entry instead of aborting the owning page. */
+		raven_trace_note("raven-xaml: dictionary entry skipped (non-string key)\n");
+		return S_FALSE;
+	}
 	result = IInspectable_QueryInterface(object, &IID___FIMap_2_IInspectable_IInspectable, (void **)&map);
 	if (FAILED(result))
 		return result;
@@ -1795,6 +1974,7 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 	struct reader r = {m->data, begin, end, 0};
 	struct scope stack[LOADER_DEPTH];
 	uint32_t scope_tokens[LOADER_DEPTH] = {0};
+	uint16_t scope_type_references[LOADER_DEPTH] = {0};
 	struct resource_map local_map;
 	struct resource_map *resource_map = entry_frame ? entry_frame->map : &local_map;
 	struct deferred_frame frame;
@@ -1860,8 +2040,10 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 		}
 		if (r.at != node_at + 1) continue;
 		if (depth < LOADER_DEPTH && (kind == 1 || kind == 18 || kind == 19 ||
-			(kind >= 20 && kind <= 22) || (!depth && kind >= 23 && kind <= 25)))
+			(kind >= 20 && kind <= 22) || (!depth && kind >= 23 && kind <= 25))) {
 			scope_tokens[depth] = kind >= 20 && kind <= 22 ? (uint32_t)(node_at - stream_begin) + 1 : 0;
+			scope_type_references[depth] = 0;
+		}
 		/* A pushed constant is the value of the dictionary entry the next keyed insertion consumes; any other node in
 		 * between leaves it unused, the way an ignored PushConstant always behaved. A provided resource reference is
 		 * consumed the same way. */
@@ -1998,7 +2180,7 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 				if (target && !context->tolerant) { RAVEN_XAML_INVALIDARG(); status = E_INVALIDARG; goto done; }
 				break;
 			}
-			if (!stack[depth - 1].object && (!target || context->tolerant)) {
+			if (!stack[depth - 1].object) {
 				IInspectable_Release(last_object); last_object = NULL;
 				break;
 			}
@@ -2023,6 +2205,7 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 		}
 		case 20: case 21: case 22: {
 			const uint16_t reference = next_u16(&r);
+			if (depth < LOADER_DEPTH) scope_type_references[depth] = reference;
 			IInspectable *object = NULL;
 			struct value value = {value_none, NULL, 0, 0, 0};
 			if (r.invalid || depth == LOADER_DEPTH) {
@@ -2326,6 +2509,12 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 				status = S_OK;
 				if (kind != 19) break;
 			}
+			if (kind == 19 && target && GetEnvironmentVariableA("RAVEN_TRACE_XAML_COLLECTIONS", (char[2]){0}, 2)) {
+				char property_note[160], property_ascii[96] = {0};
+				WideCharToMultiByte(CP_UTF8, 0, name, (int)length, property_ascii, sizeof property_ascii - 1, NULL, NULL);
+				wsprintfA(property_note, "raven-xaml: collection property '%s' depth=%u\n", property_ascii, (unsigned)depth);
+				raven_trace_note(property_note);
+			}
 			if (kind == 19) {
 				IInspectable *collection = NULL;
 				const BOOL resources = length == 9 && !memcmp(name, L"Resources", 9 * sizeof(WCHAR));
@@ -2378,7 +2567,9 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 					if (FAILED(status)) goto done;
 					memset(&stack[depth], 0, sizeof stack[depth]);
 					stack[depth].object = collection; stack[depth].kind = 5; ++depth;
-			} else if ((length == 8 && !memcmp(name, L"Children", 8 * sizeof(WCHAR))) ||
+			} else if ((length == 5 && !memcmp(name, L"Items", 5 * sizeof(WCHAR))) ||
+				(length == 15 && !memcmp(name, L"PrimaryCommands", 15 * sizeof(WCHAR))) ||
+				(length == 8 && !memcmp(name, L"Children", 8 * sizeof(WCHAR))) ||
 				(length == 14 && !memcmp(name, L"RowDefinitions", 14 * sizeof(WCHAR))) ||
 				(length == 17 && !memcmp(name, L"ColumnDefinitions", 17 * sizeof(WCHAR))) ||
 				(length == 17 && !memcmp(name, L"VisualStateGroups", 17 * sizeof(WCHAR))) ||
@@ -2462,7 +2653,40 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 				typedef HRESULT (WINAPI *connect_invoke)(void *, INT32, void *);
 				typedef HRESULT (WINAPI *binding_invoke)(void *, INT32, void *, void **);
 				IInspectable *connect_target = depth ? stack[depth - 1].object : target;
+				BOOL skip_connector_dispatch = FALSE;
 				if (value.kind != value_integer) { status = E_NOTIMPL; goto done; }
+				/* Dashboard app-bar controls are represented by basic elements until their runtime interfaces exist.
+				 * Their generated Connect cases cast to those absent interfaces, so leave the placeholders unbound. */
+				if (depth && (scope_type_references[depth - 1] == (0x8000 | 557) ||
+					scope_type_references[depth - 1] == (0x8000 | 945) ||
+					scope_type_references[depth - 1] == (0x8000 | 427) ||
+					scope_type_references[depth - 1] == (0x8000 | 489) ||
+					scope_type_references[depth - 1] == (0x8000 | 749) ||
+					scope_type_references[depth - 1] == (0x8000 | 429))) {
+					skip_connector_dispatch = TRUE;
+					raven_trace_note("raven-xaml: app-bar placeholder connector skipped\n");
+				}
+				if (depth && !skip_connector_dispatch && !(scope_type_references[depth - 1] & 0x8000)) {
+					WCHAR connected_type[MAX_NAME];
+					UINT32 connected_length = 0;
+					if (SUCCEEDED(metadata_type_name(m, scope_type_references[depth - 1], connected_type,
+						ARRAYSIZE(connected_type), &connected_length)) &&
+						(CompareStringOrdinal(connected_type, (int)connected_length, L"Shapr3D.UILibrary.RotatingIcon",
+							-1, FALSE) == CSTR_EQUAL ||
+						CompareStringOrdinal(connected_type, (int)connected_length, L"Shapr3D.Sync.SyncMenu",
+							-1, FALSE) == CSTR_EQUAL ||
+						CompareStringOrdinal(connected_type, (int)connected_length, L"Shapr3D.Dashboard.OpenDownCommandBar",
+							-1, FALSE) == CSTR_EQUAL ||
+						CompareStringOrdinal(connected_type, (int)connected_length,
+							L"Microsoft.UI.Xaml.Controls.AnimatedIcon", -1, FALSE) == CSTR_EQUAL ||
+						CompareStringOrdinal(connected_type, (int)connected_length,
+							L"Shapr3D.Editor.NonModals.NonModalPanel", -1, FALSE) == CSTR_EQUAL ||
+						CompareStringOrdinal(connected_type, (int)connected_length,
+							L"Microsoft.UI.Xaml.Controls.TextCommandBarFlyout", -1, FALSE) == CSTR_EQUAL)) {
+						skip_connector_dispatch = TRUE;
+						raven_trace_note("raven-xaml: RotatingIcon placeholder connector skipped\n");
+					}
+				}
 				if (connect_target) {
 					{
 						HSTRING runtime_name = NULL;
@@ -2475,6 +2699,27 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 								(unsigned long)(uintptr_t)connect_target);
 							raven_trace_note(detail);
 							WindowsDeleteString(runtime_name);
+						}
+					}
+				/* The menu flyout is an inert placeholder; its generated callback expects the real
+				 * MenuFlyoutBase implementation, so skip only this non-visual connector. */
+					if (connect_target) {
+						HSTRING connect_name = NULL;
+						if (SUCCEEDED(IInspectable_GetRuntimeClassName(connect_target, &connect_name)) && connect_name) {
+							static const WCHAR menu_flyout_name[] = L"Windows.UI.Xaml.Controls.MenuFlyout";
+							static const WCHAR menu_flyout_item_name[] = L"Windows.UI.Xaml.Controls.MenuFlyoutItem";
+							UINT32 name_length = 0;
+							const WCHAR *name = WindowsGetStringRawBuffer(connect_name, &name_length);
+							if (CompareStringOrdinal(name, (int)name_length, menu_flyout_name, -1, FALSE) == CSTR_EQUAL) {
+								skip_connector_dispatch = TRUE;
+								raven_trace_note("raven-xaml: inert MenuFlyout connector target skipped\n");
+							} else if (CompareStringOrdinal(name, (int)name_length, menu_flyout_item_name, -1, FALSE) == CSTR_EQUAL) {
+								/* MenuFlyoutItem is a text-only placeholder. Generated connectors cast to the platform's
+								 * concrete menu-item implementation and return E_NOINTERFACE for this placeholder. */
+								skip_connector_dispatch = TRUE;
+								raven_trace_note("raven-xaml: inert dashboard MenuFlyoutItem connector skipped\n");
+							}
+							WindowsDeleteString(connect_name);
 						}
 					}
 					if ((INT32)value.integer == 32) {
@@ -2512,10 +2757,10 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 							WindowsDeleteString(owner_name);
 						}
 					}
-					HRESULT held = IInspectable_QueryInterface(target, &IID_WinUIComponentConnector,
-						(void **)&connector_object);
+					HRESULT held = skip_connector_dispatch ? E_NOINTERFACE :
+						IInspectable_QueryInterface(target, &IID_WinUIComponentConnector, (void **)&connector_object);
 					BOOL winui_connector = SUCCEEDED(held) && connector_object;
-					if (!winui_connector)
+					if (!winui_connector && !skip_connector_dispatch)
 						held = IInspectable_QueryInterface(target, &IID_IComponentConnector, (void **)&connector_object);
 					if (SUCCEEDED(held) && connector_object && (INT32)value.integer == 32) {
 						IUnknown *target_identity = NULL, *connector_identity = NULL;

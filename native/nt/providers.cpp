@@ -2765,6 +2765,17 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 						std::cerr << std::dec << '\n';
 					} catch (const std::exception &) {
 					}
+					if (std::getenv("RAVEN_BREAK_EXEC_DUMP_RAX")) try {
+						const auto bytes = process.read_memory(registers.rax, 0x80);
+						std::cerr << "raven: execute breakpoint rax object " << std::hex << registers.rax << ':';
+						for (size_t offset = 0; offset + sizeof(uint64_t) <= bytes.size(); offset += sizeof(uint64_t)) {
+							uint64_t value = 0;
+							std::memcpy(&value, bytes.data() + offset, sizeof value);
+							std::cerr << " +" << offset << '=' << value;
+						}
+						std::cerr << std::dec << '\n';
+					} catch (const std::exception &) {
+					}
 									for (const auto [name, object] : {std::pair{"rcx", registers.rcx}, std::pair{"r8", registers.r8}}) {
 										try {
 											const auto bytes = process.read_memory(object, 0x40);

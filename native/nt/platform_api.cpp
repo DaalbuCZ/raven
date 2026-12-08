@@ -1311,6 +1311,24 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 		}
 		return 0;
 	};
+	const auto hstring_is_valid = [](ApiCall &call, uint64_t handle) {
+		if (!handle)
+			return true;
+		try {
+			const uint32_t flags = call.load<uint32_t>(handle);
+			const uint32_t length = call.load<uint32_t>(handle + 4);
+			const uint64_t buffer = call.load_pointer(handle + 16);
+			if (!length)
+				return true;
+			if (length > 64 * 1024 * 1024 || buffer < 0x10000 || buffer >= 0x0000800000000000ULL)
+				return false;
+			// Owned strings use flags 0; CreateStringReference headers use bit 0. Other flag
+			// patterns indicate that a freed string block has been reused by an unrelated object.
+			return flags == 0 || flags == 1;
+		} catch (const std::exception &) {
+			return false;
+		}
+	};
 	registry.add("WindowsCreateString", 3, [make_hstring](ApiCall &call) {
 		const uint32_t status = make_hstring(call, call[0], call.u32(1), call[2]);
 		if (status == 0 && std::getenv("RAVEN_TRACE_HSTRING_INVALID"))
@@ -1322,11 +1340,16 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 				static_cast<unsigned long long>(call[0]), static_cast<unsigned long long>(call.load_pointer(call[2])));
 		call.ret(status);
 	});
-	registry.add("WindowsDuplicateString", 2, [make_hstring](ApiCall &call) {
+	registry.add("WindowsDuplicateString", 2, [make_hstring, hstring_is_valid](ApiCall &call) {
 		if (!call[0]) {
 			if (call[1])
 				call.store_pointer(call[1], 0);
 			call.ret(0);
+			return;
+		}
+		if (!hstring_is_valid(call, call[0])) {
+			if (call[1]) call.store_pointer(call[1], 0);
+			call.ret(call[1] ? 0 : 0x80070057U);
 			return;
 		}
 		const size_t width = call.pointer_width();
@@ -1395,24 +1418,29 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 			std::fprintf(stderr, "raven: HSTRING delete handle=%llx flags=%08x length=%u caller=%llx\n",
 				static_cast<unsigned long long>(call[0]), flags, length, static_cast<unsigned long long>(caller));
 		}
-		if (call[0] && !(call.load<uint32_t>(call[0]) & 1)) {
+		if (call[0]) {
 			bool retained = false;
+			bool owned = false;
 			{
 				std::lock_guard<std::mutex> lock(*hstring_blocks_mutex);
-				retained = std::getenv("RAVEN_KEEP_DELETED_HSTRINGS") && hstring_blocks->contains(call[0]);
-				if (!retained)
+				owned = hstring_blocks->contains(call[0]);
+				retained = owned && std::getenv("RAVEN_KEEP_DELETED_HSTRINGS");
+				if (owned && !retained)
 					hstring_blocks->erase(call[0]);
 			}
 			if (retained) {
 				if (std::getenv("RAVEN_TRACE_HSTRING_LIFETIME"))
 					std::fprintf(stderr, "raven: HSTRING retain deleted handle=%llx\n", static_cast<unsigned long long>(call[0]));
-			} else {
+			} else if (owned) {
 				context.allocator.release(call[0]);
+			} else if (std::getenv("RAVEN_TRACE_HSTRING_LIFETIME")) {
+				std::fprintf(stderr, "raven: HSTRING ignored delete of unowned/stale handle=%llx\n",
+					static_cast<unsigned long long>(call[0]));
 			}
 		}
 		call.ret(0);
 	});
-	registry.add("WindowsGetStringRawBuffer", 2, [](ApiCall &call) {
+	registry.add("WindowsGetStringRawBuffer", 2, [hstring_is_valid](ApiCall &call) {
 		if (call[0] && std::getenv("RAVEN_TRACE_HSTRING_INVALID")) {
 			const uint32_t length = call.load<uint32_t>(call[0] + 4);
 			const uint64_t buffer = call.load_pointer(call[0] + 16);
@@ -1449,6 +1477,15 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 			call.ret(reinterpret_cast<uint64_t>(&empty));
 			return;
 		}
+		if (!hstring_is_valid(call, call[0])) {
+			if (call[1]) call.store<uint32_t>(call[1], 0);
+			static const uint16_t empty = 0;
+			if (std::getenv("RAVEN_TRACE_HSTRING_INVALID"))
+				std::fprintf(stderr, "raven: HSTRING rejected unowned/stale handle=%llx\n",
+					static_cast<unsigned long long>(call[0]));
+			call.ret(reinterpret_cast<uint64_t>(&empty));
+			return;
+		}
 		const uint32_t length = call.load<uint32_t>(call[0] + 4);
 		const uint64_t buffer = call.load_pointer(call[0] + 16);
 		if (length && (buffer < 0x10000 || buffer >= 0x0000800000000000ULL) &&
@@ -1465,17 +1502,21 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 			call.store<uint32_t>(call[1], length);
 		call.ret(buffer);
 	});
-	registry.add("WindowsGetStringLen", 1, [](ApiCall &call) { call.ret(call[0] ? call.load<uint32_t>(call[0] + 4) : 0); });
-	registry.add("WindowsIsStringEmpty", 1, [](ApiCall &call) { call.ret(!call[0] || !call.load<uint32_t>(call[0] + 4)); });
+	registry.add("WindowsGetStringLen", 1, [hstring_is_valid](ApiCall &call) {
+		call.ret(hstring_is_valid(call, call[0]) && call[0] ? call.load<uint32_t>(call[0] + 4) : 0);
+	});
+	registry.add("WindowsIsStringEmpty", 1, [hstring_is_valid](ApiCall &call) {
+		call.ret(!call[0] || !hstring_is_valid(call, call[0]) || !call.load<uint32_t>(call[0] + 4));
+	});
 	// WindowsStringHasEmbeddedNull(string, hasEmbedNull) answers whether the characters before the counted length carry a null,
 	// a null or empty string never having one; a missing out pointer is the argument error.
-	registry.add("WindowsStringHasEmbeddedNull", 2, [](ApiCall &call) {
+	registry.add("WindowsStringHasEmbeddedNull", 2, [hstring_is_valid](ApiCall &call) {
 		if (!call[1]) {
 			call.ret(0x80070057U);
 			return;
 		}
 		uint32_t embedded = 0;
-		if (call[0]) {
+		if (call[0] && hstring_is_valid(call, call[0])) {
 			const uint32_t length = call.load<uint32_t>(call[0] + 4);
 			if (length) {
 				const auto bytes = call.read(call.load_pointer(call[0] + 16), size_t(length) * 2);

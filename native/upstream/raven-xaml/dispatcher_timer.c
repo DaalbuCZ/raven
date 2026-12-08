@@ -95,6 +95,13 @@ static const struct relay_vtbl relay_vtable;
 static const struct timer_factory_vtbl timer_factory_vtable;
 static const IActivationFactoryVtbl activation_vtable;
 
+static void trace_timer(const char *message)
+{
+	char enabled[8];
+	if (!GetEnvironmentVariableA("RAVEN_TRACE_DISPATCHER_TIMER", enabled, sizeof enabled)) return;
+	OutputDebugStringA(message);
+}
+
 static HRESULT one_iid(ULONG *count, IID **iids, REFIID iid)
 {
 	if (!count || !iids) return E_POINTER;
@@ -198,7 +205,9 @@ static HRESULT WINAPI timer_remove_tick(dispatcher_timer *iface, EventRegistrati
 static HRESULT WINAPI timer_start(dispatcher_timer *iface)
 {
 	struct dispatcher_timer_object *self = timer_owner(iface);
-	return self->queue_timer->lpVtbl->Start(self->queue_timer);
+	HRESULT result = self->queue_timer->lpVtbl->Start(self->queue_timer);
+	trace_timer("raven-xaml: DispatcherTimer Start\n");
+	return result;
 }
 static HRESULT WINAPI timer_stop(dispatcher_timer *iface)
 {
@@ -242,6 +251,7 @@ static HRESULT WINAPI relay_invoke(queue_tick_handler *iface, queue_timer *sende
 	IUnknown **handlers = NULL;
 	ULONG count = 0;
 	HRESULT result = raven_event_snapshot(&timer_owner(owner)->tick, &handlers, &count);
+	trace_timer("raven-xaml: DispatcherTimer Tick\n");
 	ULONG i = 0;
 	for (; SUCCEEDED(result) && i < count; ++i) {
 		HRESULT invoke_result = __FIEventHandler_1_IInspectable_Invoke((tick_handler *)handlers[i], (IInspectable *)owner, NULL);
@@ -290,6 +300,7 @@ static HRESULT create_timer(struct dispatcher_timer_object **out)
 	}
 	raven_weak_source_init(&self->weak, self, &self->refs, timer_owner_query);
 	InterlockedIncrement(&raven_xaml_objects);
+	trace_timer("raven-xaml: DispatcherTimer Create\n");
 	*out = self;
 	return S_OK;
 }

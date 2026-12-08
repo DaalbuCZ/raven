@@ -61,6 +61,7 @@ static const struct stable_property_entry properties[] = {
 	 * skip convention. Indices verified against the same convention (properties[251]/[255]). */
 	{251, L"FontSize"},
 	{255, L"Foreground"},
+	{2279, L"Receivers"}, /* ThemeShadow.Receivers */
 	{1047, L"CacheSize"},
 	{832, L"Content"},
 	{2408, L"Content"},
@@ -127,6 +128,7 @@ static const struct metadata_entry entries[] = {
 	 * engine's element factory serves it. */
 	{470, L"Rectangle", L"Windows.UI.Xaml.Shapes.Rectangle"},
 	{438, L"Ellipse", L"Windows.UI.Xaml.Shapes.Ellipse"},
+	{964, L"ThemeShadow", L"Windows.UI.Xaml.Media.ThemeShadow"},
 };
 
 const WCHAR *raven_xaml_class_by_stable(uint32_t stable)

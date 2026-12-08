@@ -58,19 +58,46 @@ typedef __x_ABI_CWindows_CUI_CXaml_CControls_CIColumnDefinition column_definitio
 /* The default interface of UIElement; the vector stores element interface pointers, which are word-sized references. */
 typedef struct __x_ABI_CWindows_CUI_CXaml_CIUIElement ui_element;
 
-/* The GUID of IVector<UIElement>, derived from the signature of the two winmd GUIDs as the Windows Runtime parameterized-type
- * rule defines it. The two definition vectors derive the same way; both facts were validated against the precomputed
- * IVector<HSTRING> in mingw's windows.foundation.h and against the derived IVector<UIElement> before use. */
-DEFINE_GUID(IID___FIVector_1_UIElement, 0x393d6210, 0xfa21, 0x573a, 0xa2, 0x38, 0xf0, 0xe8, 0x73, 0x3b, 0x3c, 0x94);
+/* Parameterized collections over runtime classes use the runtime-class signature (rc(...)), not the default interface's
+ * cinterface signature. */
+DEFINE_GUID(IID___FIVector_1_UIElement, 0xb4c1e3ac, 0x8768, 0x5b9d, 0xa6, 0x61, 0xf6, 0x33, 0x30, 0xb8, 0x50, 0x7b);
+static const IID iid_ui_element_weak_collection = {0x10341223, 0xe66d, 0x519e, {0xac,0xf8,0x55,0x6b,0xd2,0x44,0xea,0xc3}};
 DEFINE_GUID(IID___FIVector_1_RowDefinition, 0x2a17524a, 0x48ef, 0x579b, 0x9e, 0x63, 0xe1, 0xce, 0x52, 0xad, 0xca, 0xe2);
 DEFINE_GUID(IID___FIVector_1_ColumnDefinition, 0xcaf7c66c, 0x1ccb, 0x5ada, 0xaf, 0xce, 0xfc, 0x62, 0xd2, 0xdb, 0x2c, 0x66);
+/* Windows.UI.Xaml.winmd's ISplitView default interface. */
+DEFINE_GUID(IID___x_ABI_CWindows_CUI_CXaml_CControls_CISplitView, 0x97222f31, 0x3844, 0x429e,
+	0x93, 0x9c, 0x16, 0x73, 0x15, 0x53, 0x22, 0xa1);
+DEFINE_GUID(IID___x_ABI_CWindows_CUI_CXaml_CControls_CISplitView2, 0x5ea7dc10, 0xcc83, 0x409a,
+	0x82, 0xf9, 0x3e, 0x91, 0xd6, 0xd7, 0x08, 0x4f);
+DEFINE_GUID(IID___x_ABI_CWindows_CUI_CXaml_CControls_CISplitView3, 0x0ea12d8d, 0x1171, 0x407b,
+	0x96, 0xd3, 0x5e, 0x1b, 0x47, 0x0c, 0x3e, 0xc5);
 
 #include "windows_ui_xaml_control.h"
 
 /* The ControlTemplate surface declarations (root read, kind probe, factory) ride xaml_internal.h. */
 
 static const WCHAR grid_class[] = L"Windows.UI.Xaml.Controls.Grid";
+static const WCHAR splitview_class[] = L"Windows.UI.Xaml.Controls.SplitView";
 static const WCHAR textblock_class[] = L"Windows.UI.Xaml.Controls.TextBlock";
+static const WCHAR fonticon_class[] = L"Windows.UI.Xaml.Controls.FontIcon";
+static const WCHAR flyout_class[] = L"Windows.UI.Xaml.Controls.Flyout";
+static const WCHAR menu_flyout_class[] = L"Windows.UI.Xaml.Controls.MenuFlyout";
+static const WCHAR menu_flyout_separator_class[] = L"Windows.UI.Xaml.Controls.MenuFlyoutSeparator";
+static const WCHAR items_repeater_class[] = L"Microsoft.UI.Xaml.Controls.ItemsRepeater";
+static const WCHAR menu_flyout_item_class[] = L"Windows.UI.Xaml.Controls.MenuFlyoutItem";
+static const WCHAR autosuggestbox_class[] = L"Windows.UI.Xaml.Controls.AutoSuggestBox";
+static const WCHAR listview_class[] = L"Windows.UI.Xaml.Controls.ListView";
+static const WCHAR gridview_class[] = L"Windows.UI.Xaml.Controls.GridView";
+static const IID iid_listview = {0xf6ce8c6d, 0xfe96, 0x41ad, {0xa6,0x4a,0xc2,0xb8,0x1c,0x4a,0xf7,0xf8}};
+static const IID iid_items_control = {0xf4a91dd8, 0xd979, 0x4381, {0x86,0x52,0xbd,0xa0,0x34,0x2a,0x76,0x5e}};
+static const IID iid_item_container_mapping = {0x53c9f23a, 0xf25d, 0x446a, {0x99,0xb8,0xc7,0xae,0xb8,0x39,0x05,0x0f}};
+static const IID iid_item_container_generator = {0x40765f00, 0x83f0, 0x4d7f, {0xb1,0xb8,0xf1,0x9d,0xe4,0xf1,0xd5,0xda}};
+static const IID iid_gridview = {0x026ae934, 0xb67e, 0x4d80, {0x8f,0x72,0x8a,0xa6,0x4b,0x4d,0x82,0x7b}};
+static const IID iid_listview_base = {0x3d0813ba, 0x6890, 0x4537, {0xbf,0xe5,0x79,0x6d,0x94,0x58,0xed,0xd6}};
+static const IID iid_listview_base2 = {0xd1c2a4f7, 0x78a3, 0x4491, {0x86,0xe0,0x2d,0xde,0xbc,0x00,0x7a,0xc5}};
+static const IID iid_ui_element4 = {0x69145cd4, 0x199a, 0x4657, {0x9e,0x57,0xe9,0x9e,0x8f,0x13,0x67,0x12}};
+static const IID iid_autosuggestbox = {0x103e9b13, 0x3400, 0x4a16, {0x90,0xb9,0x69,0x12,0xbf,0x06,0x97,0x4f}};
+static const IID iid_ui_element7 = {0xcafc4968, 0x6369, 0x4249, {0x80,0xf9,0x3d,0x65,0x63,0x19,0xe8,0x11}};
 static const WCHAR run_class[] = L"Windows.UI.Xaml.Documents.Run";
 static const WCHAR hyperlink_class[] = L"Windows.UI.Xaml.Documents.Hyperlink";
 static const WCHAR combobox_class[] = L"Windows.UI.Xaml.Controls.ComboBox";
@@ -79,7 +106,8 @@ static const WCHAR media_player_element_class[] = L"Windows.UI.Xaml.Controls.Med
 static const WCHAR media_source_class[] = L"Windows.Media.Core.MediaSource";
 static const WCHAR row_definition_class[] = L"Windows.UI.Xaml.Controls.RowDefinition";
 static const WCHAR column_definition_class[] = L"Windows.UI.Xaml.Controls.ColumnDefinition";
-static const WCHAR vector_class_name[] = L"Windows.Foundation.Collections.IVector`1<Windows.UI.Xaml.IUIElement>";
+static const WCHAR vector_class_name[] = L"Windows.Foundation.Collections.IVector`1<Windows.UI.Xaml.UIElement>";
+static const WCHAR theme_shadow_receivers_class[] = L"Windows.UI.Xaml.UIElementWeakCollection";
 static const WCHAR row_vector_class_name[] = L"Windows.Foundation.Collections.IVector`1<Windows.UI.Xaml.Controls.RowDefinition>";
 static const WCHAR column_vector_class_name[] = L"Windows.Foundation.Collections.IVector`1<Windows.UI.Xaml.Controls.ColumnDefinition>";
 
@@ -146,6 +174,18 @@ static const IID *const element_family_iids[] = {
 	&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIFrame4,
 	&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIFrame5,
 	&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIGrid,
+	/* List controls share the same element family, but their typed projection faces must also be
+	 * advertised here: the .NET Native cast from RecentsTab.ProjectsGridView consults GetIids
+	 * before it tries QueryInterface for GridView/ListView. */
+	&iid_gridview,
+	&iid_listview,
+	&iid_items_control,
+	&iid_item_container_mapping,
+	&iid_item_container_generator,
+	&iid_listview_base,
+	&iid_listview_base2,
+	&iid_ui_element4,
+	&iid_ui_element7,
 	&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIPanel,
 	&IID__x_ABI_CWindows_CUI_CXaml_CControls_CITextBlock,
 	&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIButton,
@@ -153,6 +193,9 @@ static const IID *const element_family_iids[] = {
 	&IID__x_ABI_CWindows_CUI_CXaml_CControls_CPrimitives_CIButtonBase,
 	&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIContentControl,
 	&IID___x_ABI_CWindows_CUI_CXaml_CControls_CIControl,
+	&IID___x_ABI_CWindows_CUI_CXaml_CControls_CISplitView,
+	&IID___x_ABI_CWindows_CUI_CXaml_CControls_CISplitView2,
+	&IID___x_ABI_CWindows_CUI_CXaml_CControls_CISplitView3,
 };
 
 static HRESULT element_honest_iids(HRESULT (*query)(void *, REFIID, void **), void *owner, ULONG *count, IID **iids)
@@ -747,6 +790,8 @@ struct children_vector_vtbl {
 struct children_vector {
 	const struct children_vector_vtbl *lpVtbl;
 	LONG refs;
+	struct raven_weak_source weak;
+	struct raven_tracker_part tracker;
 	/* The parameterized identity: the QI answers the instantiation's IID and the runtime class name spells its signature. */
 	const IID *iid;
 	const WCHAR *class_name;
@@ -760,16 +805,41 @@ struct children_vector {
 };
 
 static void inline_vector_changed(struct children_vector *vector, ui_element *value);
+static HRESULT WINAPI vector_query(struct children_vector *self, REFIID iid, void **out);
+static HRESULT WINAPI vector_query_owner(void *owner, REFIID iid, void **out)
+{ return vector_query((struct children_vector *)owner, iid, out); }
 
 static HRESULT WINAPI vector_query(struct children_vector *self, REFIID iid, void **out)
 {
+	char message[128];
+	if (self->class_name == theme_shadow_receivers_class) {
+		wsprintfA(message, "raven-xaml: ThemeShadow.Receivers.QueryInterface %08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x ",
+			(unsigned long)iid->Data1, iid->Data2, iid->Data3, iid->Data4[0], iid->Data4[1], iid->Data4[2],
+			iid->Data4[3], iid->Data4[4], iid->Data4[5], iid->Data4[6], iid->Data4[7]);
+	}
 	if (!out)
 		return E_POINTER;
 	*out = NULL;
-	if (!equal_iid(iid, &IID_IUnknown) && !equal_iid(iid, &IID_IInspectable) && !equal_iid(iid, self->iid))
+	if (equal_iid(iid, &IID_IWeakReferenceSource))
+		*out = &self->weak;
+	else if (equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CHosting_CIReferenceTracker))
+		*out = &self->tracker;
+	else if (self->class_name == theme_shadow_receivers_class && equal_iid(iid, &iid_ui_element_weak_collection))
+		*out = self;
+	else if (!equal_iid(iid, &IID_IUnknown) && !equal_iid(iid, &IID_IInspectable) &&
+		!equal_iid(iid, &IID_IAgileObject) && !equal_iid(iid, self->iid)) {
+		if (self->class_name == theme_shadow_receivers_class) {
+			lstrcatA(message, "E_NOINTERFACE\n");
+			raven_trace_note(message);
+		}
 		return E_NOINTERFACE;
+	}
 	InterlockedIncrement(&self->refs);
-	*out = self;
+	if (!*out) *out = self;
+	if (self->class_name == theme_shadow_receivers_class) {
+		lstrcatA(message, "S_OK\n");
+		raven_trace_note(message);
+	}
 	return S_OK;
 }
 
@@ -782,6 +852,7 @@ static ULONG WINAPI vector_release(struct children_vector *self)
 {
 	const LONG refs = InterlockedDecrement(&self->refs);
 	if (!refs) {
+		raven_weak_source_disconnect(&self->weak);
 		for (UINT32 index = 0; index < self->count; ++index)
 			if (self->items[index])
 				((IInspectable *)self->items[index])->lpVtbl->Release((IInspectable *)self->items[index]);
@@ -794,8 +865,18 @@ static ULONG WINAPI vector_release(struct children_vector *self)
 
 static HRESULT WINAPI vector_iids(struct children_vector *self, ULONG *count, IID **iids)
 {
-	(void)self;
-	return inspectable_iids(count, iids);
+	const ULONG iid_count = self->class_name == theme_shadow_receivers_class ? 2 : 1;
+	if (!count || !iids)
+		return E_POINTER;
+	*iids = CoTaskMemAlloc(iid_count * sizeof **iids);
+	if (!*iids) {
+		*count = 0;
+		return E_OUTOFMEMORY;
+	}
+	(*iids)[0] = *self->iid;
+	if (iid_count == 2) (*iids)[1] = iid_ui_element_weak_collection;
+	*count = iid_count;
+	return S_OK;
 }
 
 static HRESULT WINAPI vector_name(struct children_vector *self, HSTRING *name)
@@ -813,6 +894,7 @@ static HRESULT WINAPI vector_trust(struct children_vector *self, TrustLevel *lev
 
 static HRESULT WINAPI vector_get_at(struct children_vector *self, UINT32 index, ui_element **value)
 {
+	if (self->class_name == theme_shadow_receivers_class) raven_trace_note("raven-xaml: ThemeShadow.Receivers.GetAt\n");
 	if (!value)
 		return E_POINTER;
 	*value = NULL;
@@ -826,6 +908,7 @@ static HRESULT WINAPI vector_get_at(struct children_vector *self, UINT32 index, 
 
 static HRESULT WINAPI vector_size(struct children_vector *self, UINT32 *value)
 {
+	if (self->class_name == theme_shadow_receivers_class) raven_trace_note("raven-xaml: ThemeShadow.Receivers.Size\n");
 	if (!value)
 		return E_POINTER;
 	*value = self->count;
@@ -834,7 +917,7 @@ static HRESULT WINAPI vector_size(struct children_vector *self, UINT32 *value)
 
 static HRESULT WINAPI vector_get_view(struct children_vector *self, void **value)
 {
-	(void)self;
+	if (self->class_name == theme_shadow_receivers_class) raven_trace_note("raven-xaml: ThemeShadow.Receivers.GetView\n");
 	if (value)
 		*value = NULL;
 	{ raven_trace_not_implemented(__func__); return E_NOTIMPL; }
@@ -842,6 +925,7 @@ static HRESULT WINAPI vector_get_view(struct children_vector *self, void **value
 
 static HRESULT WINAPI vector_index_of(struct children_vector *self, ui_element *element, UINT32 *index, boolean *value)
 {
+	if (self->class_name == theme_shadow_receivers_class) raven_trace_note("raven-xaml: ThemeShadow.Receivers.IndexOf\n");
 	if (!index || !value)
 		return E_POINTER;
 	*value = FALSE;
@@ -893,6 +977,7 @@ static HRESULT WINAPI vector_remove_at(struct children_vector *self, UINT32 inde
 
 static HRESULT WINAPI vector_append(struct children_vector *self, ui_element *value)
 {
+	if (self->class_name == theme_shadow_receivers_class) raven_trace_note("raven-xaml: ThemeShadow.Receivers.Append\n");
 	if (!value)
 		return E_POINTER;
 	if (self->count == self->capacity) {
@@ -926,6 +1011,7 @@ static HRESULT WINAPI vector_remove_at_end(struct children_vector *self)
 
 static HRESULT WINAPI vector_clear(struct children_vector *self)
 {
+	if (self->class_name == theme_shadow_receivers_class) raven_trace_note("raven-xaml: ThemeShadow.Receivers.Clear\n");
 	for (UINT32 index = 0; index < self->count; ++index)
 		if (self->items[index])
 			((IInspectable *)self->items[index])->lpVtbl->Release((IInspectable *)self->items[index]);
@@ -938,6 +1024,7 @@ static HRESULT WINAPI vector_clear(struct children_vector *self)
 static HRESULT WINAPI vector_get_many(struct children_vector *self, UINT32 start_index, UINT32 items_size,
 	ui_element **items, UINT32 *value)
 {
+	if (self->class_name == theme_shadow_receivers_class) raven_trace_note("raven-xaml: ThemeShadow.Receivers.GetMany\n");
 	(void)self;
 	(void)start_index;
 	(void)items_size;
@@ -986,6 +1073,8 @@ static struct children_vector *create_children(const IID *iid, const WCHAR *clas
 	vector->iid = iid;
 	vector->class_name = class_name;
 	vector->definitions = definitions;
+	raven_weak_source_init(&vector->weak, vector, &vector->refs, vector_query_owner);
+	raven_tracker_part_init(&vector->tracker, vector, &vector->refs, vector_query_owner);
 	return vector;
 }
 
@@ -996,6 +1085,36 @@ struct grid;
 struct grid1_part { const __x_ABI_CWindows_CUI_CXaml_CControls_CIGridVtbl *lpVtbl; struct grid *owner; };
 struct panel_part { const __x_ABI_CWindows_CUI_CXaml_CControls_CIPanelVtbl *lpVtbl; struct grid *owner; };
 struct grid_framework_part { const void *lpVtbl; struct grid *owner; };
+struct splitview_part { const void *lpVtbl; struct grid *owner; };
+struct splitview2_part { const void *lpVtbl; struct grid *owner; };
+struct splitview3_part { const void *lpVtbl; struct grid *owner; };
+struct splitview_control_part { const void *lpVtbl; struct grid *owner; };
+struct listview_part { const void *lpVtbl; struct grid *owner; };
+struct listview_vtbl { IInspectableVtbl inspectable; };
+struct items_control_part { const void *lpVtbl; struct grid *owner; };
+struct items_control_vtbl { IInspectableVtbl inspectable; void *slots[22]; };
+static const struct items_control_vtbl items_control_table;
+struct item_container_mapping_part { const void *lpVtbl; struct grid *owner; };
+struct item_container_mapping_vtbl { IInspectableVtbl inspectable; void *slots[4]; };
+static const struct item_container_mapping_vtbl item_container_mapping_table;
+struct item_container_generator_part { const void *lpVtbl; struct grid *owner; };
+struct item_container_generator_vtbl { IInspectableVtbl inspectable; void *slots[16]; };
+static const struct item_container_generator_vtbl item_container_generator_table;
+struct listview_base_part { const void *lpVtbl; struct grid *owner; };
+struct listview_base_vtbl { IInspectableVtbl inspectable; void *slots[31]; };
+static const struct listview_base_vtbl listview_base_table;
+struct listview_base2_part { const void *lpVtbl; struct grid *owner; };
+struct listview_base2_vtbl { IInspectableVtbl inspectable; void *slots[11]; };
+static const struct listview_base2_vtbl listview_base2_table;
+struct grid_selector_part { const void *lpVtbl; struct grid *owner; };
+struct grid_selector_vtbl { IInspectableVtbl inspectable; void *slots[12]; };
+static const struct grid_selector_vtbl grid_selector_table;
+struct ui_element4_part { const void *lpVtbl; struct grid *owner; };
+struct ui_element4_vtbl { IInspectableVtbl inspectable; void *slots[20]; };
+static const struct ui_element4_vtbl ui_element4_table;
+struct grid_ui_element7_part { const void *lpVtbl; struct grid *owner; };
+struct grid_ui_element7_vtbl { IInspectableVtbl inspectable; void *slots[10]; };
+static const struct grid_ui_element7_vtbl grid_ui_element7_table;
 
 /* What the element presents itself as: the grid's own machinery (children, the scalar sizes, the attached
  * slots, the UIElement face) covers the shape elements the compiled control XBFs declare, so Border,
@@ -1004,7 +1123,7 @@ struct grid_framework_part { const void *lpVtbl; struct grid *owner; };
  * document declares directly, not a panel) rides the same struct too and answers the IGrid face beside the
  * Panel/UIElement ones, so the attached Grid.Row it is given stores and the layout pass reads it back — the
  * machinery bargain the other shapes already have, extended to the one face its layout needs. */
-enum grid_shape { grid_shape_grid, grid_shape_border, grid_shape_stackpanel, grid_shape_image, grid_shape_media_player, grid_shape_rectangle, grid_shape_ellipse };
+enum grid_shape { grid_shape_grid, grid_shape_splitview, grid_shape_border, grid_shape_stackpanel, grid_shape_image, grid_shape_media_player, grid_shape_rectangle, grid_shape_ellipse, grid_shape_items_repeater, grid_shape_listview, grid_shape_gridview };
 
 /* MediaPlayerElement is used on the welcome page as a video surface. Raven does not have a playback backend yet, so
  * this element keeps the WinRT control ABI while rendering as an empty image-like visual. */
@@ -1050,10 +1169,40 @@ struct grid {
 	struct grid1_part first;
 	struct panel_part panel;
 	struct grid_framework_part framework;
+	struct splitview_part splitview;
+	struct splitview2_part splitview2;
+	struct splitview3_part splitview3;
+	struct splitview_control_part splitview_control;
+	struct listview_part listview;
+	struct items_control_part items_control;
+	struct item_container_mapping_part item_container_mapping;
+	struct item_container_generator_part item_container_generator;
+	struct listview_base_part listview_base;
+	struct listview_base2_part listview_base2;
+	struct grid_selector_part selector;
+	struct raven_event_list selector_selection_changed;
+	INT32 selected_index;
+	IInspectable *selected_item, *selected_value, *synchronized_with_current_item;
+	HSTRING selected_value_path;
+	struct ui_element4_part ui_element4;
+	struct grid_ui_element7_part ui_element7;
+	struct raven_event_list listview_container_content_changing;
+	struct raven_event_list listview_events[2];
+	struct raven_event_list ui_element4_events[5];
+	struct raven_event_list ui_element7_events[4];
+	BOOL listview_shows_scrolling_placeholders;
+	IInspectable *listview_footer, *listview_footer_template, *listview_footer_transitions;
 	struct element_ui ui;
 	struct raven_tracker_part tracker;
 	struct media_player_element_part media_player;
 	struct raven_event_list framework_events[4];
+	struct raven_event_list splitview_pane_closing;
+	struct raven_event_list splitview_pane_closed;
+	struct raven_event_list splitview_pane_opening;
+	struct raven_event_list splitview_pane_opened;
+	IInspectable *splitview_content;
+	IInspectable *splitview_pane;
+	BOOL splitview_is_pane_open;
 	LONG refs;
 	HSTRING name;
 	HSTRING image_uri;
@@ -1094,11 +1243,80 @@ static HRESULT grid_query_any(struct grid *self, REFIID iid, void **out);
 static ULONG grid_addref(struct grid *self);
 static ULONG grid_release(struct grid *self);
 
+static struct grid *grid_ui_element7_owner(IInspectable *iface)
+{ return ((struct grid_ui_element7_part *)iface)->owner; }
+static HRESULT WINAPI grid_ui_element7_query(IInspectable *iface, REFIID iid, void **out)
+{ return grid_query_any(grid_ui_element7_owner(iface), iid, out); }
+static ULONG WINAPI grid_ui_element7_addref(IInspectable *iface)
+{ return grid_addref(grid_ui_element7_owner(iface)); }
+static ULONG WINAPI grid_ui_element7_release(IInspectable *iface)
+{ return grid_release(grid_ui_element7_owner(iface)); }
+static HRESULT WINAPI grid_ui_element7_iids(IInspectable *iface, ULONG *count, IID **iids)
+{ return element_honest_iids((element_query_function)grid_query_any, grid_ui_element7_owner(iface), count, iids); }
+static HRESULT WINAPI grid_ui_element7_name(IInspectable *iface, HSTRING *name)
+{
+	struct grid *self = grid_ui_element7_owner(iface);
+	if (!name) return E_POINTER;
+	return WindowsCreateString(self->class_name, (UINT32)lstrlenW(self->class_name), name);
+}
+static HRESULT WINAPI grid_ui_element7_trust(IInspectable *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI grid_ui_element7_get_keyboard_accelerators(IInspectable *iface, IInspectable **value)
+{ (void)iface; if (!value) return E_POINTER; *value = NULL; return S_OK; }
+static HRESULT WINAPI grid_ui_element7_add_event(IInspectable *iface, IUnknown *handler, EventRegistrationToken *token)
+{
+	struct grid *self = grid_ui_element7_owner(iface);
+	if (!token) return E_POINTER;
+	return raven_event_add(&self->ui_element7_events[0], handler, token);
+}
+static HRESULT WINAPI grid_ui_element7_remove_event(IInspectable *iface, EventRegistrationToken token)
+{ return raven_event_remove(&grid_ui_element7_owner(iface)->ui_element7_events[0], token); }
+static HRESULT WINAPI grid_ui_element7_add_process_accelerators(IInspectable *iface, IUnknown *handler, EventRegistrationToken *token)
+{
+	struct grid *self = grid_ui_element7_owner(iface);
+	if (!token) return E_POINTER;
+	return raven_event_add(&self->ui_element7_events[1], handler, token);
+}
+static HRESULT WINAPI grid_ui_element7_remove_process_accelerators(IInspectable *iface, EventRegistrationToken token)
+{ return raven_event_remove(&grid_ui_element7_owner(iface)->ui_element7_events[1], token); }
+static HRESULT WINAPI grid_ui_element7_add_preview_key_down(IInspectable *iface, IUnknown *handler, EventRegistrationToken *token)
+{
+	struct grid *self = grid_ui_element7_owner(iface);
+	if (!token) return E_POINTER;
+	return raven_event_add(&self->ui_element7_events[2], handler, token);
+}
+static HRESULT WINAPI grid_ui_element7_remove_preview_key_down(IInspectable *iface, EventRegistrationToken token)
+{ return raven_event_remove(&grid_ui_element7_owner(iface)->ui_element7_events[2], token); }
+static HRESULT WINAPI grid_ui_element7_add_preview_key_up(IInspectable *iface, IUnknown *handler, EventRegistrationToken *token)
+{
+	struct grid *self = grid_ui_element7_owner(iface);
+	if (!token) return E_POINTER;
+	return raven_event_add(&self->ui_element7_events[3], handler, token);
+}
+static HRESULT WINAPI grid_ui_element7_remove_preview_key_up(IInspectable *iface, EventRegistrationToken token)
+{ return raven_event_remove(&grid_ui_element7_owner(iface)->ui_element7_events[3], token); }
+static HRESULT WINAPI grid_ui_element7_try_invoke_accelerator(IInspectable *iface, IInspectable *args, boolean *handled)
+{ (void)iface; (void)args; if (!handled) return E_POINTER; *handled = FALSE; return S_OK; }
+static const struct grid_ui_element7_vtbl grid_ui_element7_table = {
+	{ grid_ui_element7_query, grid_ui_element7_addref, grid_ui_element7_release, grid_ui_element7_iids,
+	  grid_ui_element7_name, grid_ui_element7_trust },
+	{ (void *)grid_ui_element7_get_keyboard_accelerators,
+	  (void *)grid_ui_element7_add_event, (void *)grid_ui_element7_remove_event,
+	  (void *)grid_ui_element7_add_process_accelerators, (void *)grid_ui_element7_remove_process_accelerators,
+	  (void *)grid_ui_element7_add_preview_key_down, (void *)grid_ui_element7_remove_preview_key_down,
+	  (void *)grid_ui_element7_add_preview_key_up, (void *)grid_ui_element7_remove_preview_key_up,
+	  (void *)grid_ui_element7_try_invoke_accelerator }
+};
+
 /* IFrameworkElement is the projected base face used by the XAML connector even when the concrete class has a
  * different default interface. The properties outside Name remain stubs until the shared layout implementation
  * grows a complete FrameworkElement surface; preserving the real slot order lets the connector reach its
  * inherited member without pretending that IUIElement is the same ABI. */
 struct grid_framework_vtbl { IInspectableVtbl inspectable; void *slots[47]; };
+struct splitview_vtbl { IInspectableVtbl inspectable; void *slots[21]; };
+struct splitview2_vtbl { IInspectableVtbl inspectable; void *slots[2]; };
+struct splitview3_vtbl { IInspectableVtbl inspectable; void *slots[4]; };
+struct splitview_control_vtbl { IInspectableVtbl inspectable; void *slots[41]; };
 static HRESULT WINAPI grid_framework_query(IInspectable *iface, REFIID iid, void **out)
 { return grid_query_any(((struct grid_framework_part *)iface)->owner, iid, out); }
 static ULONG WINAPI grid_framework_addref(IInspectable *iface)
@@ -1263,9 +1481,580 @@ static const struct grid_framework_vtbl grid_framework_table = {
 
 GRID_PART(grid1_part, grid1, gridp)
 GRID_PART(panel_part, panel1, panelp)
+GRID_PART(splitview_part, IInspectable, splitviewp)
+GRID_PART(splitview2_part, IInspectable, splitview2p)
+GRID_PART(splitview3_part, IInspectable, splitview3p)
+GRID_PART(splitview_control_part, IInspectable, splitview_controlp)
+GRID_PART(listview_part, IInspectable, listviewp)
+GRID_PART(listview_base_part, IInspectable, listviewbasep)
+GRID_PART(listview_base2_part, IInspectable, listviewbase2p)
+GRID_PART(ui_element4_part, IInspectable, uielement4p)
+
+static HRESULT WINAPI splitview_stub_hit(IInspectable *iface, unsigned slot)
+{
+	static int trace_gate = -1;
+	if (trace_gate < 0) {
+		char flag[8] = "";
+		trace_gate = GetEnvironmentVariableA("RAVEN_TRACE_ELEMENT_QI", flag, sizeof flag) ? 1 : 0;
+	}
+	if (trace_gate) {
+		char line[96];
+		wsprintfA(line, "raven-element: SplitView ISplitView slot=%u\n", slot);
+		raven_trace_note(line);
+	}
+	(void)iface;
+	return E_NOTIMPL;
+}
+static HRESULT WINAPI splitview_add_pane_closed(IInspectable *iface, IUnknown *handler, EventRegistrationToken *token)
+{
+	struct grid *self = ((struct splitview_part *)iface)->owner;
+	if (self->shape != grid_shape_splitview) return E_NOINTERFACE;
+	return raven_event_add(&self->splitview_pane_closed, handler, token);
+}
+static HRESULT WINAPI splitview_remove_pane_closed(IInspectable *iface, EventRegistrationToken token)
+{
+	struct grid *self = ((struct splitview_part *)iface)->owner;
+	if (self->shape != grid_shape_splitview) return E_NOINTERFACE;
+	return raven_event_remove(&self->splitview_pane_closed, token);
+}
+static HRESULT WINAPI splitview_add_pane_closing(IInspectable *iface, IUnknown *handler, EventRegistrationToken *token)
+{
+	struct grid *self = ((struct splitview_part *)iface)->owner;
+	if (self->shape != grid_shape_splitview) return E_NOINTERFACE;
+	return raven_event_add(&self->splitview_pane_closing, handler, token);
+}
+static HRESULT WINAPI splitview_remove_pane_closing(IInspectable *iface, EventRegistrationToken token)
+{
+	struct grid *self = ((struct splitview_part *)iface)->owner;
+	if (self->shape != grid_shape_splitview) return E_NOINTERFACE;
+	return raven_event_remove(&self->splitview_pane_closing, token);
+}
+static HRESULT WINAPI splitview_add_pane_opening(IInspectable *iface, IUnknown *handler, EventRegistrationToken *token)
+{
+	struct grid *self = ((struct splitview3_part *)iface)->owner;
+	if (self->shape != grid_shape_splitview) return E_NOINTERFACE;
+	return raven_event_add(&self->splitview_pane_opening, handler, token);
+}
+static HRESULT WINAPI splitview_remove_pane_opening(IInspectable *iface, EventRegistrationToken token)
+{
+	struct grid *self = ((struct splitview3_part *)iface)->owner;
+	if (self->shape != grid_shape_splitview) return E_NOINTERFACE;
+	return raven_event_remove(&self->splitview_pane_opening, token);
+}
+static HRESULT WINAPI splitview_add_pane_opened(IInspectable *iface, IUnknown *handler, EventRegistrationToken *token)
+{
+	struct grid *self = ((struct splitview3_part *)iface)->owner;
+	if (self->shape != grid_shape_splitview) return E_NOINTERFACE;
+	return raven_event_add(&self->splitview_pane_opened, handler, token);
+}
+static HRESULT WINAPI splitview_remove_pane_opened(IInspectable *iface, EventRegistrationToken token)
+{
+	struct grid *self = ((struct splitview3_part *)iface)->owner;
+	if (self->shape != grid_shape_splitview) return E_NOINTERFACE;
+	return raven_event_remove(&self->splitview_pane_opened, token);
+}
+static HRESULT WINAPI splitview_get_content(IInspectable *iface, ui_element **value)
+{
+	struct grid *self = ((struct splitview_part *)iface)->owner;
+	if (!value) return E_POINTER;
+	*value = (ui_element *)self->splitview_content;
+	if (*value) (*value)->lpVtbl->AddRef(*value);
+	return S_OK;
+}
+static HRESULT WINAPI splitview_put_content(IInspectable *iface, ui_element *value)
+{
+	struct grid *self = ((struct splitview_part *)iface)->owner;
+	if (value) value->lpVtbl->AddRef(value);
+	if (self->splitview_content) IInspectable_Release(self->splitview_content);
+	self->splitview_content = (IInspectable *)value;
+	return S_OK;
+}
+static HRESULT WINAPI splitview_get_pane(IInspectable *iface, ui_element **value)
+{
+	struct grid *self = ((struct splitview_part *)iface)->owner;
+	if (!value) return E_POINTER;
+	*value = (ui_element *)self->splitview_pane;
+	if (*value) (*value)->lpVtbl->AddRef(*value);
+	return S_OK;
+}
+static HRESULT WINAPI splitview_put_pane(IInspectable *iface, ui_element *value)
+{
+	struct grid *self = ((struct splitview_part *)iface)->owner;
+	if (value) value->lpVtbl->AddRef(value);
+	if (self->splitview_pane) IInspectable_Release(self->splitview_pane);
+	self->splitview_pane = (IInspectable *)value;
+	return S_OK;
+}
+static HRESULT WINAPI splitview_get_is_pane_open(IInspectable *iface, boolean *value)
+{
+	struct grid *self = ((struct splitview_part *)iface)->owner;
+	if (!value) return E_POINTER;
+	*value = self->splitview_is_pane_open ? TRUE : FALSE;
+	return S_OK;
+}
+static HRESULT WINAPI splitview_put_is_pane_open(IInspectable *iface, boolean value)
+{
+	struct grid *self = ((struct splitview_part *)iface)->owner;
+	self->splitview_is_pane_open = value != FALSE;
+	return S_OK;
+}
+#define SPLITVIEW_STUB(n) static HRESULT WINAPI splitview_stub_##n(IInspectable *iface) \
+	{ return splitview_stub_hit(iface, n); }
+SPLITVIEW_STUB(0) SPLITVIEW_STUB(1) SPLITVIEW_STUB(2) SPLITVIEW_STUB(3)
+SPLITVIEW_STUB(4) SPLITVIEW_STUB(5) SPLITVIEW_STUB(6) SPLITVIEW_STUB(7)
+SPLITVIEW_STUB(8) SPLITVIEW_STUB(9) SPLITVIEW_STUB(10) SPLITVIEW_STUB(11)
+SPLITVIEW_STUB(12) SPLITVIEW_STUB(13) SPLITVIEW_STUB(14) SPLITVIEW_STUB(15)
+SPLITVIEW_STUB(16) SPLITVIEW_STUB(17) SPLITVIEW_STUB(18) SPLITVIEW_STUB(19)
+SPLITVIEW_STUB(20)
+#undef SPLITVIEW_STUB
+static const struct splitview_vtbl splitview_table = {
+	{ splitviewp_query, splitviewp_addref, splitviewp_release, splitviewp_iids, splitviewp_name, splitviewp_trust },
+	{
+		(void *)splitview_get_content, (void *)splitview_put_content, (void *)splitview_get_pane,
+		(void *)splitview_put_pane, (void *)splitview_get_is_pane_open, (void *)splitview_put_is_pane_open,
+		(void *)splitview_stub_6, (void *)splitview_stub_7, (void *)splitview_stub_8,
+		(void *)splitview_stub_9, (void *)splitview_stub_10, (void *)splitview_stub_11,
+		(void *)splitview_stub_12, (void *)splitview_stub_13, (void *)splitview_stub_14,
+		(void *)splitview_stub_15, (void *)splitview_stub_16, (void *)splitview_add_pane_closing,
+		(void *)splitview_remove_pane_closing, (void *)splitview_add_pane_closed, (void *)splitview_remove_pane_closed,
+	}
+};
+static const struct splitview2_vtbl splitview2_table = {
+	{ splitview2p_query, splitview2p_addref, splitview2p_release, splitview2p_iids, splitview2p_name, splitview2p_trust },
+	{ (void *)splitview_stub_0, (void *)splitview_stub_1 }
+};
+static const struct splitview3_vtbl splitview3_table = {
+	{ splitview3p_query, splitview3p_addref, splitview3p_release, splitview3p_iids, splitview3p_name, splitview3p_trust },
+	{ (void *)splitview_add_pane_opening, (void *)splitview_remove_pane_opening,
+	  (void *)splitview_add_pane_opened, (void *)splitview_remove_pane_opened }
+};
+static const struct splitview_control_vtbl splitview_control_table = {
+	{ splitview_controlp_query, splitview_controlp_addref, splitview_controlp_release,
+	  splitview_controlp_iids, splitview_controlp_name, splitview_controlp_trust },
+	{
+		(void *)splitview_stub_0, (void *)splitview_stub_1, (void *)splitview_stub_2,
+		(void *)splitview_stub_3, (void *)splitview_stub_4, (void *)splitview_stub_5,
+		(void *)splitview_stub_6, (void *)splitview_stub_7, (void *)splitview_stub_8,
+		(void *)splitview_stub_9, (void *)splitview_stub_10, (void *)splitview_stub_11,
+		(void *)splitview_stub_12, (void *)splitview_stub_13, (void *)splitview_stub_14,
+		(void *)splitview_stub_15, (void *)splitview_stub_16, (void *)splitview_stub_17,
+		(void *)splitview_stub_18, (void *)splitview_stub_19, (void *)splitview_stub_20,
+		(void *)splitview_stub_0, (void *)splitview_stub_1, (void *)splitview_stub_2,
+		(void *)splitview_stub_3, (void *)splitview_stub_4, (void *)splitview_stub_5,
+		(void *)splitview_stub_6, (void *)splitview_stub_7, (void *)splitview_stub_8,
+		(void *)splitview_stub_9, (void *)splitview_stub_10, (void *)splitview_stub_11,
+		(void *)splitview_stub_12, (void *)splitview_stub_13, (void *)splitview_stub_14,
+		(void *)splitview_stub_15, (void *)splitview_stub_16, (void *)splitview_stub_17,
+		(void *)splitview_stub_18, (void *)splitview_stub_19, (void *)splitview_stub_20
+	}
+};
+static const struct listview_vtbl listview_table = {
+	{ listviewp_query, listviewp_addref, listviewp_release, listviewp_iids, listviewp_name, listviewp_trust }
+};
+static HRESULT WINAPI listviewbase_get_object(IInspectable *iface, IInspectable **out)
+{ (void)iface; if (!out) return E_POINTER; *out = NULL; return S_OK; }
+static HRESULT WINAPI listviewbase_put_object(IInspectable *iface, IInspectable *value)
+{ (void)iface; (void)value; return S_OK; }
+static HRESULT WINAPI listviewbase_get_int(IInspectable *iface, INT32 *out)
+{ (void)iface; if (!out) return E_POINTER; *out = 0; return S_OK; }
+static HRESULT WINAPI listviewbase_put_int(IInspectable *iface, INT32 value)
+{ (void)iface; (void)value; return S_OK; }
+static HRESULT WINAPI listviewbase_get_bool(IInspectable *iface, boolean *out)
+{ (void)iface; if (!out) return E_POINTER; *out = FALSE; return S_OK; }
+static HRESULT WINAPI listviewbase_put_bool(IInspectable *iface, boolean value)
+{ (void)iface; (void)value; return S_OK; }
+static HRESULT WINAPI listviewbase_get_double(IInspectable *iface, double *out)
+{ (void)iface; if (!out) return E_POINTER; *out = 0.0; return S_OK; }
+static HRESULT WINAPI listviewbase_put_double(IInspectable *iface, double value)
+{ (void)iface; (void)value; return S_OK; }
+static HRESULT WINAPI listviewbase_add_item_click(IInspectable *iface, IUnknown *handler, EventRegistrationToken *token)
+{ return raven_event_add(&((struct listview_base_part *)iface)->owner->listview_events[0], handler, token); }
+static HRESULT WINAPI listviewbase_remove_item_click(IInspectable *iface, EventRegistrationToken token)
+{ return raven_event_remove(&((struct listview_base_part *)iface)->owner->listview_events[0], token); }
+static HRESULT WINAPI listviewbase_add_drag_starting(IInspectable *iface, IUnknown *handler, EventRegistrationToken *token)
+{ return raven_event_add(&((struct listview_base_part *)iface)->owner->listview_events[1], handler, token); }
+static HRESULT WINAPI listviewbase_remove_drag_starting(IInspectable *iface, EventRegistrationToken token)
+{ return raven_event_remove(&((struct listview_base_part *)iface)->owner->listview_events[1], token); }
+static HRESULT WINAPI listviewbase_scroll(IInspectable *iface, IInspectable *item)
+{ (void)iface; (void)item; return S_OK; }
+static HRESULT WINAPI listviewbase_select_all(IInspectable *iface)
+{ (void)iface; return S_OK; }
+static HRESULT WINAPI listviewbase_load_more(IInspectable *iface, IInspectable **out)
+{ (void)iface; if (!out) return E_POINTER; *out = NULL; return E_NOTIMPL; }
+static HRESULT WINAPI listviewbase_scroll_aligned(IInspectable *iface, IInspectable *item, INT32 alignment)
+{ (void)iface; (void)item; (void)alignment; return S_OK; }
+static const struct listview_base_vtbl listview_base_table = {
+	{ listviewbasep_query, listviewbasep_addref, listviewbasep_release, listviewbasep_iids, listviewbasep_name, listviewbasep_trust },
+	{ (void *)listviewbase_get_object,
+	  (void *)listviewbase_get_int, (void *)listviewbase_put_int,
+	  (void *)listviewbase_get_bool, (void *)listviewbase_put_bool,
+	  (void *)listviewbase_get_bool, (void *)listviewbase_put_bool,
+	  (void *)listviewbase_get_bool, (void *)listviewbase_put_bool,
+	  (void *)listviewbase_get_bool, (void *)listviewbase_put_bool,
+	  (void *)listviewbase_get_double, (void *)listviewbase_put_double,
+	  (void *)listviewbase_get_double, (void *)listviewbase_put_double,
+	  (void *)listviewbase_get_int, (void *)listviewbase_put_int,
+	  (void *)listviewbase_add_item_click, (void *)listviewbase_remove_item_click,
+	  (void *)listviewbase_add_drag_starting, (void *)listviewbase_remove_drag_starting,
+	  (void *)listviewbase_scroll, (void *)listviewbase_select_all, (void *)listviewbase_load_more,
+	  (void *)listviewbase_scroll_aligned,
+	  (void *)listviewbase_get_object, (void *)listviewbase_put_object,
+	  (void *)listviewbase_get_object, (void *)listviewbase_put_object,
+	  (void *)listviewbase_get_object, (void *)listviewbase_put_object }
+};
+static HRESULT WINAPI listviewbase2_get_placeholders(IInspectable *iface, boolean *value)
+{ struct grid *self = ((struct listview_base2_part *)iface)->owner; if (!value) return E_POINTER; *value = self->listview_shows_scrolling_placeholders; return S_OK; }
+static HRESULT WINAPI listviewbase2_put_placeholders(IInspectable *iface, boolean value)
+{ ((struct listview_base2_part *)iface)->owner->listview_shows_scrolling_placeholders = value != FALSE; return S_OK; }
+static HRESULT WINAPI listviewbase2_add_changing(IInspectable *iface, IUnknown *handler, EventRegistrationToken *token)
+{ return raven_event_add(&((struct listview_base2_part *)iface)->owner->listview_container_content_changing, handler, token); }
+static HRESULT WINAPI listviewbase2_remove_changing(IInspectable *iface, EventRegistrationToken token)
+{ return raven_event_remove(&((struct listview_base2_part *)iface)->owner->listview_container_content_changing, token); }
+static HRESULT WINAPI listviewbase2_set_duration(IInspectable *iface, int64_t duration)
+{ (void)iface; (void)duration; return S_OK; }
+static HRESULT listview_object_get(IInspectable *iface, IInspectable **out, unsigned which)
+{
+	struct grid *self = ((struct listview_base2_part *)iface)->owner;
+	IInspectable *value = which == 0 ? self->listview_footer : which == 1 ? self->listview_footer_template : self->listview_footer_transitions;
+	if (!out) return E_POINTER;
+	*out = value;
+	if (value) IInspectable_AddRef(value);
+	return S_OK;
+}
+static HRESULT listview_object_put(IInspectable *iface, IInspectable *value, unsigned which)
+{
+	struct grid *self = ((struct listview_base2_part *)iface)->owner;
+	IInspectable **slot = which == 0 ? &self->listview_footer : which == 1 ? &self->listview_footer_template : &self->listview_footer_transitions;
+	if (value) IInspectable_AddRef(value);
+	if (*slot) IInspectable_Release(*slot);
+	*slot = value;
+	return S_OK;
+}
+static HRESULT WINAPI listviewbase2_get_footer(IInspectable *iface, IInspectable **out) { return listview_object_get(iface, out, 0); }
+static HRESULT WINAPI listviewbase2_put_footer(IInspectable *iface, IInspectable *value) { return listview_object_put(iface, value, 0); }
+static HRESULT WINAPI listviewbase2_get_footer_template(IInspectable *iface, IInspectable **out) { return listview_object_get(iface, out, 1); }
+static HRESULT WINAPI listviewbase2_put_footer_template(IInspectable *iface, IInspectable *value) { return listview_object_put(iface, value, 1); }
+static HRESULT WINAPI listviewbase2_get_footer_transitions(IInspectable *iface, IInspectable **out) { return listview_object_get(iface, out, 2); }
+static HRESULT WINAPI listviewbase2_put_footer_transitions(IInspectable *iface, IInspectable *value) { return listview_object_put(iface, value, 2); }
+static const struct listview_base2_vtbl listview_base2_table = {
+	{ listviewbase2p_query, listviewbase2p_addref, listviewbase2p_release,
+	  listviewbase2p_iids, listviewbase2p_name, listviewbase2p_trust },
+	{ (void *)listviewbase2_get_placeholders, (void *)listviewbase2_put_placeholders,
+	  (void *)listviewbase2_add_changing, (void *)listviewbase2_remove_changing,
+	  (void *)listviewbase2_set_duration,
+	  (void *)listviewbase2_get_footer, (void *)listviewbase2_put_footer,
+	  (void *)listviewbase2_get_footer_template, (void *)listviewbase2_put_footer_template,
+	  (void *)listviewbase2_get_footer_transitions, (void *)listviewbase2_put_footer_transitions }
+};
+
+static HRESULT WINAPI uielement4_get_context_flyout(IInspectable *iface, IInspectable **out)
+{ (void)iface; if (!out) return E_POINTER; *out = NULL; return S_OK; }
+static HRESULT WINAPI uielement4_put_context_flyout(IInspectable *iface, IInspectable *value)
+{ (void)iface; (void)value; return S_OK; }
+static HRESULT WINAPI uielement4_get_boolean(IInspectable *iface, boolean *out)
+{ (void)iface; if (!out) return E_POINTER; *out = FALSE; return S_OK; }
+static HRESULT WINAPI uielement4_put_boolean(IInspectable *iface, boolean value)
+{ (void)iface; (void)value; return S_OK; }
+static HRESULT WINAPI uielement4_get_owner(IInspectable *iface, IInspectable **out)
+{ (void)iface; if (!out) return E_POINTER; *out = NULL; return S_OK; }
+static HRESULT WINAPI uielement4_put_owner(IInspectable *iface, IInspectable *value)
+{ (void)iface; (void)value; return S_OK; }
+static HRESULT WINAPI uielement4_get_access_key(IInspectable *iface, HSTRING *out)
+{ (void)iface; if (!out) return E_POINTER; *out = NULL; return S_OK; }
+static HRESULT WINAPI uielement4_put_access_key(IInspectable *iface, HSTRING value)
+{ (void)iface; (void)value; return S_OK; }
+static HRESULT WINAPI uielement4_add_event(IInspectable *iface, IUnknown *handler, EventRegistrationToken *token, unsigned index)
+{ return raven_event_add(&((struct ui_element4_part *)iface)->owner->ui_element4_events[index], handler, token); }
+static HRESULT WINAPI uielement4_remove_event(IInspectable *iface, EventRegistrationToken token, unsigned index)
+{ return raven_event_remove(&((struct ui_element4_part *)iface)->owner->ui_element4_events[index], token); }
+#define UIELEMENT4_EVENT(name, index) \
+	static HRESULT WINAPI uielement4_add_##name(IInspectable *iface, IUnknown *handler, EventRegistrationToken *token) \
+	{ return uielement4_add_event(iface, handler, token, index); } \
+	static HRESULT WINAPI uielement4_remove_##name(IInspectable *iface, EventRegistrationToken token) \
+	{ return uielement4_remove_event(iface, token, index); }
+UIELEMENT4_EVENT(context_requested, 0)
+UIELEMENT4_EVENT(context_canceled, 1)
+UIELEMENT4_EVENT(accesskey_display_requested, 2)
+UIELEMENT4_EVENT(accesskey_display_dismissed, 3)
+UIELEMENT4_EVENT(accesskey_invoked, 4)
+#undef UIELEMENT4_EVENT
+static const struct ui_element4_vtbl ui_element4_table = {
+	{ uielement4p_query, uielement4p_addref, uielement4p_release, uielement4p_iids, uielement4p_name, uielement4p_trust },
+	{ (void *)uielement4_get_context_flyout, (void *)uielement4_put_context_flyout,
+	  (void *)uielement4_get_boolean, (void *)uielement4_put_boolean,
+	  (void *)uielement4_get_boolean, (void *)uielement4_put_boolean,
+	  (void *)uielement4_get_owner, (void *)uielement4_put_owner,
+	  (void *)uielement4_get_access_key, (void *)uielement4_put_access_key,
+	  (void *)uielement4_add_context_requested, (void *)uielement4_remove_context_requested,
+	  (void *)uielement4_add_context_canceled, (void *)uielement4_remove_context_canceled,
+	  (void *)uielement4_add_accesskey_display_requested, (void *)uielement4_remove_accesskey_display_requested,
+	  (void *)uielement4_add_accesskey_display_dismissed, (void *)uielement4_remove_accesskey_display_dismissed,
+	  (void *)uielement4_add_accesskey_invoked, (void *)uielement4_remove_accesskey_invoked }
+};
+
+static struct grid *grid_selector_owner(IInspectable *iface)
+{ return ((struct grid_selector_part *)iface)->owner; }
+static HRESULT WINAPI grid_selector_query(IInspectable *iface, REFIID iid, void **out)
+{ return grid_query_any(grid_selector_owner(iface), iid, out); }
+static ULONG WINAPI grid_selector_addref(IInspectable *iface)
+{ return grid_addref(grid_selector_owner(iface)); }
+static ULONG WINAPI grid_selector_release(IInspectable *iface)
+{ return grid_release(grid_selector_owner(iface)); }
+static HRESULT WINAPI grid_selector_iids(IInspectable *iface, ULONG *count, IID **iids)
+{ return element_honest_iids((element_query_function)grid_query_any, grid_selector_owner(iface), count, iids); }
+static HRESULT WINAPI grid_selector_name(IInspectable *iface, HSTRING *name)
+{
+	struct grid *self = grid_selector_owner(iface);
+	if (!name) return E_POINTER;
+	return WindowsCreateString(self->class_name, (UINT32)lstrlenW(self->class_name), name);
+}
+static HRESULT WINAPI grid_selector_trust(IInspectable *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI grid_selector_get_index(IInspectable *iface, uint64_t out)
+{ if (!out) return E_POINTER; *(INT32 *)(uintptr_t)out = grid_selector_owner(iface)->selected_index; return S_OK; }
+static HRESULT WINAPI grid_selector_put_index(IInspectable *iface, INT32 value)
+{ grid_selector_owner(iface)->selected_index = value; return S_OK; }
+static HRESULT WINAPI grid_selector_get_object(IInspectable *iface, uint64_t out, unsigned which)
+{
+	struct grid *self = grid_selector_owner(iface);
+	IInspectable *value;
+	if (!out) return E_POINTER;
+	value = which == 0 ? self->selected_item : which == 1 ? self->selected_value : self->synchronized_with_current_item;
+	*(IInspectable **)(uintptr_t)out = value;
+	if (value) IInspectable_AddRef(value);
+	return S_OK;
+}
+static HRESULT WINAPI grid_selector_put_object(IInspectable *iface, IInspectable *value, unsigned which)
+{
+	struct grid *self = grid_selector_owner(iface);
+	IInspectable **slot = which == 0 ? &self->selected_item : which == 1 ? &self->selected_value : &self->synchronized_with_current_item;
+	if (value) IInspectable_AddRef(value);
+	if (*slot) IInspectable_Release(*slot);
+	*slot = value;
+	return S_OK;
+}
+static HRESULT WINAPI grid_selector_get_item(IInspectable *iface, uint64_t out)
+{ return grid_selector_get_object(iface, out, 0); }
+static HRESULT WINAPI grid_selector_put_item(IInspectable *iface, IInspectable *value)
+{ return grid_selector_put_object(iface, value, 0); }
+static HRESULT WINAPI grid_selector_get_value(IInspectable *iface, uint64_t out)
+{ return grid_selector_get_object(iface, out, 1); }
+static HRESULT WINAPI grid_selector_put_value(IInspectable *iface, IInspectable *value)
+{ return grid_selector_put_object(iface, value, 1); }
+static HRESULT WINAPI grid_selector_get_value_path(IInspectable *iface, uint64_t out)
+{ return out ? WindowsDuplicateString(grid_selector_owner(iface)->selected_value_path, (HSTRING *)(uintptr_t)out) : E_POINTER; }
+static HRESULT WINAPI grid_selector_put_value_path(IInspectable *iface, HSTRING value)
+{
+	struct grid *self = grid_selector_owner(iface);
+	HSTRING copy = NULL;
+	HRESULT hr = WindowsDuplicateString(value, &copy);
+	if (FAILED(hr)) return hr;
+	if (self->selected_value_path) WindowsDeleteString(self->selected_value_path);
+	self->selected_value_path = copy;
+	return S_OK;
+}
+static HRESULT WINAPI grid_selector_get_sync(IInspectable *iface, uint64_t out)
+{ return grid_selector_get_object(iface, out, 2); }
+static HRESULT WINAPI grid_selector_put_sync(IInspectable *iface, IInspectable *value)
+{ return grid_selector_put_object(iface, value, 2); }
+static HRESULT WINAPI grid_selector_add_changed(IInspectable *iface, IUnknown *handler, EventRegistrationToken *token)
+{ return raven_event_add(&grid_selector_owner(iface)->selector_selection_changed, handler, token); }
+static HRESULT WINAPI grid_selector_remove_changed(IInspectable *iface, EventRegistrationToken token)
+{ return raven_event_remove(&grid_selector_owner(iface)->selector_selection_changed, token); }
+static const struct grid_selector_vtbl grid_selector_table = {
+	{ grid_selector_query, grid_selector_addref, grid_selector_release, grid_selector_iids, grid_selector_name, grid_selector_trust },
+	{ (void *)grid_selector_get_index, (void *)grid_selector_put_index,
+	  (void *)grid_selector_get_item, (void *)grid_selector_put_item,
+	  (void *)grid_selector_get_value, (void *)grid_selector_put_value,
+	  (void *)grid_selector_get_value_path, (void *)grid_selector_put_value_path,
+	  (void *)grid_selector_get_sync, (void *)grid_selector_put_sync,
+	  (void *)grid_selector_add_changed, (void *)grid_selector_remove_changed }
+};
+
+static struct grid *items_control_owner(IInspectable *iface)
+{ return ((struct items_control_part *)iface)->owner; }
+static HRESULT WINAPI items_control_query(IInspectable *iface, REFIID iid, void **out)
+{ return grid_query_any(items_control_owner(iface), iid, out); }
+static ULONG WINAPI items_control_addref(IInspectable *iface)
+{ return grid_addref(items_control_owner(iface)); }
+static ULONG WINAPI items_control_release(IInspectable *iface)
+{ return grid_release(items_control_owner(iface)); }
+static HRESULT WINAPI items_control_iids(IInspectable *iface, ULONG *count, IID **iids)
+{ return element_honest_iids((element_query_function)grid_query_any, items_control_owner(iface), count, iids); }
+static HRESULT WINAPI items_control_name(IInspectable *iface, HSTRING *name)
+{
+	struct grid *self = items_control_owner(iface);
+	if (!name) return E_POINTER;
+	return WindowsCreateString(self->class_name, (UINT32)lstrlenW(self->class_name), name);
+}
+static HRESULT WINAPI items_control_trust(IInspectable *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI items_control_get_null(IInspectable *iface, uint64_t out)
+{ (void)iface; if (!out) return E_POINTER; *(void **)(uintptr_t)out = NULL; return S_OK; }
+static HRESULT WINAPI items_control_put_nop(IInspectable *iface, void *value)
+{ (void)iface; (void)value; return S_OK; }
+static HRESULT WINAPI items_control_get_boolean(IInspectable *iface, uint64_t out)
+{ (void)iface; if (!out) return E_POINTER; *(boolean *)(uintptr_t)out = FALSE; return S_OK; }
+static HRESULT WINAPI items_control_get_items(IInspectable *iface, uint64_t out)
+{
+	struct grid *self = items_control_owner(iface);
+	if (!out) return E_POINTER;
+	if (!self->groups) { *(IInspectable **)(uintptr_t)out = NULL; return S_OK; }
+	InterlockedIncrement(&self->groups->refs);
+	*(IInspectable **)(uintptr_t)out = (IInspectable *)self->groups;
+	return S_OK;
+}
+static HRESULT WINAPI items_control_get_generator(IInspectable *iface, uint64_t out)
+{
+	struct grid *self = items_control_owner(iface);
+	if (!out) return E_POINTER;
+	grid_addref(self);
+	*(IInspectable **)(uintptr_t)out = (IInspectable *)&self->item_container_generator;
+	return S_OK;
+}
+static const struct items_control_vtbl items_control_table = {
+	{ items_control_query, items_control_addref, items_control_release, items_control_iids,
+	  items_control_name, items_control_trust },
+	{ (void *)items_control_get_null, (void *)items_control_put_nop,
+	  (void *)items_control_get_items,
+	  (void *)items_control_get_null, (void *)items_control_put_nop,
+	  (void *)items_control_get_null, (void *)items_control_put_nop,
+	  (void *)items_control_get_null, (void *)items_control_put_nop,
+	  (void *)items_control_get_null, (void *)items_control_put_nop,
+	  (void *)items_control_get_null, (void *)items_control_put_nop,
+	  (void *)items_control_get_null, (void *)items_control_put_nop,
+	  (void *)items_control_get_generator,
+	  (void *)items_control_get_null, (void *)items_control_put_nop,
+	  (void *)items_control_get_null, (void *)items_control_get_null,
+	  (void *)items_control_put_nop, (void *)items_control_get_boolean }
+};
+
+static struct grid *item_container_mapping_owner(IInspectable *iface)
+{ return ((struct item_container_mapping_part *)iface)->owner; }
+static HRESULT WINAPI item_container_mapping_query(IInspectable *iface, REFIID iid, void **out)
+{ return grid_query_any(item_container_mapping_owner(iface), iid, out); }
+static ULONG WINAPI item_container_mapping_addref(IInspectable *iface)
+{ return grid_addref(item_container_mapping_owner(iface)); }
+static ULONG WINAPI item_container_mapping_release(IInspectable *iface)
+{ return grid_release(item_container_mapping_owner(iface)); }
+static HRESULT WINAPI item_container_mapping_iids(IInspectable *iface, ULONG *count, IID **iids)
+{ return element_honest_iids((element_query_function)grid_query_any, item_container_mapping_owner(iface), count, iids); }
+static HRESULT WINAPI item_container_mapping_name(IInspectable *iface, HSTRING *name)
+{
+	struct grid *self = item_container_mapping_owner(iface);
+	if (!name) return E_POINTER;
+	return WindowsCreateString(self->class_name, (UINT32)lstrlenW(self->class_name), name);
+}
+static HRESULT WINAPI item_container_mapping_trust(IInspectable *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI item_container_mapping_get_object(IInspectable *iface, IInspectable *key, IInspectable **out)
+{ (void)iface; (void)key; if (!out) return E_POINTER; *out = NULL; return S_OK; }
+static HRESULT WINAPI item_container_mapping_get_index(IInspectable *iface, IInspectable *container, INT32 *out)
+{ (void)iface; (void)container; if (!out) return E_POINTER; *out = -1; return S_OK; }
+static HRESULT WINAPI item_container_mapping_get_container(IInspectable *iface, INT32 index, IInspectable **out)
+{ (void)iface; (void)index; if (!out) return E_POINTER; *out = NULL; return S_OK; }
+static const struct item_container_mapping_vtbl item_container_mapping_table = {
+	{ item_container_mapping_query, item_container_mapping_addref, item_container_mapping_release,
+	  item_container_mapping_iids, item_container_mapping_name, item_container_mapping_trust },
+	{ (void *)item_container_mapping_get_object, (void *)item_container_mapping_get_object,
+	  (void *)item_container_mapping_get_index, (void *)item_container_mapping_get_container }
+};
+
+static struct grid *item_container_generator_owner(IInspectable *iface)
+{ return ((struct item_container_generator_part *)iface)->owner; }
+static HRESULT WINAPI item_container_generator_query(IInspectable *iface, REFIID iid, void **out)
+{ return grid_query_any(item_container_generator_owner(iface), iid, out); }
+static ULONG WINAPI item_container_generator_addref(IInspectable *iface)
+{ return grid_addref(item_container_generator_owner(iface)); }
+static ULONG WINAPI item_container_generator_release(IInspectable *iface)
+{ return grid_release(item_container_generator_owner(iface)); }
+static HRESULT WINAPI item_container_generator_iids(IInspectable *iface, ULONG *count, IID **iids)
+{ return element_honest_iids((element_query_function)grid_query_any, item_container_generator_owner(iface), count, iids); }
+static HRESULT WINAPI item_container_generator_name(IInspectable *iface, HSTRING *name)
+{
+	static const WCHAR text[] = L"Windows.UI.Xaml.Controls.ItemContainerGenerator";
+	(void)iface;
+	return name ? WindowsCreateString(text, ARRAYSIZE(text) - 1, name) : E_POINTER;
+}
+static HRESULT WINAPI item_container_generator_trust(IInspectable *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI item_container_generator_add_changed(IInspectable *iface, IUnknown *handler, EventRegistrationToken *token)
+{ (void)iface; (void)handler; if (!token) return E_POINTER; token->value = 0; return S_OK; }
+static HRESULT WINAPI item_container_generator_remove_changed(IInspectable *iface, EventRegistrationToken token)
+{ (void)iface; (void)token; return S_OK; }
+static HRESULT WINAPI item_container_generator_get_object(IInspectable *iface, IInspectable *key, IInspectable **out)
+{ (void)iface; (void)key; if (!out) return E_POINTER; *out = NULL; return S_OK; }
+static HRESULT WINAPI item_container_generator_get_index(IInspectable *iface, IInspectable *container, INT32 *out)
+{ (void)iface; (void)container; if (!out) return E_POINTER; *out = -1; return S_OK; }
+static HRESULT WINAPI item_container_generator_get_container(IInspectable *iface, INT32 index, IInspectable **out)
+{ (void)iface; (void)index; if (!out) return E_POINTER; *out = NULL; return S_OK; }
+static HRESULT WINAPI item_container_generator_start_at(IInspectable *iface, uint64_t position, INT32 direction, boolean allow)
+{ (void)iface; (void)position; (void)direction; (void)allow; return S_OK; }
+static HRESULT WINAPI item_container_generator_stop(IInspectable *iface)
+{ (void)iface; return S_OK; }
+static HRESULT WINAPI item_container_generator_generate_next(IInspectable *iface, boolean *is_new, IInspectable **out)
+{ (void)iface; if (!is_new || !out) return E_POINTER; *is_new = FALSE; *out = NULL; return S_OK; }
+static HRESULT WINAPI item_container_generator_prepare(IInspectable *iface, IInspectable *container)
+{ (void)iface; (void)container; return S_OK; }
+static HRESULT WINAPI item_container_generator_remove_all(IInspectable *iface)
+{ (void)iface; return S_OK; }
+static HRESULT WINAPI item_container_generator_remove(IInspectable *iface, uint64_t position, INT32 count)
+{ (void)iface; (void)position; (void)count; return S_OK; }
+static HRESULT WINAPI item_container_generator_position_from_index(IInspectable *iface, INT32 index, void *out)
+{ (void)iface; if (!out) return E_POINTER; ((INT32 *)out)[0] = index; ((INT32 *)out)[1] = -1; return S_OK; }
+static HRESULT WINAPI item_container_generator_index_from_position(IInspectable *iface, const void *position, INT32 *out)
+{ (void)iface; if (!position || !out) return E_POINTER; *out = ((const INT32 *)position)[0]; return S_OK; }
+static HRESULT WINAPI item_container_generator_recycle(IInspectable *iface, uint64_t position, INT32 count)
+{ (void)iface; (void)position; (void)count; return S_OK; }
+static const struct item_container_generator_vtbl item_container_generator_table = {
+	{ item_container_generator_query, item_container_generator_addref, item_container_generator_release,
+	  item_container_generator_iids, item_container_generator_name, item_container_generator_trust },
+	{ (void *)item_container_generator_add_changed, (void *)item_container_generator_remove_changed,
+	  (void *)item_container_generator_get_object, (void *)item_container_generator_get_object,
+	  (void *)item_container_generator_get_index, (void *)item_container_generator_get_container,
+	  (void *)item_container_generator_get_object, (void *)item_container_generator_start_at,
+	  (void *)item_container_generator_stop, (void *)item_container_generator_generate_next,
+	  (void *)item_container_generator_prepare, (void *)item_container_generator_remove_all,
+	  (void *)item_container_generator_remove, (void *)item_container_generator_position_from_index,
+	  (void *)item_container_generator_index_from_position, (void *)item_container_generator_recycle }
+};
 
 static HRESULT grid_query_any(struct grid *self, REFIID iid, void **out)
 {
+	if (self && (self->shape == grid_shape_listview || self->shape == grid_shape_gridview)) {
+		static int query_trace_gate = -1;
+		if (query_trace_gate < 0) {
+			char flag[8] = "";
+			query_trace_gate = GetEnvironmentVariableA("RAVEN_TRACE_ELEMENT_QI", flag, sizeof flag) ? 1 : 0;
+		}
+		if (query_trace_gate) {
+			char line[160];
+			wsprintfA(line, "raven-element: ListView QI %08lx-%04x-%04x-%02x%02x-%02x%02x-%02x%02x%02x%02x\n",
+				(unsigned long)iid->Data1, iid->Data2, iid->Data3, iid->Data4[0], iid->Data4[1], iid->Data4[2],
+				iid->Data4[3], iid->Data4[4], iid->Data4[5], iid->Data4[6], iid->Data4[7]);
+			raven_trace_note(line);
+		}
+	}
+	if (self && self->shape == grid_shape_splitview) {
+		static int query_trace_gate = -1;
+		if (query_trace_gate < 0) {
+			char flag[8] = "";
+			query_trace_gate = GetEnvironmentVariableA("RAVEN_TRACE_ELEMENT_QI", flag, sizeof flag) ? 1 : 0;
+		}
+		if (query_trace_gate) {
+			static void (WINAPI *host_trace)(const char *);
+			if (!host_trace)
+				host_trace = (void (WINAPI *)(const char *))GetProcAddress(LoadLibraryW(L"ravenhost.dll"), "RavenTrace");
+			if (host_trace) {
+				char line[192];
+				wsprintfA(line, "raven-element: SplitView QI object=%08lx%08lx iid=%08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x\n",
+					(unsigned long)((uintptr_t)self >> 32), (unsigned long)(uintptr_t)self,
+					(unsigned long)iid->Data1, iid->Data2, iid->Data3, iid->Data4[0], iid->Data4[1],
+					iid->Data4[2], iid->Data4[3], iid->Data4[4], iid->Data4[5], iid->Data4[6], iid->Data4[7]);
+				host_trace(line);
+			}
+		}
+	}
 	if (!out)
 		return E_POINTER;
 	*out = NULL;
@@ -1277,6 +2066,45 @@ static HRESULT grid_query_any(struct grid *self, REFIID iid, void **out)
 		*out = &self->panel;
 	else if (equal_iid(iid, &IID__x_ABI_CWindows_CUI_CXaml_CIUIElement))
 		*out = &self->ui;
+	else if (self->shape == grid_shape_splitview &&
+		equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CControls_CISplitView))
+		*out = &self->splitview;
+	else if (self->shape == grid_shape_splitview &&
+		equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CControls_CISplitView2))
+		*out = &self->splitview2;
+	else if (self->shape == grid_shape_splitview &&
+		equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CControls_CISplitView3))
+		*out = &self->splitview3;
+	else if (self->shape == grid_shape_splitview &&
+		equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CControls_CIControl))
+		*out = &self->splitview_control;
+	else if ((self->shape == grid_shape_listview || self->shape == grid_shape_gridview) &&
+		equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CControls_CIControl))
+		*out = &self->splitview_control;
+	else if ((self->shape == grid_shape_listview || self->shape == grid_shape_gridview) &&
+		equal_iid(iid, &iid_selector))
+		*out = &self->selector;
+	else if ((self->shape == grid_shape_listview || self->shape == grid_shape_gridview) &&
+		equal_iid(iid, &iid_items_control))
+		*out = &self->items_control;
+	else if ((self->shape == grid_shape_listview || self->shape == grid_shape_gridview) &&
+		equal_iid(iid, &iid_item_container_mapping))
+		*out = &self->item_container_mapping;
+	else if ((self->shape == grid_shape_listview || self->shape == grid_shape_gridview) &&
+		equal_iid(iid, &iid_item_container_generator))
+		*out = &self->item_container_generator;
+	else if (self->shape == grid_shape_gridview && equal_iid(iid, &iid_gridview))
+		*out = &self->listview;
+	else if ((self->shape == grid_shape_listview || self->shape == grid_shape_gridview) && equal_iid(iid, &iid_listview))
+		*out = &self->listview;
+	else if ((self->shape == grid_shape_listview || self->shape == grid_shape_gridview) && equal_iid(iid, &iid_listview_base))
+		*out = &self->listview_base;
+	else if ((self->shape == grid_shape_listview || self->shape == grid_shape_gridview) && equal_iid(iid, &iid_listview_base2))
+		*out = &self->listview_base2;
+	else if ((self->shape == grid_shape_listview || self->shape == grid_shape_gridview) && equal_iid(iid, &iid_ui_element4))
+		*out = &self->ui_element4;
+	else if (equal_iid(iid, &iid_ui_element7))
+		*out = &self->ui_element7;
 	else if (equal_iid(iid, &IID_frame_framework))
 		*out = &self->framework;
 	else if (self->shape == grid_shape_media_player && equal_iid(iid, &iid_media_player_element))
@@ -1648,6 +2476,24 @@ static ULONG grid_release(struct grid *self)
 			vector_release(self->groups);
 		if (self->background)
 			self->background->lpVtbl->Release(self->background);
+		if (self->splitview_content)
+			IInspectable_Release(self->splitview_content);
+		if (self->splitview_pane)
+			IInspectable_Release(self->splitview_pane);
+		if (self->listview_footer)
+			IInspectable_Release(self->listview_footer);
+		if (self->listview_footer_template)
+			IInspectable_Release(self->listview_footer_template);
+		if (self->listview_footer_transitions)
+			IInspectable_Release(self->listview_footer_transitions);
+		if (self->selected_item)
+			IInspectable_Release(self->selected_item);
+		if (self->selected_value)
+			IInspectable_Release(self->selected_value);
+		if (self->synchronized_with_current_item)
+			IInspectable_Release(self->synchronized_with_current_item);
+		if (self->selected_value_path)
+			WindowsDeleteString(self->selected_value_path);
 		if (self->stroke)
 			self->stroke->lpVtbl->Release(self->stroke);
 		if (self->style)
@@ -1659,6 +2505,30 @@ static ULONG grid_release(struct grid *self)
 		for (unsigned i = 0; i < 4; ++i) {
 			raven_event_close(&self->framework_events[i]);
 			DeleteCriticalSection(&self->framework_events[i].lock);
+		}
+		raven_event_close(&self->splitview_pane_closing);
+		DeleteCriticalSection(&self->splitview_pane_closing.lock);
+		raven_event_close(&self->splitview_pane_closed);
+		DeleteCriticalSection(&self->splitview_pane_closed.lock);
+		raven_event_close(&self->splitview_pane_opening);
+		DeleteCriticalSection(&self->splitview_pane_opening.lock);
+		raven_event_close(&self->splitview_pane_opened);
+		DeleteCriticalSection(&self->splitview_pane_opened.lock);
+		raven_event_close(&self->listview_container_content_changing);
+		DeleteCriticalSection(&self->listview_container_content_changing.lock);
+		raven_event_close(&self->selector_selection_changed);
+		DeleteCriticalSection(&self->selector_selection_changed.lock);
+		for (unsigned i = 0; i < 2; ++i) {
+			raven_event_close(&self->listview_events[i]);
+			DeleteCriticalSection(&self->listview_events[i].lock);
+		}
+		for (unsigned i = 0; i < 5; ++i) {
+			raven_event_close(&self->ui_element4_events[i]);
+			DeleteCriticalSection(&self->ui_element4_events[i].lock);
+		}
+		for (unsigned i = 0; i < 4; ++i) {
+			raven_event_close(&self->ui_element7_events[i]);
+			DeleteCriticalSection(&self->ui_element7_events[i].lock);
 		}
 		element_ui_release(&self->ui);
 		FREE(self);
@@ -1785,12 +2655,16 @@ static struct grid *create_grid_shape(enum grid_shape shape)
 {
 	static const WCHAR *const names[] = {
 		[grid_shape_grid] = NULL, /* the grid keeps its own class constant */
+		[grid_shape_splitview] = splitview_class,
 		[grid_shape_border] = border_class,
 		[grid_shape_stackpanel] = stackpanel_class,
 		[grid_shape_image] = image_class,
 		[grid_shape_media_player] = media_player_element_class,
 		[grid_shape_rectangle] = rectangle_class,
 		[grid_shape_ellipse] = ellipse_class,
+		[grid_shape_items_repeater] = items_repeater_class,
+		[grid_shape_listview] = listview_class,
+		[grid_shape_gridview] = gridview_class,
 	};
 	const WCHAR *class_name = shape == grid_shape_grid ? grid_class : names[shape];
 	struct grid *grid = ALLOC(sizeof *grid);
@@ -1806,14 +2680,53 @@ static struct grid *create_grid_shape(enum grid_shape shape)
 	grid->shape = shape;
 	for (unsigned i = 0; i < 4; ++i)
 		InitializeCriticalSection(&grid->framework_events[i].lock);
+	InitializeCriticalSection(&grid->splitview_pane_closing.lock);
+	InitializeCriticalSection(&grid->splitview_pane_closed.lock);
+	InitializeCriticalSection(&grid->splitview_pane_opening.lock);
+	InitializeCriticalSection(&grid->splitview_pane_opened.lock);
+	InitializeCriticalSection(&grid->listview_container_content_changing.lock);
+	InitializeCriticalSection(&grid->selector_selection_changed.lock);
+	for (unsigned i = 0; i < 2; ++i)
+		InitializeCriticalSection(&grid->listview_events[i].lock);
+	for (unsigned i = 0; i < 5; ++i)
+		InitializeCriticalSection(&grid->ui_element4_events[i].lock);
+	for (unsigned i = 0; i < 4; ++i)
+		InitializeCriticalSection(&grid->ui_element7_events[i].lock);
 	grid->framework.lpVtbl = &grid_framework_table;
 	grid->framework.owner = grid;
+	grid->splitview.lpVtbl = &splitview_table;
+	grid->splitview.owner = grid;
+	grid->splitview2.lpVtbl = &splitview2_table;
+	grid->splitview2.owner = grid;
+	grid->splitview3.lpVtbl = &splitview3_table;
+	grid->splitview3.owner = grid;
+	grid->splitview_control.lpVtbl = &splitview_control_table;
+	grid->splitview_control.owner = grid;
+	grid->listview.lpVtbl = &listview_table;
+	grid->listview.owner = grid;
+	grid->items_control.lpVtbl = (const void *)&items_control_table;
+	grid->items_control.owner = grid;
+	grid->item_container_mapping.lpVtbl = (const void *)&item_container_mapping_table;
+	grid->item_container_mapping.owner = grid;
+	grid->item_container_generator.lpVtbl = (const void *)&item_container_generator_table;
+	grid->item_container_generator.owner = grid;
+	grid->listview_base.lpVtbl = &listview_base_table;
+	grid->listview_base.owner = grid;
+	grid->listview_base2.lpVtbl = &listview_base2_table;
+	grid->listview_base2.owner = grid;
+	grid->selector.lpVtbl = (const void *)&grid_selector_table;
+	grid->selector.owner = grid;
+	grid->ui_element4.lpVtbl = &ui_element4_table;
+	grid->ui_element4.owner = grid;
+	grid->ui_element7.lpVtbl = (const void *)&grid_ui_element7_table;
+	grid->ui_element7.owner = grid;
 	grid->media_player.lpVtbl = (const IInspectableVtbl *)&media_player_element_table;
 	grid->media_player.owner = grid;
 	raven_tracker_part_init(&grid->tracker, grid, &grid->refs,
 		(raven_weak_query_fn)grid_query_any);
 	grid->horizontal_alignment = grid->vertical_alignment = 3; /* Stretch */
 	grid->orientation = 0; /* Vertical */
+	grid->selected_index = -1;
 	grid->refs = 1;
 	grid->children = create_children(&IID___FIVector_1_UIElement, vector_class_name, FALSE);
 	grid->rows = create_children(&IID___FIVector_1_RowDefinition, row_vector_class_name, TRUE);
@@ -1869,13 +2782,26 @@ struct selector_face { const struct selector_vtbl *lpVtbl; struct textblock *own
 struct textblock_framework_part { const void *lpVtbl; struct textblock *owner; };
 struct textblock_framework_vtbl { IInspectableVtbl inspectable; void *slots[47]; };
 static const struct textblock_framework_vtbl textblock_framework_table;
+struct autosuggestbox_part { const void *lpVtbl; struct textblock *owner; };
+struct autosuggestbox_vtbl { IInspectableVtbl inspectable; void *slots[22]; };
+static const struct autosuggestbox_vtbl autosuggestbox_table;
+struct autosuggest_control_part { const void *lpVtbl; struct textblock *owner; };
+struct autosuggest_control_vtbl { IInspectableVtbl inspectable; void *slots[41]; };
+static const struct autosuggest_control_vtbl autosuggest_control_table;
+struct ui_element7_part { const void *lpVtbl; struct textblock *owner; };
+struct ui_element7_vtbl { IInspectableVtbl inspectable; void *slots[10]; };
+static const struct ui_element7_vtbl ui_element7_table;
 
 struct textblock {
 	const __x_ABI_CWindows_CUI_CXaml_CControls_CITextBlockVtbl *lpVtbl;
 	struct textblock_framework_part framework;
+	struct autosuggestbox_part autosuggestbox;
+	struct autosuggest_control_part autosuggest_control;
+	struct ui_element7_part ui_element7;
 	struct element_ui ui;
 	LONG refs;
 	HSTRING name, text;
+	const WCHAR *runtime_class_name;
 	IInspectable *data_context;
 	/* FontSize in DIPs (the UWP default is 14) and the Foreground colour, which accepts a composition colour brush the
 	 * way Panel.Background does plus the compiled colour-name path. The XAML default foreground is black — the light
@@ -1903,6 +2829,14 @@ struct textblock {
 	IInspectable *selected_item, *selected_value, *synchronized_with_current_item;
 	HSTRING selected_value_path;
 	struct raven_tracker_part tracker;
+	struct raven_event_list autosuggest_suggestion_chosen;
+	struct raven_event_list autosuggest_text_changed;
+	struct raven_event_list ui_character_received, ui_process_keyboard_accelerators;
+	struct raven_event_list ui_preview_key_down, ui_preview_key_up;
+	double autosuggest_max_suggestion_height;
+	BOOL autosuggest_is_list_open, autosuggest_update_text_on_select, autosuggest_auto_maximize;
+	HSTRING autosuggest_text_member_path, autosuggest_placeholder_text;
+	IInspectable *autosuggest_header, *autosuggest_textbox_style;
 	/* The attached Grid.Row and Grid.Column this element was given; children without them lay out at cell (0, 0). The spans
 	 * sit beside them in the same order the store selector uses; a child without a span reads back one track. */
 	UINT32 row, column;
@@ -2233,11 +3167,33 @@ static HRESULT WINAPI textblock_query(textblock1 *iface, REFIID iid, void **out)
 		}
 		return IInspectable_QueryInterface(self->combobox_template, iid, out);
 	}
+	if (((struct textblock *)iface)->runtime_class_name == autosuggestbox_class && equal_iid(iid, &iid_autosuggestbox)) {
+		struct textblock *self = (struct textblock *)iface;
+		self->autosuggestbox.lpVtbl = &autosuggestbox_table;
+		InterlockedIncrement(&self->refs);
+		*out = &self->autosuggestbox;
+		return S_OK;
+	}
+	if (((struct textblock *)iface)->runtime_class_name == autosuggestbox_class &&
+		equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CControls_CIControl)) {
+		struct textblock *self = (struct textblock *)iface;
+		self->autosuggest_control.lpVtbl = &autosuggest_control_table;
+		InterlockedIncrement(&self->refs);
+		*out = &self->autosuggest_control;
+		return S_OK;
+	}
 	if (equal_iid(iid, &IID_frame_framework)) {
 		struct textblock *self = (struct textblock *)iface;
 		self->framework.lpVtbl = &textblock_framework_table;
 		InterlockedIncrement(&self->refs);
 		*out = &self->framework;
+		return S_OK;
+	}
+	if (equal_iid(iid, &iid_ui_element7)) {
+		struct textblock *self = (struct textblock *)iface;
+		self->ui_element7.lpVtbl = &ui_element7_table;
+		InterlockedIncrement(&self->refs);
+		*out = &self->ui_element7;
 		return S_OK;
 	}
 	if (equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CHosting_CIReferenceTracker)) {
@@ -2248,6 +3204,13 @@ static HRESULT WINAPI textblock_query(textblock1 *iface, REFIID iid, void **out)
 	if (((struct textblock *)iface)->combobox) {
 		char note[128];
 		wsprintfA(note, "raven-xaml: ComboBox QI miss %08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x\n",
+			(unsigned long)iid->Data1, iid->Data2, iid->Data3, iid->Data4[0], iid->Data4[1], iid->Data4[2],
+			iid->Data4[3], iid->Data4[4], iid->Data4[5], iid->Data4[6], iid->Data4[7]);
+		raven_trace_note(note);
+	}
+	if (((struct textblock *)iface)->runtime_class_name == autosuggestbox_class) {
+		char note[160];
+		wsprintfA(note, "raven-xaml: AutoSuggestBox QI miss %08lx-%04x-%04x-%02x%02x-%02x%02x-%02x%02x%02x%02x\n",
 			(unsigned long)iid->Data1, iid->Data2, iid->Data3, iid->Data4[0], iid->Data4[1], iid->Data4[2],
 			iid->Data4[3], iid->Data4[4], iid->Data4[5], iid->Data4[6], iid->Data4[7]);
 		raven_trace_note(note);
@@ -2329,6 +3292,24 @@ static ULONG WINAPI textblock_release(textblock1 *iface)
 		if (self->selected_value) IInspectable_Release(self->selected_value);
 		if (self->synchronized_with_current_item) IInspectable_Release(self->synchronized_with_current_item);
 		if (self->selected_value_path) WindowsDeleteString(self->selected_value_path);
+		if (self->autosuggest_text_member_path) WindowsDeleteString(self->autosuggest_text_member_path);
+		if (self->autosuggest_placeholder_text) WindowsDeleteString(self->autosuggest_placeholder_text);
+		if (self->autosuggest_header) IInspectable_Release(self->autosuggest_header);
+		if (self->autosuggest_textbox_style) IInspectable_Release(self->autosuggest_textbox_style);
+		raven_event_close(&self->ui_character_received);
+		DeleteCriticalSection(&self->ui_character_received.lock);
+		raven_event_close(&self->ui_process_keyboard_accelerators);
+		DeleteCriticalSection(&self->ui_process_keyboard_accelerators.lock);
+		raven_event_close(&self->ui_preview_key_down);
+		DeleteCriticalSection(&self->ui_preview_key_down.lock);
+		raven_event_close(&self->ui_preview_key_up);
+		DeleteCriticalSection(&self->ui_preview_key_up.lock);
+		if (self->runtime_class_name == autosuggestbox_class) {
+			raven_event_close(&self->autosuggest_suggestion_chosen);
+			DeleteCriticalSection(&self->autosuggest_suggestion_chosen.lock);
+			raven_event_close(&self->autosuggest_text_changed);
+			DeleteCriticalSection(&self->autosuggest_text_changed.lock);
+		}
 		if (self->inline_text_cache) WindowsDeleteString(self->inline_text_cache);
 		if (self->inlines)
 			self->inlines->lpVtbl->Release(self->inlines);
@@ -2353,7 +3334,7 @@ static ULONG WINAPI textblock_framework_release(IInspectable *iface)
 static HRESULT WINAPI textblock_framework_iids(IInspectable *iface, ULONG *count, IID **iids)
 { return textblock_iids((textblock1 *)((struct textblock_framework_part *)iface)->owner, count, iids); }
 static HRESULT WINAPI textblock_framework_name(IInspectable *iface, HSTRING *name)
-{ (void)iface; if (!name) return E_POINTER; return WindowsCreateString(textblock_class, (UINT32)lstrlenW(textblock_class), name); }
+{ struct textblock *self = ((struct textblock_framework_part *)iface)->owner; if (!name) return E_POINTER; return WindowsCreateString(self->runtime_class_name, (UINT32)lstrlenW(self->runtime_class_name), name); }
 static HRESULT WINAPI textblock_framework_trust(IInspectable *iface, TrustLevel *level)
 { (void)iface; return inspectable_trust(level); }
 static HRESULT WINAPI textblock_framework_stub(IInspectable *iface)
@@ -2414,10 +3395,159 @@ static const struct textblock_framework_vtbl textblock_framework_table = {
 	},
 };
 
+static struct textblock *autosuggest_owner(IInspectable *iface)
+{ return ((struct autosuggestbox_part *)iface)->owner; }
+static HRESULT WINAPI autosuggest_query(IInspectable *iface, REFIID iid, void **out)
+{ return textblock_query((textblock1 *)autosuggest_owner(iface), iid, out); }
+static ULONG WINAPI autosuggest_addref(IInspectable *iface)
+{ return textblock_addref((textblock1 *)autosuggest_owner(iface)); }
+static ULONG WINAPI autosuggest_release(IInspectable *iface)
+{ return textblock_release((textblock1 *)autosuggest_owner(iface)); }
+static HRESULT WINAPI autosuggest_iids(IInspectable *iface, ULONG *count, IID **iids)
+{ return textblock_iids((textblock1 *)autosuggest_owner(iface), count, iids); }
+static HRESULT WINAPI autosuggest_name(IInspectable *iface, HSTRING *name)
+{ (void)iface; if (!name) return E_POINTER; return WindowsCreateString(autosuggestbox_class, ARRAYSIZE(autosuggestbox_class)-1, name); }
+static HRESULT WINAPI autosuggest_trust(IInspectable *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+#define AUTOSUGGEST_OWNER(iface) autosuggest_owner((IInspectable *)(iface))
+static HRESULT WINAPI autosuggest_get_height(IInspectable *iface, double *value)
+{ if (!value) return E_POINTER; *value = AUTOSUGGEST_OWNER(iface)->autosuggest_max_suggestion_height; return S_OK; }
+static HRESULT WINAPI autosuggest_put_height(IInspectable *iface, double value)
+{ AUTOSUGGEST_OWNER(iface)->autosuggest_max_suggestion_height = value; return S_OK; }
+static HRESULT WINAPI autosuggest_get_bool_open(IInspectable *iface, boolean *value)
+{ if (!value) return E_POINTER; *value = AUTOSUGGEST_OWNER(iface)->autosuggest_is_list_open; return S_OK; }
+static HRESULT WINAPI autosuggest_put_bool_open(IInspectable *iface, boolean value)
+{ AUTOSUGGEST_OWNER(iface)->autosuggest_is_list_open = value != FALSE; return S_OK; }
+static HRESULT WINAPI autosuggest_get_member_path(IInspectable *iface, HSTRING *value)
+{ HSTRING current = AUTOSUGGEST_OWNER(iface)->autosuggest_text_member_path; if (!value) return E_POINTER; *value = NULL; return current ? WindowsDuplicateString(current, value) : S_OK; }
+static HRESULT WINAPI autosuggest_put_member_path(IInspectable *iface, HSTRING value)
+{ struct textblock *self = AUTOSUGGEST_OWNER(iface); HSTRING copy = NULL; if (value && FAILED(WindowsDuplicateString(value, &copy))) return E_OUTOFMEMORY; if (self->autosuggest_text_member_path) WindowsDeleteString(self->autosuggest_text_member_path); self->autosuggest_text_member_path = copy; return S_OK; }
+static HRESULT WINAPI autosuggest_get_text(IInspectable *iface, HSTRING *value)
+{ struct textblock *self = AUTOSUGGEST_OWNER(iface); if (!value) return E_POINTER; *value = NULL; return self->text ? WindowsDuplicateString(self->text, value) : S_OK; }
+static HRESULT WINAPI autosuggest_put_text(IInspectable *iface, HSTRING value)
+{ struct textblock *self = AUTOSUGGEST_OWNER(iface); UINT32 length = 0; const WCHAR *text = WindowsGetStringRawBuffer(value, &length); store_name(&self->text, text, length); raven_render_changed(); return S_OK; }
+static HRESULT WINAPI autosuggest_get_bool_update(IInspectable *iface, boolean *value)
+{ if (!value) return E_POINTER; *value = AUTOSUGGEST_OWNER(iface)->autosuggest_update_text_on_select; return S_OK; }
+static HRESULT WINAPI autosuggest_put_bool_update(IInspectable *iface, boolean value)
+{ AUTOSUGGEST_OWNER(iface)->autosuggest_update_text_on_select = value != FALSE; return S_OK; }
+static HRESULT WINAPI autosuggest_get_placeholder(IInspectable *iface, HSTRING *value)
+{ HSTRING current = AUTOSUGGEST_OWNER(iface)->autosuggest_placeholder_text; if (!value) return E_POINTER; *value = NULL; return current ? WindowsDuplicateString(current, value) : S_OK; }
+static HRESULT WINAPI autosuggest_put_placeholder(IInspectable *iface, HSTRING value)
+{ struct textblock *self = AUTOSUGGEST_OWNER(iface); HSTRING copy = NULL; if (value && FAILED(WindowsDuplicateString(value, &copy))) return E_OUTOFMEMORY; if (self->autosuggest_placeholder_text) WindowsDeleteString(self->autosuggest_placeholder_text); self->autosuggest_placeholder_text = copy; return S_OK; }
+static HRESULT WINAPI autosuggest_get_object(IInspectable *iface, IInspectable **value)
+{ if (!value) return E_POINTER; *value = AUTOSUGGEST_OWNER(iface)->autosuggest_header; if (*value) IInspectable_AddRef(*value); return S_OK; }
+static HRESULT WINAPI autosuggest_put_object(IInspectable *iface, IInspectable *value)
+{ struct textblock *self = AUTOSUGGEST_OWNER(iface); if (value) IInspectable_AddRef(value); if (self->autosuggest_header) IInspectable_Release(self->autosuggest_header); self->autosuggest_header = value; return S_OK; }
+static HRESULT WINAPI autosuggest_get_bool_maximize(IInspectable *iface, boolean *value)
+{ if (!value) return E_POINTER; *value = AUTOSUGGEST_OWNER(iface)->autosuggest_auto_maximize; return S_OK; }
+static HRESULT WINAPI autosuggest_put_bool_maximize(IInspectable *iface, boolean value)
+{ AUTOSUGGEST_OWNER(iface)->autosuggest_auto_maximize = value != FALSE; return S_OK; }
+static HRESULT WINAPI autosuggest_get_style(IInspectable *iface, IInspectable **value)
+{ if (!value) return E_POINTER; *value = AUTOSUGGEST_OWNER(iface)->autosuggest_textbox_style; if (*value) IInspectable_AddRef(*value); return S_OK; }
+static HRESULT WINAPI autosuggest_put_style(IInspectable *iface, IInspectable *value)
+{ struct textblock *self = AUTOSUGGEST_OWNER(iface); if (value) IInspectable_AddRef(value); if (self->autosuggest_textbox_style) IInspectable_Release(self->autosuggest_textbox_style); self->autosuggest_textbox_style = value; return S_OK; }
+static HRESULT WINAPI autosuggest_add_suggestion_chosen(IInspectable *iface, IUnknown *handler, EventRegistrationToken *token)
+{ return raven_event_add(&AUTOSUGGEST_OWNER(iface)->autosuggest_suggestion_chosen, handler, token); }
+static HRESULT WINAPI autosuggest_remove_suggestion_chosen(IInspectable *iface, EventRegistrationToken token)
+{ return raven_event_remove(&AUTOSUGGEST_OWNER(iface)->autosuggest_suggestion_chosen, token); }
+static HRESULT WINAPI autosuggest_add_text_changed(IInspectable *iface, IUnknown *handler, EventRegistrationToken *token)
+{ return raven_event_add(&AUTOSUGGEST_OWNER(iface)->autosuggest_text_changed, handler, token); }
+static HRESULT WINAPI autosuggest_remove_text_changed(IInspectable *iface, EventRegistrationToken token)
+{ return raven_event_remove(&AUTOSUGGEST_OWNER(iface)->autosuggest_text_changed, token); }
+#undef AUTOSUGGEST_OWNER
+static const struct autosuggestbox_vtbl autosuggestbox_table = {
+	{ autosuggest_query, autosuggest_addref, autosuggest_release, autosuggest_iids, autosuggest_name, autosuggest_trust },
+	{ (void *)autosuggest_get_height, (void *)autosuggest_put_height,
+	  (void *)autosuggest_get_bool_open, (void *)autosuggest_put_bool_open,
+	  (void *)autosuggest_get_member_path, (void *)autosuggest_put_member_path,
+	  (void *)autosuggest_get_text, (void *)autosuggest_put_text,
+	  (void *)autosuggest_get_bool_update, (void *)autosuggest_put_bool_update,
+	  (void *)autosuggest_get_placeholder, (void *)autosuggest_put_placeholder,
+	  (void *)autosuggest_get_object, (void *)autosuggest_put_object,
+	  (void *)autosuggest_get_bool_maximize, (void *)autosuggest_put_bool_maximize,
+	  (void *)autosuggest_get_style, (void *)autosuggest_put_style,
+	  (void *)autosuggest_add_suggestion_chosen, (void *)autosuggest_remove_suggestion_chosen,
+	  (void *)autosuggest_add_text_changed, (void *)autosuggest_remove_text_changed }
+};
+static struct textblock *autosuggest_control_owner(IInspectable *iface)
+{ return ((struct autosuggest_control_part *)iface)->owner; }
+static HRESULT WINAPI autosuggest_control_query(IInspectable *iface, REFIID iid, void **out)
+{ return textblock_query((textblock1 *)autosuggest_control_owner(iface), iid, out); }
+static ULONG WINAPI autosuggest_control_addref(IInspectable *iface)
+{ return textblock_addref((textblock1 *)autosuggest_control_owner(iface)); }
+static ULONG WINAPI autosuggest_control_release(IInspectable *iface)
+{ return textblock_release((textblock1 *)autosuggest_control_owner(iface)); }
+static HRESULT WINAPI autosuggest_control_iids(IInspectable *iface, ULONG *count, IID **iids)
+{ return textblock_iids((textblock1 *)autosuggest_control_owner(iface), count, iids); }
+static HRESULT WINAPI autosuggest_control_name(IInspectable *iface, HSTRING *name)
+{ (void)iface; if (!name) return E_POINTER; return WindowsCreateString(autosuggestbox_class, ARRAYSIZE(autosuggestbox_class)-1, name); }
+static HRESULT WINAPI autosuggest_control_trust(IInspectable *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static const struct autosuggest_control_vtbl autosuggest_control_table = {
+	{ autosuggest_control_query, autosuggest_control_addref, autosuggest_control_release,
+	  autosuggest_control_iids, autosuggest_control_name, autosuggest_control_trust },
+	{
+		(void *)splitview_stub_0, (void *)splitview_stub_1, (void *)splitview_stub_2, (void *)splitview_stub_3,
+		(void *)splitview_stub_4, (void *)splitview_stub_5, (void *)splitview_stub_6, (void *)splitview_stub_7,
+		(void *)splitview_stub_8, (void *)splitview_stub_9, (void *)splitview_stub_10, (void *)splitview_stub_11,
+		(void *)splitview_stub_12, (void *)splitview_stub_13, (void *)splitview_stub_14, (void *)splitview_stub_15,
+		(void *)splitview_stub_16, (void *)splitview_stub_17, (void *)splitview_stub_18, (void *)splitview_stub_19,
+		(void *)splitview_stub_20, (void *)splitview_stub_0, (void *)splitview_stub_1, (void *)splitview_stub_2,
+		(void *)splitview_stub_3, (void *)splitview_stub_4, (void *)splitview_stub_5, (void *)splitview_stub_6,
+		(void *)splitview_stub_7, (void *)splitview_stub_8, (void *)splitview_stub_9, (void *)splitview_stub_10,
+		(void *)splitview_stub_11, (void *)splitview_stub_12, (void *)splitview_stub_13, (void *)splitview_stub_14,
+		(void *)splitview_stub_15, (void *)splitview_stub_16, (void *)splitview_stub_17, (void *)splitview_stub_18,
+		(void *)splitview_stub_19
+	}
+};
+static struct textblock *ui_element7_owner(IInspectable *iface)
+{ return ((struct ui_element7_part *)iface)->owner; }
+static HRESULT WINAPI ui_element7_query(IInspectable *iface, REFIID iid, void **out)
+{ return textblock_query((textblock1 *)ui_element7_owner(iface), iid, out); }
+static ULONG WINAPI ui_element7_addref(IInspectable *iface)
+{ return textblock_addref((textblock1 *)ui_element7_owner(iface)); }
+static ULONG WINAPI ui_element7_release(IInspectable *iface)
+{ return textblock_release((textblock1 *)ui_element7_owner(iface)); }
+static HRESULT WINAPI ui_element7_iids(IInspectable *iface, ULONG *count, IID **iids)
+{ return textblock_iids((textblock1 *)ui_element7_owner(iface), count, iids); }
+static HRESULT WINAPI ui_element7_name(IInspectable *iface, HSTRING *name)
+{ (void)iface; if (!name) return E_POINTER; return WindowsCreateString(L"Windows.UI.Xaml.UIElement", ARRAYSIZE(L"Windows.UI.Xaml.UIElement")-1, name); }
+static HRESULT WINAPI ui_element7_trust(IInspectable *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI ui_element7_get_keyboard_accelerators(IInspectable *iface, IInspectable **value)
+{ if (!value) return E_POINTER; *value = NULL; return S_OK; }
+static HRESULT WINAPI ui_element7_add_character_received(IInspectable *iface, IUnknown *handler, EventRegistrationToken *token)
+{ return raven_event_add(&ui_element7_owner(iface)->ui_character_received, handler, token); }
+static HRESULT WINAPI ui_element7_remove_character_received(IInspectable *iface, EventRegistrationToken token)
+{ return raven_event_remove(&ui_element7_owner(iface)->ui_character_received, token); }
+static HRESULT WINAPI ui_element7_add_process_accelerators(IInspectable *iface, IUnknown *handler, EventRegistrationToken *token)
+{ return raven_event_add(&ui_element7_owner(iface)->ui_process_keyboard_accelerators, handler, token); }
+static HRESULT WINAPI ui_element7_remove_process_accelerators(IInspectable *iface, EventRegistrationToken token)
+{ return raven_event_remove(&ui_element7_owner(iface)->ui_process_keyboard_accelerators, token); }
+static HRESULT WINAPI ui_element7_add_preview_key_down(IInspectable *iface, IUnknown *handler, EventRegistrationToken *token)
+{ return raven_event_add(&ui_element7_owner(iface)->ui_preview_key_down, handler, token); }
+static HRESULT WINAPI ui_element7_remove_preview_key_down(IInspectable *iface, EventRegistrationToken token)
+{ return raven_event_remove(&ui_element7_owner(iface)->ui_preview_key_down, token); }
+static HRESULT WINAPI ui_element7_add_preview_key_up(IInspectable *iface, IUnknown *handler, EventRegistrationToken *token)
+{ return raven_event_add(&ui_element7_owner(iface)->ui_preview_key_up, handler, token); }
+static HRESULT WINAPI ui_element7_remove_preview_key_up(IInspectable *iface, EventRegistrationToken token)
+{ return raven_event_remove(&ui_element7_owner(iface)->ui_preview_key_up, token); }
+static HRESULT WINAPI ui_element7_try_invoke_accelerator(IInspectable *iface, IInspectable *args, boolean *handled)
+{ (void)iface; (void)args; if (!handled) return E_POINTER; *handled = FALSE; return S_OK; }
+static const struct ui_element7_vtbl ui_element7_table = {
+	{ ui_element7_query, ui_element7_addref, ui_element7_release, ui_element7_iids, ui_element7_name, ui_element7_trust },
+	{ (void *)ui_element7_get_keyboard_accelerators,
+	  (void *)ui_element7_add_character_received, (void *)ui_element7_remove_character_received,
+	  (void *)ui_element7_add_process_accelerators, (void *)ui_element7_remove_process_accelerators,
+	  (void *)ui_element7_add_preview_key_down, (void *)ui_element7_remove_preview_key_down,
+	  (void *)ui_element7_add_preview_key_up, (void *)ui_element7_remove_preview_key_up,
+	  (void *)ui_element7_try_invoke_accelerator }
+};
+
 static HRESULT WINAPI textblock_name(textblock1 *iface, HSTRING *name)
 {
 	struct textblock *self = (struct textblock *)iface;
-	const WCHAR *class_name = self->combobox ? combobox_class : self->hyperlink ? L"Windows.UI.Xaml.Documents.Hyperlink" : textblock_class;
+	const WCHAR *class_name = self->combobox ? combobox_class : self->hyperlink ? L"Windows.UI.Xaml.Documents.Hyperlink" : self->runtime_class_name;
 	if (!name)
 		return E_POINTER;
 	return WindowsCreateString(class_name, (UINT32)lstrlenW(class_name), name);
@@ -2628,7 +3758,7 @@ static const __x_ABI_CWindows_CUI_CXaml_CControls_CITextBlockVtbl textblock_tabl
 	.Focus = text_focus,
 };
 
-static struct textblock *create_textblock(void)
+static struct textblock *create_textblock_named(const WCHAR *runtime_class_name)
 {
 	struct textblock *textblock = ALLOC(sizeof *textblock);
 	if (!textblock)
@@ -2636,8 +3766,23 @@ static struct textblock *create_textblock(void)
 	textblock->lpVtbl = &textblock_table;
 	textblock->framework.lpVtbl = &textblock_framework_table;
 	textblock->framework.owner = textblock;
+	textblock->runtime_class_name = runtime_class_name;
+	textblock->autosuggestbox.lpVtbl = &autosuggestbox_table;
+	textblock->autosuggestbox.owner = textblock;
+	textblock->autosuggest_control.lpVtbl = &autosuggest_control_table;
+	textblock->autosuggest_control.owner = textblock;
+	textblock->ui_element7.lpVtbl = &ui_element7_table;
+	textblock->ui_element7.owner = textblock;
+	InitializeCriticalSection(&textblock->ui_character_received.lock);
+	InitializeCriticalSection(&textblock->ui_process_keyboard_accelerators.lock);
+	InitializeCriticalSection(&textblock->ui_preview_key_down.lock);
+	InitializeCriticalSection(&textblock->ui_preview_key_up.lock);
+	if (runtime_class_name == autosuggestbox_class) {
+		InitializeCriticalSection(&textblock->autosuggest_suggestion_chosen.lock);
+		InitializeCriticalSection(&textblock->autosuggest_text_changed.lock);
+	}
 	element_ui_init(&textblock->ui, textblock, (element_query_function)textblock_query,
-		(element_reference_function)textblock_addref, (element_reference_function)textblock_release, textblock_class);
+		(element_reference_function)textblock_addref, (element_reference_function)textblock_release, runtime_class_name);
 	textblock->refs = 1;
 	textblock->selector.lpVtbl = &selector_table;
 	textblock->selector.owner = textblock;
@@ -2658,6 +3803,11 @@ static struct textblock *create_textblock(void)
 	textblock->foreground_alpha = 255;
 	InterlockedIncrement(&raven_xaml_objects);
 	return textblock;
+}
+
+static struct textblock *create_textblock(void)
+{
+	return create_textblock_named(textblock_class);
 }
 
 /* Button */
@@ -4620,6 +5770,21 @@ HRESULT __declspec(dllexport) raven_xaml_elements_named_collection(IInspectable 
 	if (!object || !name || !out)
 		return E_POINTER;
 	*out = NULL;
+	if (same_text(name, length, L"Items")) {
+		HSTRING runtime_name = NULL;
+		if (SUCCEEDED(IInspectable_GetRuntimeClassName(object, &runtime_name)) && runtime_name) {
+			UINT32 name_length = 0;
+			const WCHAR *runtime_text = WindowsGetStringRawBuffer(runtime_name, &name_length);
+			const BOOL menu_flyout = same_text(runtime_text, name_length, menu_flyout_class);
+			WindowsDeleteString(runtime_name);
+			if (menu_flyout) {
+				struct children_vector *items = create_children(&IID___FIVector_1_UIElement, vector_class_name, FALSE);
+				if (!items) return E_OUTOFMEMORY;
+				*out = (IInspectable *)items;
+				return S_OK;
+			}
+		}
+	}
 	if (same_text(name, length, L"VisualStateGroups")) {
 		grid1 *grid = NULL;
 		if (FAILED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIGrid, (void **)&grid)))
@@ -5558,7 +6723,8 @@ static HRESULT textblock_apply_setter(void *state, const WCHAR *name, UINT32 len
 		}
 		return S_OK;
 	}
-	if (same_text(name, length, L"Text")) {
+	if (same_text(name, length, L"Text") ||
+		(self->runtime_class_name == fonticon_class && same_text(name, length, L"Glyph"))) {
 		HSTRING string = NULL;
 		if (!value || !style_boxed_text(value, &string))
 			{ raven_trace_note("raven-xaml: E_INVALIDARG at xaml_elements.c:2923\n"); { RAVEN_XAML_INVALIDARG(); return E_INVALIDARG; } }
@@ -6408,7 +7574,7 @@ HRESULT raven_xaml_element_render_slot(IInspectable *object, UINT32 *row, UINT32
 
 /* Factories */
 
-enum element_kind { element_grid, element_textblock, element_button, element_run, element_hyperlink, element_combobox, element_row_definition, element_column_definition,
+enum element_kind { element_grid, element_splitview, element_textblock, element_fonticon, element_flyout, element_menu_flyout, element_menu_flyout_separator, element_items_repeater, element_menu_flyout_item, element_autosuggestbox, element_listview, element_gridview, element_button, element_run, element_hyperlink, element_combobox, element_row_definition, element_column_definition,
 	element_presenter, element_border, element_stackpanel, element_image, element_media_player, element_rectangle, element_ellipse };
 
 struct element_factory {
@@ -6467,7 +7633,17 @@ static HRESULT WINAPI element_factory_name(IActivationFactory *iface, HSTRING *n
 {
 	struct element_factory *self = (struct element_factory *)iface;
 	const WCHAR *text = self->kind == element_grid ? grid_class :
+		self->kind == element_splitview ? splitview_class :
 		self->kind == element_textblock ? textblock_class :
+		self->kind == element_fonticon ? fonticon_class :
+		self->kind == element_flyout ? flyout_class :
+		self->kind == element_menu_flyout ? menu_flyout_class :
+		self->kind == element_menu_flyout_separator ? menu_flyout_separator_class :
+		self->kind == element_items_repeater ? items_repeater_class :
+		self->kind == element_menu_flyout_item ? menu_flyout_item_class :
+		self->kind == element_autosuggestbox ? autosuggestbox_class :
+		self->kind == element_listview ? listview_class :
+		self->kind == element_gridview ? gridview_class :
 		self->kind == element_button ? button_class :
 		self->kind == element_run ? run_class :
 		self->kind == element_hyperlink ? hyperlink_class :
@@ -6516,6 +7692,10 @@ static HRESULT WINAPI element_factory_activate(IActivationFactory *iface, IInspe
 		if (!grid)
 			return E_OUTOFMEMORY;
 		*out = (IInspectable *)&grid->first;
+	} else if (self->kind == element_splitview) {
+		struct grid *splitview = create_grid_shape(grid_shape_splitview);
+		if (!splitview) return E_OUTOFMEMORY;
+		*out = (IInspectable *)&splitview->first;
 	} else if (self->kind == element_textblock) {
 		struct textblock *textblock = create_textblock();
 		if (!textblock)
@@ -6524,6 +7704,44 @@ static HRESULT WINAPI element_factory_activate(IActivationFactory *iface, IInspe
 		/* The constructor's initial style: the engine's authored default for the class. */
 		if (raven_style_default_attach(*out) != S_OK)
 			return E_OUTOFMEMORY;
+	} else if (self->kind == element_fonticon) {
+		struct textblock *fonticon = create_textblock_named(fonticon_class);
+		if (!fonticon) return E_OUTOFMEMORY;
+		*out = (IInspectable *)fonticon;
+		if (raven_style_default_attach(*out) != S_OK)
+			return E_OUTOFMEMORY;
+	} else if (self->kind == element_flyout) {
+		struct textblock *flyout = create_textblock_named(flyout_class);
+		if (!flyout) return E_OUTOFMEMORY;
+		*out = (IInspectable *)flyout;
+	} else if (self->kind == element_menu_flyout) {
+		struct textblock *flyout = create_textblock_named(menu_flyout_class);
+		if (!flyout) return E_OUTOFMEMORY;
+		*out = (IInspectable *)flyout;
+	} else if (self->kind == element_menu_flyout_separator) {
+		struct textblock *separator = create_textblock_named(menu_flyout_separator_class);
+		if (!separator) return E_OUTOFMEMORY;
+		*out = (IInspectable *)separator;
+	} else if (self->kind == element_items_repeater) {
+		struct grid *repeater = create_grid_shape(grid_shape_items_repeater);
+		if (!repeater) return E_OUTOFMEMORY;
+		*out = (IInspectable *)&repeater->first;
+	} else if (self->kind == element_menu_flyout_item) {
+		struct textblock *item = create_textblock_named(menu_flyout_item_class);
+		if (!item) return E_OUTOFMEMORY;
+		*out = (IInspectable *)item;
+	} else if (self->kind == element_autosuggestbox) {
+		struct textblock *box = create_textblock_named(autosuggestbox_class);
+		if (!box) return E_OUTOFMEMORY;
+		*out = (IInspectable *)box;
+	} else if (self->kind == element_listview) {
+		struct grid *list = create_grid_shape(grid_shape_listview);
+		if (!list) return E_OUTOFMEMORY;
+		*out = (IInspectable *)&list->first;
+	} else if (self->kind == element_gridview) {
+		struct grid *gridview = create_grid_shape(grid_shape_gridview);
+		if (!gridview) return E_OUTOFMEMORY;
+		*out = (IInspectable *)&gridview->first;
 	} else if (self->kind == element_button) {
 		struct button *button = create_button();
 		if (!button)
@@ -6580,7 +7798,17 @@ static const IActivationFactoryVtbl element_factory_table = {
 };
 
 static struct element_factory grid_factory = {&element_factory_table, 1, element_grid};
+static struct element_factory splitview_factory = {&element_factory_table, 1, element_splitview};
 static struct element_factory textblock_factory = {&element_factory_table, 1, element_textblock};
+static struct element_factory fonticon_factory = {&element_factory_table, 1, element_fonticon};
+static struct element_factory flyout_factory = {&element_factory_table, 1, element_flyout};
+static struct element_factory menu_flyout_factory = {&element_factory_table, 1, element_menu_flyout};
+static struct element_factory menu_flyout_separator_factory = {&element_factory_table, 1, element_menu_flyout_separator};
+static struct element_factory items_repeater_factory = {&element_factory_table, 1, element_items_repeater};
+static struct element_factory menu_flyout_item_factory = {&element_factory_table, 1, element_menu_flyout_item};
+static struct element_factory autosuggestbox_factory = {&element_factory_table, 1, element_autosuggestbox};
+static struct element_factory listview_factory = {&element_factory_table, 1, element_listview};
+static struct element_factory gridview_factory = {&element_factory_table, 1, element_gridview};
 static struct element_factory button_factory = {&element_factory_table, 1, element_button};
 static struct element_factory run_factory = {&element_factory_table, 1, element_run};
 static struct element_factory hyperlink_factory = {&element_factory_table, 1, element_hyperlink};
@@ -6768,6 +7996,259 @@ static const struct ui_statics_table ui_statics_vtbl = {
 static IActivationFactory ui_activation = {(IActivationFactoryVtbl *)&ui_activation_table};
 static IInspectable ui_statics = {(IInspectableVtbl *)&ui_statics_vtbl};
 
+/* ThemeShadow appears in the dashboard's compiled item templates. It is not rendered by the software surface,
+ * but its real default interface and composable factory keep the XAML activation/type projection intact. */
+static const IID iid_theme_shadow = {0x3eccad09, 0x7985, 0x5f39, {0x8b,0x62,0x6c,0x10,0x69,0x6d,0xca,0x6f}};
+static const IID iid_shadow = {0x6813a583, 0xf3b4, 0x5fcf, {0x86,0x94,0x2c,0xd0,0xae,0xfc,0x2f,0xad}};
+static const IID iid_dependency_object = {0x5c526665, 0xf60e, 0x4912, {0xaf,0x59,0x5f,0xe0,0x68,0x0f,0x08,0x9d}};
+static const IID iid_theme_shadow_factory = {0x2e71465d, 0x0f67, 0x590e, {0x83,0x1b,0x7e,0x5e,0x2a,0x32,0xb7,0x78}};
+static const WCHAR theme_shadow_class[] = L"Windows.UI.Xaml.Media.ThemeShadow";
+struct theme_shadow {
+	IInspectable iface;
+	LONG refs;
+	struct children_vector *receivers;
+	struct raven_weak_source weak;
+	struct raven_tracker_part tracker;
+	struct { const void *lpVtbl; struct theme_shadow *owner; } dependency;
+};
+struct theme_shadow_vtbl { IInspectableVtbl inspectable; HRESULT (WINAPI *get_Receivers)(IInspectable *, IInspectable **); };
+struct theme_shadow_dependency_vtbl {
+	IInspectableVtbl inspectable;
+	HRESULT (WINAPI *GetValue)(IInspectable *, IInspectable *, IInspectable **);
+	HRESULT (WINAPI *SetValue)(IInspectable *, IInspectable *, IInspectable *);
+	HRESULT (WINAPI *ClearValue)(IInspectable *, IInspectable *);
+	HRESULT (WINAPI *ReadLocalValue)(IInspectable *, IInspectable *, IInspectable **);
+	HRESULT (WINAPI *GetAnimationBaseValue)(IInspectable *, IInspectable *, IInspectable **);
+	HRESULT (WINAPI *get_Dispatcher)(IInspectable *, __x_ABI_CWindows_CUI_CCore_CICoreDispatcher **);
+};
+struct theme_shadow_factory_part { const void *lpVtbl; };
+struct theme_shadow_factory_vtbl { IInspectableVtbl inspectable; HRESULT (WINAPI *CreateInstance)(IInspectable *, IInspectable *, IInspectable **, IInspectable **); };
+struct theme_shadow_factory { IActivationFactory activation; struct theme_shadow_factory_part composable; };
+static const struct theme_shadow_vtbl theme_shadow_table;
+static const struct theme_shadow_factory factory_theme_shadow;
+
+static HRESULT WINAPI theme_shadow_query(IInspectable *iface, REFIID iid, void **out);
+static HRESULT WINAPI theme_shadow_query_owner(void *owner, REFIID iid, void **out)
+{ return theme_shadow_query((IInspectable *)owner, iid, out); }
+
+static HRESULT WINAPI theme_shadow_query(IInspectable *iface, REFIID iid, void **out)
+{
+	struct theme_shadow *self = (struct theme_shadow *)iface;
+	char message[128];
+	wsprintfA(message, "raven-xaml: ThemeShadow.QueryInterface %08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x ",
+		(unsigned long)iid->Data1, iid->Data2, iid->Data3, iid->Data4[0], iid->Data4[1], iid->Data4[2],
+		iid->Data4[3], iid->Data4[4], iid->Data4[5], iid->Data4[6], iid->Data4[7]);
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (equal_iid(iid, &IID_IUnknown) || equal_iid(iid, &IID_IInspectable) ||
+	    equal_iid(iid, &IID_IAgileObject) || equal_iid(iid, &iid_shadow) ||
+	    equal_iid(iid, &iid_theme_shadow)) {
+		lstrcatA(message, "S_OK\n"); raven_trace_note(message);
+		*out = iface;
+		InterlockedIncrement(&self->refs);
+		return S_OK;
+	}
+	if (equal_iid(iid, &iid_dependency_object)) {
+		lstrcatA(message, "S_OK IDependencyObject\n"); raven_trace_note(message);
+		*out = &self->dependency;
+		InterlockedIncrement(&self->refs);
+		return S_OK;
+	}
+	if (equal_iid(iid, &IID_IWeakReferenceSource)) {
+		lstrcatA(message, "S_OK IWeakReferenceSource\n"); raven_trace_note(message);
+		*out = &self->weak;
+		InterlockedIncrement(&self->refs);
+		return S_OK;
+	}
+	if (equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CHosting_CIReferenceTracker)) {
+		lstrcatA(message, "S_OK IReferenceTracker\n"); raven_trace_note(message);
+		*out = &self->tracker;
+		InterlockedIncrement(&self->refs);
+		return S_OK;
+	}
+	lstrcatA(message, "E_NOINTERFACE\n"); raven_trace_note(message);
+	return E_NOINTERFACE;
+}
+static ULONG WINAPI theme_shadow_addref(IInspectable *iface)
+{ return (ULONG)InterlockedIncrement(&((struct theme_shadow *)iface)->refs); }
+static ULONG WINAPI theme_shadow_release(IInspectable *iface)
+{
+	struct theme_shadow *self = (struct theme_shadow *)iface;
+	LONG refs = InterlockedDecrement(&self->refs);
+	if (!refs) {
+		raven_weak_source_disconnect(&self->weak);
+		if (self->receivers) vector_release(self->receivers);
+		FREE(self);
+		InterlockedDecrement(&raven_xaml_objects);
+	}
+	return (ULONG)refs;
+}
+static HRESULT WINAPI theme_shadow_iids(IInspectable *iface, ULONG *count, IID **iids)
+{
+	(void)iface;
+	if (!count || !iids) return E_POINTER;
+	*iids = CoTaskMemAlloc(3 * sizeof **iids);
+	if (!*iids) { *count = 0; return E_OUTOFMEMORY; }
+	(*iids)[0] = iid_theme_shadow;
+	(*iids)[1] = iid_shadow;
+	(*iids)[2] = iid_dependency_object;
+	*count = 3;
+	return S_OK;
+}
+static HRESULT WINAPI theme_shadow_name(IInspectable *iface, HSTRING *name)
+{ (void)iface; return name ? WindowsCreateString(theme_shadow_class, ARRAYSIZE(theme_shadow_class) - 1, name) : E_POINTER; }
+static HRESULT WINAPI theme_shadow_trust(IInspectable *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI theme_shadow_get_receivers(IInspectable *iface, IInspectable **out)
+{
+	(void)iface;
+	raven_trace_note("raven-xaml: ThemeShadow.get_Receivers\n");
+	if (!out) return E_POINTER;
+	if (!((struct theme_shadow *)iface)->receivers) { *out = NULL; return E_UNEXPECTED; }
+	vector_addref(((struct theme_shadow *)iface)->receivers);
+	*out = (IInspectable *)((struct theme_shadow *)iface)->receivers;
+	return S_OK;
+}
+
+static struct theme_shadow *theme_shadow_dependency_owner(IInspectable *iface)
+{ return ((typeof(((struct theme_shadow *)0)->dependency) *)iface)->owner; }
+static HRESULT WINAPI theme_shadow_dependency_query(IInspectable *iface, REFIID iid, void **out)
+{ return theme_shadow_query(&theme_shadow_dependency_owner(iface)->iface, iid, out); }
+static ULONG WINAPI theme_shadow_dependency_addref(IInspectable *iface)
+{ return (ULONG)InterlockedIncrement(&theme_shadow_dependency_owner(iface)->refs); }
+static ULONG WINAPI theme_shadow_dependency_release(IInspectable *iface)
+{ return theme_shadow_release(&theme_shadow_dependency_owner(iface)->iface); }
+static HRESULT WINAPI theme_shadow_dependency_iids(IInspectable *iface, ULONG *count, IID **iids)
+{ return theme_shadow_iids(&theme_shadow_dependency_owner(iface)->iface, count, iids); }
+static HRESULT WINAPI theme_shadow_dependency_name(IInspectable *iface, HSTRING *name)
+{ return theme_shadow_name(&theme_shadow_dependency_owner(iface)->iface, name); }
+static HRESULT WINAPI theme_shadow_dependency_trust(IInspectable *iface, TrustLevel *level)
+{ return theme_shadow_trust(&theme_shadow_dependency_owner(iface)->iface, level); }
+static HRESULT WINAPI theme_shadow_dependency_get_value(IInspectable *iface, IInspectable *property, IInspectable **out)
+{ (void)iface; (void)property; return raven_xaml_dependency_unset_value(out); }
+static HRESULT WINAPI theme_shadow_dependency_set_value(IInspectable *iface, IInspectable *property, IInspectable *value)
+{ (void)iface; (void)property; (void)value; return S_OK; }
+static HRESULT WINAPI theme_shadow_dependency_clear_value(IInspectable *iface, IInspectable *property)
+{ (void)iface; (void)property; return S_OK; }
+static HRESULT WINAPI theme_shadow_dependency_read_local(IInspectable *iface, IInspectable *property, IInspectable **out)
+{ (void)iface; (void)property; return raven_xaml_dependency_unset_value(out); }
+static HRESULT WINAPI theme_shadow_dependency_animation_base(IInspectable *iface, IInspectable *property, IInspectable **out)
+{ return theme_shadow_dependency_get_value(iface, property, out); }
+static HRESULT WINAPI theme_shadow_dependency_dispatcher(IInspectable *iface, __x_ABI_CWindows_CUI_CCore_CICoreDispatcher **out)
+{
+	__x_ABI_CWindows_CUI_CCore_CICoreWindow *core = NULL;
+	HRESULT hr;
+	(void)iface;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	hr = raven_current_window(&core);
+	if (SUCCEEDED(hr) && core) { hr = core->lpVtbl->get_Dispatcher(core, out); core->lpVtbl->Release(core); }
+	return hr;
+}
+static const struct theme_shadow_dependency_vtbl theme_shadow_dependency_table = {
+	{ (HRESULT (WINAPI *)(IInspectable *, REFIID, void **))theme_shadow_dependency_query,
+	  (ULONG (WINAPI *)(IInspectable *))theme_shadow_dependency_addref,
+	  (ULONG (WINAPI *)(IInspectable *))theme_shadow_dependency_release,
+	  theme_shadow_dependency_iids, theme_shadow_dependency_name, theme_shadow_dependency_trust },
+	theme_shadow_dependency_get_value, theme_shadow_dependency_set_value, theme_shadow_dependency_clear_value,
+	theme_shadow_dependency_read_local, theme_shadow_dependency_animation_base, theme_shadow_dependency_dispatcher
+};
+static const struct theme_shadow_vtbl theme_shadow_table = {
+	{ theme_shadow_query, theme_shadow_addref, theme_shadow_release, theme_shadow_iids, theme_shadow_name, theme_shadow_trust },
+	theme_shadow_get_receivers
+};
+static HRESULT theme_shadow_create(IInspectable **out)
+{
+	struct theme_shadow *self;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	self = ALLOC(sizeof *self);
+	if (!self) return E_OUTOFMEMORY;
+	self->receivers = create_children(&IID___FIVector_1_UIElement, theme_shadow_receivers_class, FALSE);
+	if (!self->receivers) { FREE(self); return E_OUTOFMEMORY; }
+	self->iface.lpVtbl = (const IInspectableVtbl *)&theme_shadow_table;
+	self->refs = 1;
+	self->dependency.lpVtbl = &theme_shadow_dependency_table;
+	self->dependency.owner = self;
+	raven_weak_source_init(&self->weak, self, &self->refs, theme_shadow_query_owner);
+	raven_tracker_part_init(&self->tracker, self, &self->refs, theme_shadow_query_owner);
+	InterlockedIncrement(&raven_xaml_objects);
+	*out = &self->iface;
+	return S_OK;
+}
+static HRESULT WINAPI theme_shadow_factory_query(IActivationFactory *iface, REFIID iid, void **out)
+{
+	char message[192];
+	(void)iface;
+	wsprintfA(message, "raven-xaml: ThemeShadow.FactoryQueryInterface %08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x ",
+		(unsigned long)iid->Data1, iid->Data2, iid->Data3, iid->Data4[0], iid->Data4[1], iid->Data4[2],
+		iid->Data4[3], iid->Data4[4], iid->Data4[5], iid->Data4[6], iid->Data4[7]);
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (equal_iid(iid, &IID_IUnknown) || equal_iid(iid, &IID_IInspectable) ||
+	    equal_iid(iid, &IID_IAgileObject) || equal_iid(iid, &IID_IActivationFactory))
+		*out = (void *)&factory_theme_shadow.activation;
+	else if (equal_iid(iid, &iid_theme_shadow_factory))
+		*out = (void *)&factory_theme_shadow.composable;
+	else { lstrcatA(message, "E_NOINTERFACE\n"); raven_trace_note(message); return E_NOINTERFACE; }
+	wsprintfA(message + lstrlenA(message), "S_OK out=%p vtbl=%p\n", *out, *(void **)*out);
+	raven_trace_note(message);
+	return S_OK;
+}
+static ULONG WINAPI theme_shadow_factory_addref(IActivationFactory *iface) { (void)iface; return 2; }
+static ULONG WINAPI theme_shadow_factory_release(IActivationFactory *iface) { (void)iface; return 1; }
+static HRESULT WINAPI theme_shadow_factory_iids(IActivationFactory *iface, ULONG *count, IID **iids)
+{
+	(void)iface;
+	raven_trace_note("raven-xaml: ThemeShadow.FactoryGetIids\n");
+	if (!count || !iids) return E_POINTER;
+	*iids = CoTaskMemAlloc(2 * sizeof **iids);
+	if (!*iids) { *count = 0; return E_OUTOFMEMORY; }
+	(*iids)[0] = IID_IActivationFactory;
+	(*iids)[1] = iid_theme_shadow_factory;
+	*count = 2;
+	return S_OK;
+}
+static HRESULT WINAPI theme_shadow_factory_name(IActivationFactory *iface, HSTRING *name)
+{ (void)iface; return name ? WindowsCreateString(theme_shadow_class, ARRAYSIZE(theme_shadow_class) - 1, name) : E_POINTER; }
+static HRESULT WINAPI theme_shadow_factory_trust(IActivationFactory *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI theme_shadow_factory_activate(IActivationFactory *iface, IInspectable **out)
+{
+	(void)iface;
+	raven_trace_note("raven-xaml: ThemeShadow.ActivateInstance\n");
+	return theme_shadow_create(out);
+}
+static HRESULT WINAPI theme_shadow_factory_create(IInspectable *iface, IInspectable *base, IInspectable **inner, IInspectable **out)
+{
+	HRESULT hr;
+	(void)iface;
+	raven_trace_note("raven-xaml: ThemeShadow.CreateInstance\n");
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (inner) *inner = NULL;
+	if (base) return E_NOINTERFACE;
+	hr = theme_shadow_create(out);
+	if (SUCCEEDED(hr) && inner) { IInspectable_AddRef(*out); *inner = *out; }
+	return hr;
+}
+static const IActivationFactoryVtbl theme_shadow_activation_table = {
+	theme_shadow_factory_query, theme_shadow_factory_addref, theme_shadow_factory_release,
+	theme_shadow_factory_iids, theme_shadow_factory_name, theme_shadow_factory_trust, theme_shadow_factory_activate
+};
+static const struct theme_shadow_factory_vtbl theme_shadow_composable_table = {
+	{ (HRESULT (WINAPI *)(IInspectable *, REFIID, void **))theme_shadow_factory_query,
+	  (ULONG (WINAPI *)(IInspectable *))theme_shadow_factory_addref,
+	  (ULONG (WINAPI *)(IInspectable *))theme_shadow_factory_release,
+	  (HRESULT (WINAPI *)(IInspectable *, ULONG *, IID **))theme_shadow_factory_iids,
+	  (HRESULT (WINAPI *)(IInspectable *, HSTRING *))theme_shadow_factory_name,
+	  (HRESULT (WINAPI *)(IInspectable *, TrustLevel *))theme_shadow_factory_trust },
+	theme_shadow_factory_create
+};
+static const struct theme_shadow_factory factory_theme_shadow = {
+	{ &theme_shadow_activation_table }, { (const void *)&theme_shadow_composable_table }
+};
+
 HRESULT raven_xaml_elements_factory(HSTRING name, IActivationFactory **out)
 {
 	UINT32 length = 0;
@@ -6777,6 +8258,11 @@ HRESULT raven_xaml_elements_factory(HSTRING name, IActivationFactory **out)
 		return E_POINTER;
 	*out = NULL;
 	text = WindowsGetStringRawBuffer(name, &length);
+	if (same_text(text, length, theme_shadow_class)) {
+		raven_trace_note("raven-xaml: ThemeShadow factory selected\n");
+		*out = (IActivationFactory *)&factory_theme_shadow.activation;
+		return S_OK;
+	}
 	if (same_text(text, length, media_source_class)) {
 		*out = (IActivationFactory *)&media_source_factory.activation;
 		return S_OK;
@@ -6784,8 +8270,28 @@ HRESULT raven_xaml_elements_factory(HSTRING name, IActivationFactory **out)
 	if (same_text(text, length, L"Windows.UI.Xaml.UIElement")) { *out = &ui_activation; return S_OK; }
 	if (same_text(text, length, grid_class))
 		factory = &grid_factory;
+	else if (same_text(text, length, splitview_class))
+		factory = &splitview_factory;
 	else if (same_text(text, length, textblock_class))
 		factory = &textblock_factory;
+	else if (same_text(text, length, fonticon_class))
+		factory = &fonticon_factory;
+	else if (same_text(text, length, flyout_class))
+		factory = &flyout_factory;
+	else if (same_text(text, length, menu_flyout_class))
+		factory = &menu_flyout_factory;
+	else if (same_text(text, length, menu_flyout_separator_class))
+		factory = &menu_flyout_separator_factory;
+	else if (same_text(text, length, items_repeater_class))
+		factory = &items_repeater_factory;
+	else if (same_text(text, length, menu_flyout_item_class))
+		factory = &menu_flyout_item_factory;
+	else if (same_text(text, length, autosuggestbox_class))
+		factory = &autosuggestbox_factory;
+	else if (same_text(text, length, listview_class))
+		factory = &listview_factory;
+	else if (same_text(text, length, gridview_class))
+		factory = &gridview_factory;
 	else if (same_text(text, length, button_class))
 		factory = &button_factory;
 	else if (same_text(text, length, run_class))

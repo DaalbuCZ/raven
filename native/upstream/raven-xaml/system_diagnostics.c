@@ -16,6 +16,8 @@
 #define WIN32_LEAN_AND_MEAN
 #include "xaml_internal.h"
 #include "windows_system_diagnostics.h"
+#include <robuffer.h>
+#include <wincrypt.h>
 
 typedef __x_ABI_CWindows_CSystem_CDiagnostics_CISystemDiagnosticInfoStatics static1;
 typedef __x_ABI_CWindows_CSystem_CDiagnostics_CISystemDiagnosticInfoStaticsVtbl static1Vtbl;
@@ -786,6 +788,385 @@ static struct factory factory_instance = {
 	1,
 };
 
+/* AsyncCausalityTracer is a diagnostics-only WinRT statics class used by the task machinery. The app's hot retry loop
+ * repeatedly activates it while initializing the dashboard; tracing is optional, so implement the documented statics
+ * as no-ops and let task scheduling continue without manufacturing any tracing events. */
+static const WCHAR causality_class_name[] = L"Windows.Foundation.Diagnostics.AsyncCausalityTracer";
+static const IID iid_causality_statics = {0x50850b26, 0x267e, 0x451b, {0xa8,0x90,0xab,0x6a,0x37,0x02,0x45,0xee}};
+struct causality_factory;
+struct causality_activation { const IActivationFactoryVtbl *lpVtbl; struct causality_factory *owner; };
+struct causality_statics { const IInspectableVtbl *lpVtbl; struct causality_factory *owner; };
+struct causality_factory {
+	struct causality_activation activation;
+	struct causality_statics statics;
+	LONG refs;
+};
+static struct causality_factory causality_instance;
+
+static HRESULT causality_query(struct causality_factory *self, REFIID iid, void **out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (equal_iid(iid, &IID_IUnknown) || equal_iid(iid, &IID_IInspectable) || equal_iid(iid, &IID_IActivationFactory))
+		*out = &self->activation;
+	else if (equal_iid(iid, &iid_causality_statics))
+		*out = &self->statics;
+	else return E_NOINTERFACE;
+	InterlockedIncrement(&self->refs);
+	return S_OK;
+}
+static HRESULT WINAPI causality_activation_query(IActivationFactory *iface, REFIID iid, void **out)
+{ return causality_query(((struct causality_activation *)iface)->owner, iid, out); }
+static ULONG WINAPI causality_activation_addref(IActivationFactory *iface)
+{ return (ULONG)InterlockedIncrement(&((struct causality_activation *)iface)->owner->refs); }
+static ULONG WINAPI causality_activation_release(IActivationFactory *iface)
+{ return (ULONG)InterlockedDecrement(&((struct causality_activation *)iface)->owner->refs); }
+static HRESULT WINAPI causality_activation_iids(IActivationFactory *iface, ULONG *count, IID **iids)
+{ (void)iface; return inspectable_iids(count, iids); }
+static HRESULT WINAPI causality_activation_name(IActivationFactory *iface, HSTRING *name)
+{ (void)iface; return runtime_class_name(name, causality_class_name); }
+static HRESULT WINAPI causality_activation_trust(IActivationFactory *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI causality_activate(IActivationFactory *iface, IInspectable **out)
+{ (void)iface; if (!out) return E_POINTER; *out = NULL; return E_NOTIMPL; }
+static HRESULT WINAPI causality_statics_query(IInspectable *iface, REFIID iid, void **out)
+{ return causality_query(((struct causality_statics *)iface)->owner, iid, out); }
+static ULONG WINAPI causality_statics_addref(IInspectable *iface)
+{ return (ULONG)InterlockedIncrement(&((struct causality_statics *)iface)->owner->refs); }
+static ULONG WINAPI causality_statics_release(IInspectable *iface)
+{ return (ULONG)InterlockedDecrement(&((struct causality_statics *)iface)->owner->refs); }
+static HRESULT WINAPI causality_statics_iids(IInspectable *iface, ULONG *count, IID **iids)
+{ (void)iface; return inspectable_iids(count, iids); }
+static HRESULT WINAPI causality_statics_name(IInspectable *iface, HSTRING *name)
+{ (void)iface; return runtime_class_name(name, causality_class_name); }
+static HRESULT WINAPI causality_statics_trust(IInspectable *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI causality_trace_operation_creation(IInspectable *iface, INT32 level, INT32 source,
+	uint64_t platform_id, uint64_t operation_id, HSTRING operation_name, uint64_t related_context)
+{ (void)iface; (void)level; (void)source; (void)platform_id; (void)operation_id; (void)operation_name; (void)related_context; return S_OK; }
+static HRESULT WINAPI causality_trace_operation_completion(IInspectable *iface, INT32 level, INT32 source,
+	uint64_t platform_id, uint64_t operation_id, INT32 status)
+{ (void)iface; (void)level; (void)source; (void)platform_id; (void)operation_id; (void)status; return S_OK; }
+static HRESULT WINAPI causality_trace_operation_relation(IInspectable *iface, INT32 level, INT32 source,
+	uint64_t platform_id, uint64_t operation_id, INT32 relation)
+{ (void)iface; (void)level; (void)source; (void)platform_id; (void)operation_id; (void)relation; return S_OK; }
+static HRESULT WINAPI causality_trace_sync_start(IInspectable *iface, INT32 level, INT32 source,
+	uint64_t platform_id, uint64_t operation_id, INT32 work)
+{ (void)iface; (void)level; (void)source; (void)platform_id; (void)operation_id; (void)work; return S_OK; }
+static HRESULT WINAPI causality_trace_sync_completion(IInspectable *iface, INT32 level, INT32 source, INT32 work)
+{ (void)iface; (void)level; (void)source; (void)work; return S_OK; }
+static HRESULT WINAPI causality_add_status_changed(IInspectable *iface, IUnknown *handler, EventRegistrationToken *token)
+{ (void)iface; (void)handler; if (!token) return E_POINTER; token->value = 0; return S_OK; }
+static HRESULT WINAPI causality_remove_status_changed(IInspectable *iface, EventRegistrationToken token)
+{ (void)iface; (void)token; return S_OK; }
+static const IInspectableVtbl causality_statics_table = {
+	causality_statics_query, causality_statics_addref, causality_statics_release,
+	causality_statics_iids, causality_statics_name, causality_statics_trust
+};
+static const IActivationFactoryVtbl causality_activation_table = {
+	causality_activation_query, causality_activation_addref, causality_activation_release,
+	causality_activation_iids, causality_activation_name, causality_activation_trust, causality_activate
+};
+static struct {
+	IInspectableVtbl inspectable;
+	void *methods[7];
+} causality_vtable = {
+	{causality_statics_query, causality_statics_addref, causality_statics_release,
+	 causality_statics_iids, causality_statics_name, causality_statics_trust},
+	{(void *)causality_trace_operation_creation, (void *)causality_trace_operation_completion,
+	 (void *)causality_trace_operation_relation, (void *)causality_trace_sync_start,
+	 (void *)causality_trace_sync_completion, (void *)causality_add_status_changed,
+	 (void *)causality_remove_status_changed}
+};
+static struct causality_factory causality_instance = {
+	{&causality_activation_table, &causality_instance},
+	{&causality_vtable.inspectable, &causality_instance},
+	1,
+};
+
+/* DataProtectionProvider uses the same per-prefix DPAPI key as Raven's crypt32 implementation. Its async operations
+ * complete synchronously at the ABI boundary, but still return the standard IAsyncOperation<IBuffer> contract. */
+typedef __x_ABI_CWindows_CStorage_CStreams_CIBuffer protected_buffer;
+typedef __FIAsyncOperation_1_Windows__CStorage__CStreams__CIBuffer buffer_operation;
+typedef __FIAsyncOperationCompletedHandler_1_Windows__CStorage__CStreams__CIBuffer buffer_completed_handler;
+static const WCHAR data_protection_name[] = L"Windows.Security.Cryptography.DataProtection.DataProtectionProvider";
+static const IID iid_data_protection_provider = {0x09639948, 0xed22, 0x4270, {0xbd,0x1c,0x6d,0x72,0xc0,0x0f,0x87,0x87}};
+static const IID iid_data_protection_factory = {0xadf33dac, 0x4932, 0x4cdf, {0xac,0x41,0x72,0x14,0x33,0x35,0x14,0xca}};
+static const IID iid_buffer_operation = {0x3bee8834, 0xb9a7, 0x5a80, {0xa7,0x46,0x5e,0xf0,0x97,0x22,0x78,0x78}};
+typedef BOOL (WINAPI *crypt_protect_fn)(DATA_BLOB *, LPCWSTR, DATA_BLOB *, PVOID, CRYPTPROTECT_PROMPTSTRUCT *, DWORD, DATA_BLOB *);
+typedef BOOL (WINAPI *crypt_unprotect_fn)(DATA_BLOB *, LPWSTR *, DATA_BLOB *, PVOID, CRYPTPROTECT_PROMPTSTRUCT *, DWORD, DATA_BLOB *);
+struct protected_provider { IInspectable iface; LONG refs; DWORD flags; };
+struct protection_factory;
+struct protection_factory_activation { const IActivationFactoryVtbl *lpVtbl; struct protection_factory *owner; };
+struct protection_factory_explicit { const IInspectableVtbl *lpVtbl; struct protection_factory *owner; };
+struct protection_factory { struct protection_factory_activation activation; struct protection_factory_explicit explicit_factory; LONG refs; };
+struct protected_operation { buffer_operation iface; LONG refs; protected_buffer *result; buffer_completed_handler *completed; };
+static struct protection_factory protection_factory_instance;
+
+static HRESULT protection_provider_create(DWORD flags, struct protected_provider **out)
+{
+	struct protected_provider *provider;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	provider = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *provider);
+	if (!provider) return E_OUTOFMEMORY;
+	provider->refs = 1;
+	provider->flags = flags;
+	InterlockedIncrement(&raven_xaml_objects);
+	*out = provider;
+	return S_OK;
+}
+static HRESULT WINAPI protected_provider_query(IInspectable *iface, REFIID iid, void **out)
+{
+	struct protected_provider *self = (struct protected_provider *)iface;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!equal_iid(iid, &IID_IUnknown) && !equal_iid(iid, &IID_IInspectable) &&
+		!equal_iid(iid, &iid_data_protection_provider)) return E_NOINTERFACE;
+	InterlockedIncrement(&self->refs); *out = iface; return S_OK;
+}
+static ULONG WINAPI protected_provider_addref(IInspectable *iface)
+{ return (ULONG)InterlockedIncrement(&((struct protected_provider *)iface)->refs); }
+static ULONG WINAPI protected_provider_release(IInspectable *iface)
+{
+	struct protected_provider *self = (struct protected_provider *)iface;
+	LONG refs = InterlockedDecrement(&self->refs);
+	if (!refs) { HeapFree(GetProcessHeap(), 0, self); InterlockedDecrement(&raven_xaml_objects); }
+	return (ULONG)refs;
+}
+static HRESULT WINAPI protected_provider_iids(IInspectable *iface, ULONG *count, IID **iids)
+{ (void)iface; return inspectable_iids(count, iids); }
+static HRESULT WINAPI protected_provider_name(IInspectable *iface, HSTRING *name)
+{ (void)iface; return runtime_class_name(name, data_protection_name); }
+static HRESULT WINAPI protected_provider_trust(IInspectable *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+
+static HRESULT data_protection_transform(struct protected_provider *provider, protected_buffer *input,
+	BOOL protect, protected_buffer **out)
+{
+	static const IID iid_byte_access = {0x905a0fef, 0xbc53, 0x11df, {0x8c,0x49,0x00,0x1e,0x4f,0xc6,0x86,0xda}};
+	static HMODULE crypt32;
+	static crypt_protect_fn protect_data;
+	static crypt_unprotect_fn unprotect_data;
+	__x_Windows_CStorage_CStreams_CIBufferByteAccess *input_access = NULL, *output_access = NULL;
+	protected_buffer *result = NULL;
+	BYTE *input_bytes = NULL, *output_bytes = NULL;
+	UINT32 input_length = 0;
+	DATA_BLOB source, transformed;
+	BOOL ok;
+	HRESULT hr;
+	if (!input || !out) return E_POINTER;
+	*out = NULL;
+	if (FAILED(hr = input->lpVtbl->get_Length(input, &input_length))) return hr;
+	if (FAILED(hr = IUnknown_QueryInterface((IUnknown *)input, &iid_byte_access, (void **)&input_access))) return hr;
+	hr = input_access->lpVtbl->Buffer(input_access, &input_bytes);
+	IUnknown_Release((IUnknown *)input_access);
+	if (FAILED(hr)) return hr;
+	if (!crypt32) {
+		crypt32 = LoadLibraryW(L"crypt32.dll");
+		if (crypt32) {
+			protect_data = (crypt_protect_fn)GetProcAddress(crypt32, "CryptProtectData");
+			unprotect_data = (crypt_unprotect_fn)GetProcAddress(crypt32, "CryptUnprotectData");
+		}
+	}
+	if (!crypt32 || (protect ? !protect_data : !unprotect_data)) return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+	source.cbData = input_length;
+	source.pbData = input_bytes;
+	transformed.cbData = 0;
+	transformed.pbData = NULL;
+	ok = protect ? protect_data(&source, L"Shapr3D local data", NULL, NULL, NULL, provider->flags, &transformed) :
+		unprotect_data(&source, NULL, NULL, NULL, NULL, provider->flags, &transformed);
+	if (!ok) return HRESULT_FROM_WIN32(GetLastError());
+	hr = raven_xaml_buffer_create(transformed.cbData, &result);
+	if (SUCCEEDED(hr)) hr = IUnknown_QueryInterface((IUnknown *)result, &iid_byte_access, (void **)&output_access);
+	if (SUCCEEDED(hr)) hr = output_access->lpVtbl->Buffer(output_access, &output_bytes);
+	if (SUCCEEDED(hr) && transformed.cbData) CopyMemory(output_bytes, transformed.pbData, transformed.cbData);
+	if (SUCCEEDED(hr)) hr = result->lpVtbl->put_Length(result, transformed.cbData);
+	if (output_access) IUnknown_Release((IUnknown *)output_access);
+	if (transformed.pbData) LocalFree(transformed.pbData);
+	if (FAILED(hr)) { if (result) IUnknown_Release((IUnknown *)result); return hr; }
+	*out = result;
+	return S_OK;
+}
+
+static HRESULT WINAPI protected_operation_query(buffer_operation *iface, REFIID iid, void **out)
+{
+	struct protected_operation *self = (struct protected_operation *)iface;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!equal_iid(iid, &IID_IUnknown) && !equal_iid(iid, &IID_IInspectable) && !equal_iid(iid, &iid_buffer_operation))
+		return E_NOINTERFACE;
+	InterlockedIncrement(&self->refs); *out = iface; return S_OK;
+}
+static ULONG WINAPI protected_operation_addref(buffer_operation *iface)
+{ return (ULONG)InterlockedIncrement(&((struct protected_operation *)iface)->refs); }
+static ULONG WINAPI protected_operation_release(buffer_operation *iface)
+{
+	struct protected_operation *self = (struct protected_operation *)iface;
+	LONG refs = InterlockedDecrement(&self->refs);
+	if (!refs) {
+		if (self->result) IUnknown_Release((IUnknown *)self->result);
+		if (self->completed) IUnknown_Release((IUnknown *)self->completed);
+		HeapFree(GetProcessHeap(), 0, self);
+		InterlockedDecrement(&raven_xaml_objects);
+	}
+	return (ULONG)refs;
+}
+static HRESULT WINAPI protected_operation_iids(buffer_operation *iface, ULONG *count, IID **iids)
+{ (void)iface; return inspectable_iids(count, iids); }
+static HRESULT WINAPI protected_operation_name(buffer_operation *iface, HSTRING *name)
+{ (void)iface; return WindowsCreateString(L"Windows.Foundation.IAsyncOperation`1<Windows.Storage.Streams.IBuffer>", 69, name); }
+static HRESULT WINAPI protected_operation_trust(buffer_operation *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI protected_operation_put_completed(buffer_operation *iface, buffer_completed_handler *handler)
+{
+	struct protected_operation *self = (struct protected_operation *)iface;
+	if (self->completed) IUnknown_Release((IUnknown *)self->completed);
+	self->completed = handler;
+	if (handler) {
+		IUnknown_AddRef((IUnknown *)handler);
+		return handler->lpVtbl->Invoke(handler, iface, 1 /* AsyncStatus_Completed */);
+	}
+	return S_OK;
+}
+static HRESULT WINAPI protected_operation_get_completed(buffer_operation *iface, buffer_completed_handler **handler)
+{
+	struct protected_operation *self = (struct protected_operation *)iface;
+	if (!handler) return E_POINTER;
+	*handler = self->completed;
+	if (*handler) IUnknown_AddRef((IUnknown *)*handler);
+	return S_OK;
+}
+static HRESULT WINAPI protected_operation_results(buffer_operation *iface, protected_buffer **result)
+{
+	struct protected_operation *self = (struct protected_operation *)iface;
+	if (!result) return E_POINTER;
+	*result = self->result;
+	if (*result) IUnknown_AddRef((IUnknown *)*result);
+	return S_OK;
+}
+static const __FIAsyncOperation_1_Windows__CStorage__CStreams__CIBufferVtbl protected_operation_table = {
+	protected_operation_query, protected_operation_addref, protected_operation_release,
+	protected_operation_iids, protected_operation_name, protected_operation_trust,
+	protected_operation_put_completed, protected_operation_get_completed, protected_operation_results
+};
+static HRESULT protected_operation_create(protected_buffer *result, buffer_operation **out)
+{
+	struct protected_operation *operation;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	operation = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *operation);
+	if (!operation) return E_OUTOFMEMORY;
+	operation->iface.lpVtbl = &protected_operation_table;
+	operation->refs = 1;
+	operation->result = result;
+	IUnknown_AddRef((IUnknown *)result);
+	InterlockedIncrement(&raven_xaml_objects);
+	*out = &operation->iface;
+	return S_OK;
+}
+static HRESULT WINAPI protected_provider_protect(IInspectable *iface, protected_buffer *input, buffer_operation **out)
+{
+	protected_buffer *result = NULL;
+	HRESULT hr = data_protection_transform((struct protected_provider *)iface, input, TRUE, &result);
+	if (FAILED(hr)) { if (out) *out = NULL; return hr; }
+	hr = protected_operation_create(result, out);
+	IUnknown_Release((IUnknown *)result);
+	return hr;
+}
+static HRESULT WINAPI protected_provider_unprotect(IInspectable *iface, protected_buffer *input, buffer_operation **out)
+{
+	protected_buffer *result = NULL;
+	HRESULT hr = data_protection_transform((struct protected_provider *)iface, input, FALSE, &result);
+	if (FAILED(hr)) { if (out) *out = NULL; return hr; }
+	hr = protected_operation_create(result, out);
+	IUnknown_Release((IUnknown *)result);
+	return hr;
+}
+static HRESULT WINAPI protected_provider_stream(IInspectable *iface, IInspectable *src, IInspectable *dst, IInspectable **out)
+{ (void)iface; (void)src; (void)dst; if (!out) return E_POINTER; *out = NULL; return E_NOTIMPL; }
+static const struct { IInspectableVtbl inspectable; void *methods[4]; } protected_provider_table = {
+	{protected_provider_query, protected_provider_addref, protected_provider_release,
+	 protected_provider_iids, protected_provider_name, protected_provider_trust},
+	{(void *)protected_provider_protect, (void *)protected_provider_unprotect,
+	 (void *)protected_provider_stream, (void *)protected_provider_stream}
+};
+
+static HRESULT protection_factory_query(struct protection_factory *self, REFIID iid, void **out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (equal_iid(iid, &IID_IUnknown) || equal_iid(iid, &IID_IInspectable) || equal_iid(iid, &IID_IActivationFactory))
+		*out = &self->activation;
+	else if (equal_iid(iid, &iid_data_protection_factory)) *out = &self->explicit_factory;
+	else return E_NOINTERFACE;
+	InterlockedIncrement(&self->refs); return S_OK;
+}
+static HRESULT WINAPI protection_activation_query(IActivationFactory *iface, REFIID iid, void **out)
+{ return protection_factory_query(((struct protection_factory_activation *)iface)->owner, iid, out); }
+static ULONG WINAPI protection_activation_addref(IActivationFactory *iface)
+{ return (ULONG)InterlockedIncrement(&((struct protection_factory_activation *)iface)->owner->refs); }
+static ULONG WINAPI protection_activation_release(IActivationFactory *iface)
+{ return (ULONG)InterlockedDecrement(&((struct protection_factory_activation *)iface)->owner->refs); }
+static HRESULT WINAPI protection_activation_iids(IActivationFactory *iface, ULONG *count, IID **iids)
+{ (void)iface; return inspectable_iids(count, iids); }
+static HRESULT WINAPI protection_activation_name(IActivationFactory *iface, HSTRING *name)
+{ (void)iface; return runtime_class_name(name, data_protection_name); }
+static HRESULT WINAPI protection_activation_trust(IActivationFactory *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI protection_activation_activate(IActivationFactory *iface, IInspectable **out)
+{
+	struct protected_provider *provider = NULL;
+	HRESULT hr; (void)iface;
+	hr = protection_provider_create(0, &provider);
+	if (FAILED(hr)) return hr;
+	provider->iface.lpVtbl = &protected_provider_table.inspectable;
+	*out = &provider->iface;
+	return S_OK;
+}
+static HRESULT WINAPI protection_explicit_query(IInspectable *iface, REFIID iid, void **out)
+{ return protection_factory_query(((struct protection_factory_explicit *)iface)->owner, iid, out); }
+static ULONG WINAPI protection_explicit_addref(IInspectable *iface)
+{ return (ULONG)InterlockedIncrement(&((struct protection_factory_explicit *)iface)->owner->refs); }
+static ULONG WINAPI protection_explicit_release(IInspectable *iface)
+{ return (ULONG)InterlockedDecrement(&((struct protection_factory_explicit *)iface)->owner->refs); }
+static HRESULT WINAPI protection_explicit_iids(IInspectable *iface, ULONG *count, IID **iids)
+{ (void)iface; return inspectable_iids(count, iids); }
+static HRESULT WINAPI protection_explicit_name(IInspectable *iface, HSTRING *name)
+{ (void)iface; return runtime_class_name(name, data_protection_name); }
+static HRESULT WINAPI protection_explicit_trust(IInspectable *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI protection_explicit_create(IInspectable *iface, HSTRING descriptor, IInspectable **out)
+{
+	const WCHAR *text; UINT32 length = 0; DWORD flags = 0;
+	struct protected_provider *provider = NULL; HRESULT hr;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	text = WindowsGetStringRawBuffer(descriptor, &length);
+	if (length >= 13 && FindStringOrdinal(FIND_FROMSTART, text, (int)length, L"LOCAL=machine", 13, TRUE) >= 0)
+		flags |= CRYPTPROTECT_LOCAL_MACHINE;
+	hr = protection_provider_create(flags, &provider);
+	if (FAILED(hr)) return hr;
+	provider->iface.lpVtbl = &protected_provider_table.inspectable;
+	*out = &provider->iface;
+	(void)iface;
+	return S_OK;
+}
+static const IActivationFactoryVtbl protection_activation_table = {
+	protection_activation_query, protection_activation_addref, protection_activation_release,
+	protection_activation_iids, protection_activation_name, protection_activation_trust, protection_activation_activate
+};
+static struct { IInspectableVtbl inspectable; void *methods[1]; } protection_explicit_vtable = {
+	{protection_explicit_query, protection_explicit_addref, protection_explicit_release,
+	 protection_explicit_iids, protection_explicit_name, protection_explicit_trust},
+	{(void *)protection_explicit_create}
+};
+static struct protection_factory protection_factory_instance = {
+	{&protection_activation_table, &protection_factory_instance},
+	{&protection_explicit_vtable.inspectable, &protection_factory_instance},
+	1,
+};
+
 HRESULT raven_xaml_system_diagnostics_factory(HSTRING name, IActivationFactory **out)
 {
 	UINT32 length = 0;
@@ -794,6 +1175,18 @@ HRESULT raven_xaml_system_diagnostics_factory(HSTRING name, IActivationFactory *
 		return E_POINTER;
 	*out = NULL;
 	text = WindowsGetStringRawBuffer(name, &length);
+	if (length == ARRAYSIZE(causality_class_name) - 1 &&
+		CompareStringOrdinal(text, (int)length, causality_class_name, -1, FALSE) == CSTR_EQUAL) {
+		InterlockedIncrement(&causality_instance.refs);
+		*out = (IActivationFactory *)&causality_instance.activation;
+		return S_OK;
+	}
+	if (length == ARRAYSIZE(data_protection_name) - 1 &&
+		CompareStringOrdinal(text, (int)length, data_protection_name, -1, FALSE) == CSTR_EQUAL) {
+		InterlockedIncrement(&protection_factory_instance.refs);
+		*out = (IActivationFactory *)&protection_factory_instance.activation;
+		return S_OK;
+	}
 	if (length != ARRAYSIZE(class_name) - 1 || CompareStringOrdinal(text, (int)length, class_name, -1, FALSE) != CSTR_EQUAL)
 		return CLASS_E_CLASSNOTAVAILABLE;
 	InterlockedIncrement(&factory_instance.refs);
