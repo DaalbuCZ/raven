@@ -290,6 +290,30 @@ public:
 					std::fprintf(stderr, " %s=%llx", name, (unsigned long long)load64(origin, offset));
 				std::fprintf(stderr, "\n");
 				if (std::getenv("RAVEN_TRACE_EXCEPTION_MEMORY")) {
+					// Check whether the reported guest RIP actually contains the instruction that the PE image
+					// maps there. This is useful when a native-fault context is captured across a managed dispatch.
+					try {
+						const uint64_t rip = context_rip(origin);
+						const uint64_t start = rip >= 8 ? rip - 8 : rip;
+						const auto bytes = context.process.read_memory(start, 24);
+						std::fprintf(stderr, "raven:   fault code %llx:", (unsigned long long)start);
+						for (const uint8_t byte : bytes)
+							std::fprintf(stderr, " %02x", byte);
+						std::fprintf(stderr, " (RIP +%llx)\n", (unsigned long long)(rip - start));
+					} catch (const std::exception &) {
+					}
+					try {
+						const uint64_t object = load64(origin, 0xe0); // r13, the context base used by this Shapr3D method.
+						std::fprintf(stderr, "raven:   fault context r13=%llx", (unsigned long long)object);
+						for (const size_t offset : {size_t(0), size_t(0x60), size_t(0x198), size_t(0x208), size_t(0x210), size_t(0x218), size_t(0x220)}) {
+							const auto bytes = context.process.read_memory(object + offset, sizeof(uint64_t));
+							uint64_t value = 0;
+							std::memcpy(&value, bytes.data(), sizeof value);
+							std::fprintf(stderr, " +%03zx=%llx", offset, (unsigned long long)value);
+						}
+						std::fprintf(stderr, "\n");
+					} catch (const std::exception &) {
+					}
 					// Optional native-fault aid: preserve the few object/table words around the faulting
 					// register values. This lets a guest DLL's corrupted lookup chain be distinguished
 					// from a null COM argument without logging broad process memory by default.
