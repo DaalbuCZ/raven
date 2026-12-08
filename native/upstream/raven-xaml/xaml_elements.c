@@ -7886,6 +7886,11 @@ struct element_factory {
  * lifetime stays independent). Defined after the element factories; the query forward-references it. */
 struct button_factory_create_part;
 static struct button_factory_create_part button_create_part;
+struct menu_flyout_item_factory_part;
+static struct menu_flyout_item_factory_part menu_flyout_item_create_part;
+
+/* Windows.UI.Xaml.Controls.IMenuFlyoutItemFactory, from the Windows Runtime metadata. */
+DEFINE_GUID(IID_menu_flyout_item_factory, 0xc5aa39e2, 0x44f3, 0x455e, 0x9c, 0x5b, 0x62, 0xbb, 0x6a, 0xfc, 0xe3, 0xad);
 
 static HRESULT WINAPI element_factory_query(IActivationFactory *iface, REFIID iid, void **out)
 {
@@ -7899,6 +7904,11 @@ static HRESULT WINAPI element_factory_query(IActivationFactory *iface, REFIID ii
 		if (self->kind == element_button && equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CControls_CIButtonFactory)) {
 			InterlockedIncrement(&self->refs);
 			*out = &button_create_part;
+			return S_OK;
+		}
+		if (self->kind == element_menu_flyout_item && equal_iid(iid, &IID_menu_flyout_item_factory)) {
+			InterlockedIncrement(&self->refs);
+			*out = &menu_flyout_item_create_part;
 			return S_OK;
 		}
 		if (self->kind == element_media_player && equal_iid(iid, &iid_media_player_element_factory)) {
@@ -8206,6 +8216,94 @@ static struct element_factory image_factory = {&element_factory_table, 1, elemen
 static struct element_factory media_player_factory = {&element_factory_table, 1, element_media_player};
 static struct element_factory rectangle_factory = {&element_factory_table, 1, element_rectangle};
 static struct element_factory ellipse_factory = {&element_factory_table, 1, element_ellipse};
+
+/* The generated projection asks the activation factory for IMenuFlyoutItemFactory and then invokes
+ * CreateInstance(baseInterface, innerInterface, instance). The dashboard leaves these menu entries inert, so
+ * the created object only needs the existing lightweight MenuFlyoutItem element surface. */
+typedef struct menu_flyout_item_factory_i menu_flyout_item_factory_i;
+typedef struct menu_flyout_item_factory_vtbl {
+	HRESULT (STDMETHODCALLTYPE *QueryInterface)(menu_flyout_item_factory_i *This, REFIID iid, void **out);
+	ULONG (STDMETHODCALLTYPE *AddRef)(menu_flyout_item_factory_i *This);
+	ULONG (STDMETHODCALLTYPE *Release)(menu_flyout_item_factory_i *This);
+	HRESULT (STDMETHODCALLTYPE *GetIids)(menu_flyout_item_factory_i *This, ULONG *count, IID **iids);
+	HRESULT (STDMETHODCALLTYPE *GetRuntimeClassName)(menu_flyout_item_factory_i *This, HSTRING *name);
+	HRESULT (STDMETHODCALLTYPE *GetTrustLevel)(menu_flyout_item_factory_i *This, TrustLevel *level);
+	HRESULT (STDMETHODCALLTYPE *CreateInstance)(menu_flyout_item_factory_i *This, uint64_t base_interface,
+		uint64_t inner_interface, uint64_t instance);
+} menu_flyout_item_factory_vtbl;
+struct menu_flyout_item_factory_i { const menu_flyout_item_factory_vtbl *lpVtbl; };
+struct menu_flyout_item_factory_part {
+	const menu_flyout_item_factory_vtbl *lpVtbl;
+	LONG refs;
+};
+
+static HRESULT WINAPI menu_flyout_item_create_query(menu_flyout_item_factory_i *This, REFIID iid, void **out)
+{
+	struct menu_flyout_item_factory_part *self = (struct menu_flyout_item_factory_part *)This;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!equal_iid(iid, &IID_menu_flyout_item_factory) && !equal_iid(iid, &IID_IUnknown) &&
+		!equal_iid(iid, &IID_IInspectable)) return E_NOINTERFACE;
+	InterlockedIncrement(&self->refs);
+	*out = This;
+	return S_OK;
+}
+
+static ULONG WINAPI menu_flyout_item_create_addref(menu_flyout_item_factory_i *This)
+{
+	return (ULONG)InterlockedIncrement(&((struct menu_flyout_item_factory_part *)This)->refs);
+}
+
+static ULONG WINAPI menu_flyout_item_create_release(menu_flyout_item_factory_i *This)
+{
+	return (ULONG)InterlockedDecrement(&((struct menu_flyout_item_factory_part *)This)->refs);
+}
+
+static HRESULT WINAPI menu_flyout_item_create_iids(menu_flyout_item_factory_i *This, ULONG *count, IID **iids)
+{
+	(void)This;
+	return inspectable_iids(count, iids);
+}
+
+static HRESULT WINAPI menu_flyout_item_create_name(menu_flyout_item_factory_i *This, HSTRING *name)
+{
+	(void)This;
+	if (!name) return E_POINTER;
+	return WindowsCreateString(menu_flyout_item_class, (UINT32)lstrlenW(menu_flyout_item_class), name);
+}
+
+static HRESULT WINAPI menu_flyout_item_create_trust(menu_flyout_item_factory_i *This, TrustLevel *level)
+{
+	(void)This;
+	return inspectable_trust(level);
+}
+
+static HRESULT WINAPI menu_flyout_item_create_instance(menu_flyout_item_factory_i *This, uint64_t base_interface,
+	uint64_t inner_interface, uint64_t instance)
+{
+	struct textblock *item;
+	(void)This;
+	if (!instance || (base_interface && !inner_interface)) return E_POINTER;
+	*(IInspectable **)(uintptr_t)instance = NULL;
+	if (inner_interface) *(IInspectable **)(uintptr_t)inner_interface = NULL;
+	if (base_interface) return E_NOINTERFACE;
+	item = create_textblock_named(menu_flyout_item_class);
+	if (!item) return E_OUTOFMEMORY;
+	*(IInspectable **)(uintptr_t)instance = (IInspectable *)item;
+	return S_OK;
+}
+
+static const menu_flyout_item_factory_vtbl menu_flyout_item_create_vtbl = {
+	.QueryInterface = menu_flyout_item_create_query,
+	.AddRef = menu_flyout_item_create_addref,
+	.Release = menu_flyout_item_create_release,
+	.GetIids = menu_flyout_item_create_iids,
+	.GetRuntimeClassName = menu_flyout_item_create_name,
+	.GetTrustLevel = menu_flyout_item_create_trust,
+	.CreateInstance = menu_flyout_item_create_instance,
+};
+
+static struct menu_flyout_item_factory_part menu_flyout_item_create_part = {&menu_flyout_item_create_vtbl, 1};
 
 /* UIElement statics expose stable RoutedEvent identities, in metadata slot order. */
 DEFINE_GUID(IID_ui_statics, 0x58d3573b, 0xf52c, 0x45be, 0x98, 0x8b, 0xa5, 0x86, 0x95, 0x64, 0x87, 0x3c);
