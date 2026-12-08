@@ -424,6 +424,9 @@ static int equal_iid(REFIID left, const IID *right)
 	{ (void)This; (void)a1; (void)a2; { raven_trace_not_implemented(__func__); return E_NOTIMPL; } }
 
 struct frame;
+/* Frame.Navigate composes each managed Page synchronously. Its factory captures this host while the
+ * Page's native base is being created, before the managed outer hides the inner IPage face. */
+static __declspec(thread) IInspectable *page_creation_host_frame;
 
 struct frame1_part { const __x_ABI_CWindows_CUI_CXaml_CControls_CIFrameVtbl *lpVtbl; struct frame *owner; };
 struct frame2_part { const __x_ABI_CWindows_CUI_CXaml_CControls_CIFrame2Vtbl *lpVtbl; struct frame *owner; };
@@ -531,7 +534,7 @@ struct frame {
 	 * same way (the CCW's interface walk needs the FrameworkElement family a bare page struct refuses). */
 	BOOL standalone_page;
 	int32_t navigation_cache_mode;
-	IInspectable *page_top_app_bar, *page_bottom_app_bar;
+	IInspectable *page_top_app_bar, *page_bottom_app_bar, *page_host_frame;
 	IInspectable *outer;
 	LONG refs;
 	HSTRING name;
@@ -849,7 +852,7 @@ static HRESULT WINAPI frame_peer_shim_method2(frame_peer_shim_part *iface)
 {
 	char note[80];
 	(void)iface;
-	wsprintfA(note, "raven-frame: peer shim method2\n");
+	wsprintfA(note, "raven-frame: peer shim method2 (E_NOTIMPL)\n");
 	OutputDebugStringA(note);
 	return E_NOTIMPL;
 }
@@ -869,7 +872,7 @@ DEFINE_GUID(IID_frame_framework, 0xa391d09b, 0x4a99, 0x4b7c, 0x9d, 0x8d, 0x6f, 0
  * garbage (the traced constructor reads the extent getters' out slots straight through). The putters take
  * a value register, not a pointer, so they never write through it. */
 static HRESULT WINAPI framework_get_null(IInspectable *self, void **out)
-{ (void)self; if (out) *out = NULL; return E_NOTIMPL; }
+{ (void)self; if (out) *out = NULL; raven_trace_note("raven-frame: FrameworkElement null getter (E_NOTIMPL)\n"); return E_NOTIMPL; }
 static HRESULT WINAPI framework_put_nop(IInspectable *self, void *value)
 { (void)self; (void)value; return E_NOTIMPL; }
 static HRESULT WINAPI framework_find_binding(IInspectable *self, void *dp, void *binding)
@@ -1067,6 +1070,7 @@ static HRESULT WINAPI framework_triggers(IInspectable *iface, IInspectable **out
 	/* The engine builds no Trigger collection yet; a null out with E_NOTIMPL keeps an unchecked caller
 	 * from reading garbage while a checking caller throws like it would against the unimplemented face. */
 	*out = NULL;
+	raven_trace_note("raven-frame: FrameworkElement get_Triggers (E_NOTIMPL)\n");
 	return E_NOTIMPL;
 }
 /* shortcut: registrations are retained; raise them when Frame participates in layout and loaded/unloaded transitions. */
@@ -1098,7 +1102,7 @@ FRAMEWORK_EVENT(unloaded, 1)
 FRAMEWORK_EVENT(size_changed, 2)
 FRAMEWORK_EVENT(layout_updated, 3)
 static HRESULT WINAPI framework_find_name(IInspectable *self, HSTRING name, IInspectable **out)
-{ (void)self; (void)name; if (!out) return E_POINTER; *out = NULL; return E_NOTIMPL; }
+{ (void)self; (void)name; if (!out) return E_POINTER; *out = NULL; raven_trace_note("raven-frame: FrameworkElement FindName (E_NOTIMPL)\n"); return E_NOTIMPL; }
 /* Slot order is the real Windows.UI.Xaml.IFrameworkElement order, reconstructed from the GuidAttribute-
  * carrying Windows.UI.Xaml.winmd (the file the generated headers were built from, SHA-256 c55875b0...):
  * slot 6 get_Triggers, 7/8 Resources get/put, 9/10 Tag get/put, 11/12 Language get/put, 13 ActualWidth,
@@ -1929,9 +1933,16 @@ static const contentdialog2_vtbl frame_contentdialog2_table = {
  * through exactly that face (frame_navigated_deliver). */
 static HRESULT WINAPI frame_page_get_frame(__x_ABI_CWindows_CUI_CXaml_CControls_CIPage *iface, uint64_t out)
 {
-	(void)iface;
 	if (!out) return E_POINTER;
-	*(IInspectable **)(uintptr_t)out = NULL;
+	struct frame *self = ((struct frame_page_part *)iface)->owner;
+	if (GetEnvironmentVariableA("RAVEN_TRACE_PAGE_FRAME", NULL, 0)) {
+		char note[128];
+		wsprintfA(note, "raven-page-frame: getter host-present=%u\n", self->page_host_frame != NULL);
+		raven_trace_note(note);
+	}
+	*(IInspectable **)(uintptr_t)out = self->page_host_frame;
+	if (self->page_host_frame)
+		IInspectable_AddRef(self->page_host_frame);
 	return S_OK;
 }
 static HRESULT WINAPI frame_page_get_cache_mode(__x_ABI_CWindows_CUI_CXaml_CControls_CIPage *iface, uint64_t out)
@@ -2661,6 +2672,7 @@ static ULONG frame_release(struct frame *self)
 		if (self->resources) IInspectable_Release(self->resources);
 		if (self->page_top_app_bar) IInspectable_Release(self->page_top_app_bar);
 		if (self->page_bottom_app_bar) IInspectable_Release(self->page_bottom_app_bar);
+		if (self->page_host_frame) IInspectable_Release(self->page_host_frame);
 		if (self->focus_visual_secondary_brush) IInspectable_Release(self->focus_visual_secondary_brush);
 		if (self->focus_visual_primary_brush) IInspectable_Release(self->focus_visual_primary_brush);
 		if (self->tag) IInspectable_Release(self->tag);
@@ -2808,9 +2820,62 @@ struct navigation_event_args {
 	HSTRING source_type;
 };
 static const WCHAR navigation_args_class[] = L"Windows.UI.Xaml.Navigation.NavigationEventArgs";
+static void navigation_args_trace(const char *operation)
+{
+	char enabled[8] = "";
+	if (GetEnvironmentVariableA("RAVEN_TRACE_NAV_ARGS", enabled, sizeof enabled)) {
+		char note[96];
+		wsprintfA(note, "raven-page-navargs: %s\n", operation);
+		raven_trace_note(note);
+	}
+}
+static void navigation_args_trace_object(const char *operation, IInspectable *value)
+{
+	char enabled[8] = "";
+	if (!GetEnvironmentVariableA("RAVEN_TRACE_NAV_ARGS", enabled, sizeof enabled))
+		return;
+	if (!value) {
+		char note[96];
+		wsprintfA(note, "raven-page-navargs: %s null\n", operation);
+		raven_trace_note(note);
+		return;
+	}
+	HSTRING name = NULL;
+	char class_name[128] = "<unknown>";
+	if (SUCCEEDED(IInspectable_GetRuntimeClassName(value, &name)) && name) {
+		UINT32 length = 0;
+		const WCHAR *text = WindowsGetStringRawBuffer(name, &length);
+		WideCharToMultiByte(CP_UTF8, 0, text, (int)(length < sizeof class_name - 1 ? length : sizeof class_name - 1),
+			class_name, sizeof class_name - 1, NULL, NULL);
+		class_name[length < sizeof class_name - 1 ? length : sizeof class_name - 1] = 0;
+		WindowsDeleteString(name);
+	}
+	char note[192];
+	wsprintfA(note, "raven-page-navargs: %s class=%s\n", operation, class_name);
+	raven_trace_note(note);
+	ULONG iid_count = 0;
+	IID *iids = NULL;
+	HRESULT iid_hr = IInspectable_GetIids(value, &iid_count, &iids);
+	wsprintfA(note, "raven-page-navargs: %s GetIids hr=0x%08lx count=%lu\n",
+		operation, (unsigned long)iid_hr, (unsigned long)iid_count);
+	raven_trace_note(note);
+	if (SUCCEEDED(iid_hr) && iids) {
+		for (ULONG i = 0; i < iid_count; ++i) {
+			wsprintfA(note, "raven-page-navargs: %s IID=%08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x\n",
+				operation, (unsigned long)iids[i].Data1, (unsigned)iids[i].Data2, (unsigned)iids[i].Data3,
+				(unsigned)iids[i].Data4[0], (unsigned)iids[i].Data4[1], (unsigned)iids[i].Data4[2],
+				(unsigned)iids[i].Data4[3], (unsigned)iids[i].Data4[4], (unsigned)iids[i].Data4[5],
+				(unsigned)iids[i].Data4[6], (unsigned)iids[i].Data4[7]);
+			raven_trace_note(note);
+		}
+	}
+	if (iids)
+		CoTaskMemFree(iids);
+}
 
 static HRESULT navigation_args_owner_query(struct navigation_event_args *self, REFIID iid, void **out)
 {
+	navigation_args_trace("QueryInterface");
 	if (!out)
 		return E_POINTER;
 	*out = NULL;
@@ -2845,10 +2910,20 @@ static ULONG WINAPI navigation_args_irelease(IInspectable *iface)
 	return (ULONG)refs;
 }
 static HRESULT WINAPI navigation_args_iids(IInspectable *iface, ULONG *count, IID **iids)
-{ (void)iface; return inspectable_iids(count, iids); }
+{
+	(void)iface;
+	navigation_args_trace("GetIids");
+	if (!count || !iids) return E_POINTER;
+	*iids = CoTaskMemAlloc(sizeof **iids);
+	if (!*iids) { *count = 0; return E_OUTOFMEMORY; }
+	(*iids)[0] = IID___x_ABI_CWindows_CUI_CXaml_CNavigation_CINavigationEventArgs;
+	*count = 1;
+	return S_OK;
+}
 static HRESULT WINAPI navigation_args_name(IInspectable *iface, HSTRING *name)
 {
 	(void)iface;
+	navigation_args_trace("GetRuntimeClassName");
 	if (!name) return E_POINTER;
 	return WindowsCreateString(navigation_args_class, (UINT32)lstrlenW(navigation_args_class), name);
 }
@@ -2864,6 +2939,7 @@ static struct navigation_event_args *navigation_args_of(navigation_args1 *iface)
 static HRESULT WINAPI navigation_args_content(navigation_args1 *iface, uint64_t out)
 {
 	struct navigation_event_args *self = navigation_args_of(iface);
+	navigation_args_trace("Content");
 	if (!out) return E_POINTER;
 	*(void **)(uintptr_t)out = self->content;
 	if (self->content)
@@ -2873,6 +2949,7 @@ static HRESULT WINAPI navigation_args_content(navigation_args1 *iface, uint64_t 
 static HRESULT WINAPI navigation_args_parameter(navigation_args1 *iface, uint64_t out)
 {
 	struct navigation_event_args *self = navigation_args_of(iface);
+	navigation_args_trace_object("Parameter", self->parameter);
 	if (!out) return E_POINTER;
 	*(void **)(uintptr_t)out = self->parameter;
 	if (self->parameter)
@@ -2882,6 +2959,7 @@ static HRESULT WINAPI navigation_args_parameter(navigation_args1 *iface, uint64_
 static HRESULT WINAPI navigation_args_source_type(navigation_args1 *iface, uint64_t out)
 {
 	struct navigation_event_args *self = navigation_args_of(iface);
+	navigation_args_trace("SourcePageType");
 	UINT32 length = 0;
 	const WCHAR *text;
 	if (!out) return E_POINTER;
@@ -2894,11 +2972,11 @@ static HRESULT WINAPI navigation_args_source_type(navigation_args1 *iface, uint6
 	return S_OK;
 }
 static HRESULT WINAPI navigation_args_mode(navigation_args1 *iface, uint64_t out)
-{ (void)iface; if (!out) return E_POINTER; *(int32_t *)(uintptr_t)out = 0; return S_OK; }
+{ (void)iface; navigation_args_trace("NavigationMode"); if (!out) return E_POINTER; *(int32_t *)(uintptr_t)out = 0; return S_OK; }
 static HRESULT WINAPI navigation_args_get_uri(navigation_args1 *iface, uint64_t out)
-{ (void)iface; if (!out) return E_POINTER; *(void **)(uintptr_t)out = NULL; return S_OK; }
+{ (void)iface; navigation_args_trace("Uri"); if (!out) return E_POINTER; *(void **)(uintptr_t)out = NULL; return S_OK; }
 static HRESULT WINAPI navigation_args_put_uri(navigation_args1 *iface, uint64_t value)
-{ (void)iface; (void)value; return S_OK; }
+{ (void)iface; (void)value; navigation_args_trace("put Uri"); return S_OK; }
 static const navigation_args1_vtbl navigation_args_table = {
 	(HRESULT (STDMETHODCALLTYPE *)(navigation_args1 *, REFIID, void **))navigation_args_iquery,
 	(ULONG (STDMETHODCALLTYPE *)(navigation_args1 *))navigation_args_iaddref,
@@ -2932,7 +3010,9 @@ static IInspectable *navigation_args_create(struct frame *self)
 		WindowsCreateString(text, length, &args->source_type);
 	}
 	InterlockedIncrement(&raven_xaml_objects);
-	return (IInspectable *)&args->inner;
+	/* NavigationEventArgs is passed as its default interface on the WinRT ABI. The first six slots match
+	 * IInspectable, but the page override and typed event handler also call the NavigationEventArgs slots. */
+	return (IInspectable *)&args->iface;
 }
 
 /* The page-lifecycle call the framework drives after the Navigated event: the page's OnNavigatedTo override through
@@ -3055,6 +3135,8 @@ static HRESULT frame_navigate(struct frame *self, uint64_t type_address, uint64_
 		if (text[i] == L',') { app_type = TRUE; break; }
 	}
 	HRESULT create_result = CLASS_E_CLASSNOTAVAILABLE;
+	IInspectable *previous_page_host_frame = page_creation_host_frame;
+	page_creation_host_frame = (IInspectable *)&self->first;
 	if (app_type)
 		create_result = raven_xaml_create_from_type(type, &page_object);
 	if (FAILED(create_result) || !page_object) {
@@ -3069,6 +3151,7 @@ static HRESULT frame_navigate(struct frame *self, uint64_t type_address, uint64_
 		page_object = NULL;
 		create_result = raven_xaml_create_from_type(type, &page_object);
 	}
+	page_creation_host_frame = previous_page_host_frame;
 	if (GetEnvironmentVariableA("RAVEN_TRACE_FRAME_CREATE", NULL, 0)) {
 		char note[128];
 		wsprintfA(note, "raven-xaml: frame Navigate activation hr=0x%08lx page=%p app_type=%u\n",
@@ -3686,9 +3769,8 @@ void raven_xaml_page_set_frame(IInspectable *object, IInspectable *frame)
 		return;
 	if (FAILED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIPage, (void **)&page)) || !page)
 		return;
-	/* A raven-built page carries the IPage face directly; an application page arrives as the managed CCW whose
-	 * IPage face is its own projection (the frame reference rides the CCW's Page base state instead), so only the
-	 * engine-owned face stores the reference — and only where it is stored is it retained. */
+	/* Raven-built pages own this value directly. A composed application Page captures its host Frame in
+	 * page_create while the native base is being constructed, because QI after composition returns the managed outer. */
 	if (page->lpVtbl == &page_table) {
 		if (frame)
 			IInspectable_AddRef(frame);
@@ -3696,9 +3778,16 @@ void raven_xaml_page_set_frame(IInspectable *object, IInspectable *frame)
 		if (self->frame)
 			IInspectable_Release(self->frame);
 		self->frame = frame;
+	} else if (page->lpVtbl == &frame_page_table) {
+		struct frame *self = ((struct frame_page_part *)page)->owner;
+		if (frame)
+			IInspectable_AddRef(frame);
+		if (self->page_host_frame)
+			IInspectable_Release(self->page_host_frame);
+		self->page_host_frame = frame;
 	} else {
 		char note[80];
-		wsprintfA(note, "raven-xaml: page set frame skipped (managed page face)\n");
+		wsprintfA(note, "raven-xaml: page host frame seeded during composition\n");
 		raven_trace_note(note);
 	}
 	page->lpVtbl->Release(page);
@@ -4692,6 +4781,14 @@ static HRESULT WINAPI page_create(page_factory *iface, uint64_t outer, uint64_t 
 		return E_OUTOFMEMORY;
 	frame->standalone_control = TRUE;
 	frame->standalone_page = TRUE;
+	frame->page_host_frame = page_creation_host_frame;
+	if (frame->page_host_frame)
+		IInspectable_AddRef(frame->page_host_frame);
+	if (GetEnvironmentVariableA("RAVEN_TRACE_PAGE_FRAME", NULL, 0)) {
+		char note[128];
+		wsprintfA(note, "raven-page-frame: factory host-present=%u\n", frame->page_host_frame != NULL);
+		raven_trace_note(note);
+	}
 	frame->outer = (IInspectable *)(uintptr_t)outer;
 	if (outer) {
 		*(void **)(uintptr_t)inner = &frame->inner;

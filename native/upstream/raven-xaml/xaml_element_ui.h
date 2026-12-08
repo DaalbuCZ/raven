@@ -20,6 +20,7 @@ struct element_ui {
 	struct raven_event_list events[RAVEN_ELEMENT_POINTER_COUNT];
 	struct routed_registration *routed_handlers;
 	boolean hit_test_visible;
+	INT32 visibility;
 };
 
 void element_ui_init(struct element_ui *, void *, element_query_function, element_reference_function, element_reference_function, const WCHAR *);

@@ -85,6 +85,14 @@ static const WCHAR menu_flyout_class[] = L"Windows.UI.Xaml.Controls.MenuFlyout";
 static const WCHAR menu_flyout_separator_class[] = L"Windows.UI.Xaml.Controls.MenuFlyoutSeparator";
 static const WCHAR items_repeater_class[] = L"Microsoft.UI.Xaml.Controls.ItemsRepeater";
 static const WCHAR menu_flyout_item_class[] = L"Windows.UI.Xaml.Controls.MenuFlyoutItem";
+/* Windows.Foundation.UniversalApiContract: IMenuFlyoutItem. */
+static const IID iid_menu_flyout_item = {0x160775cf, 0xb598, 0x44af, {0xa4,0x88,0xc3,0xce,0x2a,0xf6,0xd3,0xf0}};
+/* Windows.Foundation.UniversalApiContract: IMenuFlyoutItem2. */
+static const IID iid_menu_flyout_item2 = {0x0ae266eb, 0x028c, 0x4423, {0xa8,0xe3,0x98,0x9f,0xd9,0xdd,0x71,0x26}};
+/* Windows.Foundation.UniversalApiContract: IMenuFlyoutItemBase. */
+static const IID iid_menu_flyout_item_base = {0xf9b56047, 0x8da6, 0x4730, {0x92,0x08,0x14,0x41,0x25,0xc6,0xb3,0x96}};
+/* Windows.Foundation.UniversalApiContract: IMenuFlyoutItem3. */
+static const IID iid_menu_flyout_item3 = {0x9727b2e3, 0xb2b6, 0x49dc, {0x8c,0x22,0xe0,0x13,0x8b,0x94,0x15,0x59}};
 static const IID iid_menu_flyout = {0xad3210f1, 0x985b, 0x4171, {0xbb, 0xba, 0x67, 0xbc, 0xc7, 0x29, 0x64, 0x9b}};
 static const IID iid_flyout = {0x6584ebdf, 0xcbc7, 0x4e19, {0x84, 0x3a, 0xa1, 0x4f, 0x24, 0xa7, 0x93, 0xea}};
 static const IID iid_flyout_base = {0x723eea0b, 0xd12e, 0x430d, {0xa9, 0xf0, 0x9b, 0xb3, 0x2b, 0xbf, 0x99, 0x13}};
@@ -191,6 +199,13 @@ static const IID *const element_family_iids[] = {
 	&iid_ui_element7,
 	&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIPanel,
 	&IID__x_ABI_CWindows_CUI_CXaml_CControls_CITextBlock,
+	/* MenuFlyoutItem is projected from the same backing element family. Include every
+	 * interface served by textblock_query so managed castclass checks see the actual
+	 * item interfaces in IInspectable::GetIids before trying QueryInterface. */
+	&iid_menu_flyout_item,
+	&iid_menu_flyout_item2,
+	&iid_menu_flyout_item_base,
+	&iid_menu_flyout_item3,
 	&iid_menu_flyout,
 	&iid_flyout,
 	&iid_flyout_base,
@@ -374,6 +389,17 @@ static HRESULT WINAPI ui_put_hit_test_visible(__x_ABI_CWindows_CUI_CXaml_CIUIEle
 	((struct element_ui *)This)->hit_test_visible = !!value;
 	return S_OK;
 }
+static HRESULT WINAPI ui_get_visibility(__x_ABI_CWindows_CUI_CXaml_CIUIElement *This, uint64_t out)
+{
+	if (!out) return E_POINTER;
+	*(INT32 *)(uintptr_t)out = ((struct element_ui *)This)->visibility;
+	return S_OK;
+}
+static HRESULT WINAPI ui_put_visibility(__x_ABI_CWindows_CUI_CXaml_CIUIElement *This, uint64_t value)
+{
+	((struct element_ui *)This)->visibility = (INT32)value;
+	return S_OK;
+}
 
 struct routed_registration { struct routed_registration *next; IUnknown *identity; EventRegistrationToken token; int kind; };
 static int routed_pointer_kind(IInspectable *event);
@@ -461,8 +487,8 @@ static const __x_ABI_CWindows_CUI_CXaml_CIUIElementVtbl uielement_table = {
 	.put_RenderTransformOrigin = ui_stub1_set,
 	.get_IsHitTestVisible = ui_get_hit_test_visible,
 	.put_IsHitTestVisible = ui_put_hit_test_visible,
-	.get_Visibility = ui_stub1,
-	.put_Visibility = ui_stub1_set,
+	.get_Visibility = ui_get_visibility,
+	.put_Visibility = ui_put_visibility,
 	.get_RenderSize = ui_stub1,
 	.get_UseLayoutRounding = ui_stub1,
 	.put_UseLayoutRounding = ui_stub1_set,
@@ -2846,6 +2872,30 @@ struct selector_face { const struct selector_vtbl *lpVtbl; struct textblock *own
 struct textblock_framework_part { const void *lpVtbl; struct textblock *owner; };
 struct textblock_framework_vtbl { IInspectableVtbl inspectable; void *slots[47]; };
 static const struct textblock_framework_vtbl textblock_framework_table;
+struct textblock_control_part { const control1_vtbl *lpVtbl; struct textblock *owner; };
+static const control1_vtbl textblock_control_table;
+struct menu_flyout_item3_part { const IInspectableVtbl *lpVtbl; struct textblock *owner; };
+struct menu_flyout_item3_vtbl { IInspectableVtbl inspectable; HRESULT (STDMETHODCALLTYPE *get_KeyboardAcceleratorTextOverride)(struct menu_flyout_item3_part *, HSTRING *); HRESULT (STDMETHODCALLTYPE *put_KeyboardAcceleratorTextOverride)(struct menu_flyout_item3_part *, HSTRING); HRESULT (STDMETHODCALLTYPE *get_TemplateSettings)(struct menu_flyout_item3_part *, IInspectable **); };
+static const struct menu_flyout_item3_vtbl menu_flyout_item3_table;
+struct menu_flyout_item2_part { const IInspectableVtbl *lpVtbl; struct textblock *owner; };
+struct menu_flyout_item2_vtbl { IInspectableVtbl inspectable; HRESULT (STDMETHODCALLTYPE *get_Icon)(struct menu_flyout_item2_part *, IInspectable **); HRESULT (STDMETHODCALLTYPE *put_Icon)(struct menu_flyout_item2_part *, IInspectable *); };
+static const struct menu_flyout_item2_vtbl menu_flyout_item2_table;
+struct menu_flyout_item_base_part { const IInspectableVtbl *lpVtbl; struct textblock *owner; };
+static const IInspectableVtbl menu_flyout_item_base_table;
+typedef struct menu_flyout_item_part menu_flyout_item_part;
+struct menu_flyout_item_vtbl {
+	IInspectableVtbl inspectable;
+	HRESULT (STDMETHODCALLTYPE *get_Text)(menu_flyout_item_part *, HSTRING *);
+	HRESULT (STDMETHODCALLTYPE *put_Text)(menu_flyout_item_part *, HSTRING);
+	HRESULT (STDMETHODCALLTYPE *get_Command)(menu_flyout_item_part *, IInspectable **);
+	HRESULT (STDMETHODCALLTYPE *put_Command)(menu_flyout_item_part *, IInspectable *);
+	HRESULT (STDMETHODCALLTYPE *get_CommandParameter)(menu_flyout_item_part *, IInspectable **);
+	HRESULT (STDMETHODCALLTYPE *put_CommandParameter)(menu_flyout_item_part *, IInspectable *);
+	HRESULT (STDMETHODCALLTYPE *add_Click)(menu_flyout_item_part *, IUnknown *, EventRegistrationToken *);
+	HRESULT (STDMETHODCALLTYPE *remove_Click)(menu_flyout_item_part *, EventRegistrationToken);
+};
+struct menu_flyout_item_part { const struct menu_flyout_item_vtbl *lpVtbl; struct textblock *owner; };
+static const struct menu_flyout_item_vtbl menu_flyout_item_table;
 struct autosuggestbox_part { const void *lpVtbl; struct textblock *owner; };
 struct autosuggestbox_vtbl { IInspectableVtbl inspectable; void *slots[22]; };
 static const struct autosuggestbox_vtbl autosuggestbox_table;
@@ -2859,6 +2909,11 @@ static const struct ui_element7_vtbl ui_element7_table;
 struct textblock {
 	const __x_ABI_CWindows_CUI_CXaml_CControls_CITextBlockVtbl *lpVtbl;
 	struct textblock_framework_part framework;
+	struct textblock_control_part control;
+	struct menu_flyout_item2_part menu_flyout_item2;
+	struct menu_flyout_item_base_part menu_flyout_item_base;
+	struct menu_flyout_item3_part menu_flyout_item3;
+	menu_flyout_item_part menu_flyout_item;
 	struct autosuggestbox_part autosuggestbox;
 	struct autosuggest_control_part autosuggest_control;
 	struct ui_element7_part ui_element7;
@@ -2870,12 +2925,19 @@ struct textblock {
 	HSTRING name, text;
 	const WCHAR *runtime_class_name;
 	IInspectable *data_context;
+	/* FrameworkElement event handlers stay attached for the lifetime of the element. */
+	struct raven_event_list framework_events[4];
 	/* FontSize in DIPs (the UWP default is 14) and the Foreground colour, which accepts a composition colour brush the
 	 * way Panel.Background does plus the compiled colour-name path. The XAML default foreground is black — the light
 	 * theme's SystemControlForegroundBaseHighBrush over a light background — and the CPU presentation clears the window
 	 * to black, so a fixture checking pixels sets an explicit Foreground. */
 	float font_size;
 	INT32 character_spacing;
+	uint64_t control_font_weight, control_font_style, control_font_stretch;
+	uint64_t control_is_tab_stop, control_is_enabled, control_tab_index, control_tab_navigation;
+	uint64_t control_horizontal_content_alignment, control_vertical_content_alignment;
+	IInspectable *control_font_family, *control_template, *control_background, *control_border_brush;
+	struct raven_event_list control_is_enabled_changed;
 	UINT32 horizontal_alignment, vertical_alignment;
 	struct element_thickness margin;
 	COLORREF foreground;
@@ -2885,6 +2947,12 @@ struct textblock {
 	 * put, so the reference records what was applied rather than overriding the own state at read time. */
 	IInspectable *style;
 	IInspectable *flyout_content;
+	IInspectable *menu_flyout_item_command;
+	IInspectable *menu_flyout_item_command_parameter;
+	IInspectable *menu_flyout_item_icon;
+	IInspectable *menu_flyout_item_template_settings;
+	HSTRING menu_flyout_item_keyboard_accelerator_text;
+	struct raven_event_list menu_flyout_item_click;
 	IInspectable *resources;
 	IInspectable *menu_items;
 	/* TextBlock.Inlines is an IVector-shaped collection; the XBF loader appends through its generic vector ABI. */
@@ -3386,6 +3454,51 @@ static HRESULT WINAPI textblock_query(textblock1 *iface, REFIID iid, void **out)
 		*out = iface;
 		return S_OK;
 	}
+	if (((struct textblock *)iface)->runtime_class_name == menu_flyout_item_class &&
+		equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CControls_CIControl)) {
+		struct textblock *self = (struct textblock *)iface;
+		self->control.lpVtbl = &textblock_control_table;
+		self->control.owner = self;
+		InterlockedIncrement(&self->refs);
+		*out = &self->control;
+		return S_OK;
+	}
+	if (((struct textblock *)iface)->runtime_class_name == menu_flyout_item_class &&
+		equal_iid(iid, &iid_menu_flyout_item)) {
+		struct textblock *self = (struct textblock *)iface;
+		self->menu_flyout_item.lpVtbl = &menu_flyout_item_table;
+		self->menu_flyout_item.owner = self;
+		InterlockedIncrement(&self->refs);
+		*out = &self->menu_flyout_item;
+		return S_OK;
+	}
+	if (((struct textblock *)iface)->runtime_class_name == menu_flyout_item_class &&
+		equal_iid(iid, &iid_menu_flyout_item2)) {
+		struct textblock *self = (struct textblock *)iface;
+		self->menu_flyout_item2.lpVtbl = (const IInspectableVtbl *)&menu_flyout_item2_table;
+		self->menu_flyout_item2.owner = self;
+		InterlockedIncrement(&self->refs);
+		*out = &self->menu_flyout_item2;
+		return S_OK;
+	}
+	if (((struct textblock *)iface)->runtime_class_name == menu_flyout_item_class &&
+		equal_iid(iid, &iid_menu_flyout_item_base)) {
+		struct textblock *self = (struct textblock *)iface;
+		self->menu_flyout_item_base.lpVtbl = &menu_flyout_item_base_table;
+		self->menu_flyout_item_base.owner = self;
+		InterlockedIncrement(&self->refs);
+		*out = &self->menu_flyout_item_base;
+		return S_OK;
+	}
+	if (((struct textblock *)iface)->runtime_class_name == menu_flyout_item_class &&
+		equal_iid(iid, &iid_menu_flyout_item3)) {
+		struct textblock *self = (struct textblock *)iface;
+		self->menu_flyout_item3.lpVtbl = (const IInspectableVtbl *)&menu_flyout_item3_table;
+		self->menu_flyout_item3.owner = self;
+		InterlockedIncrement(&self->refs);
+		*out = &self->menu_flyout_item3;
+		return S_OK;
+	}
 	if (((struct textblock *)iface)->runtime_class_name == menu_flyout_class && equal_iid(iid, &iid_menu_flyout)) {
 		struct textblock *self = (struct textblock *)iface;
 		self->menu_flyout.lpVtbl = &menu_flyout_table;
@@ -3493,8 +3606,324 @@ static HRESULT WINAPI textblock_query(textblock1 *iface, REFIID iid, void **out)
 		*out = &((struct textblock *)iface)->ui;
 		return S_OK;
 	}
+	{
+		char enabled[8] = "";
+		if (GetEnvironmentVariableA("RAVEN_TRACE_ELEMENT_QI_MISS", enabled, sizeof enabled)) {
+			char note[192], class_name[80] = "unknown";
+			struct textblock *self = (struct textblock *)iface;
+			WideCharToMultiByte(CP_UTF8, 0, self->runtime_class_name, -1, class_name, sizeof class_name,
+				NULL, NULL);
+			wsprintfA(note, "raven-xaml: element QI miss class=%s iid=%08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x\n",
+				class_name, (unsigned long)iid->Data1, iid->Data2, iid->Data3, iid->Data4[0], iid->Data4[1],
+				iid->Data4[2], iid->Data4[3], iid->Data4[4], iid->Data4[5], iid->Data4[6], iid->Data4[7]);
+			raven_trace_note(note);
+		}
+	}
 	return E_NOINTERFACE;
 }
+
+static HRESULT WINAPI menu_flyout_item3_query(IInspectable *iface, REFIID iid, void **out)
+{ return textblock_query((textblock1 *)((struct menu_flyout_item3_part *)iface)->owner, iid, out); }
+static ULONG WINAPI menu_flyout_item3_addref(IInspectable *iface)
+{ return textblock_addref((textblock1 *)((struct menu_flyout_item3_part *)iface)->owner); }
+static ULONG WINAPI menu_flyout_item3_release(IInspectable *iface)
+{ return textblock_release((textblock1 *)((struct menu_flyout_item3_part *)iface)->owner); }
+static HRESULT WINAPI menu_flyout_item3_iids(IInspectable *iface, ULONG *count, IID **iids)
+{ return textblock_iids((textblock1 *)((struct menu_flyout_item3_part *)iface)->owner, count, iids); }
+static HRESULT WINAPI menu_flyout_item3_name(IInspectable *iface, HSTRING *name)
+{ return textblock_name((textblock1 *)((struct menu_flyout_item3_part *)iface)->owner, name); }
+static HRESULT WINAPI menu_flyout_item3_trust(IInspectable *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI menu_flyout_item3_get_accelerator_text(struct menu_flyout_item3_part *iface, HSTRING *value)
+{
+	if (!value) return E_POINTER;
+	*value = NULL;
+	return WindowsDuplicateString(iface->owner->menu_flyout_item_keyboard_accelerator_text, value);
+}
+static HRESULT WINAPI menu_flyout_item3_put_accelerator_text(struct menu_flyout_item3_part *iface, HSTRING value)
+{
+	HSTRING copy = NULL;
+	HRESULT hr = WindowsDuplicateString(value, &copy);
+	if (FAILED(hr)) return hr;
+	if (iface->owner->menu_flyout_item_keyboard_accelerator_text)
+		WindowsDeleteString(iface->owner->menu_flyout_item_keyboard_accelerator_text);
+	iface->owner->menu_flyout_item_keyboard_accelerator_text = copy;
+	return S_OK;
+}
+static HRESULT WINAPI menu_flyout_item3_get_template_settings(struct menu_flyout_item3_part *iface, IInspectable **value)
+{
+	if (!value) return E_POINTER;
+	*value = iface->owner->menu_flyout_item_template_settings;
+	if (*value) IInspectable_AddRef(*value);
+	return S_OK;
+}
+static const struct menu_flyout_item3_vtbl menu_flyout_item3_table = {
+	{menu_flyout_item3_query, menu_flyout_item3_addref, menu_flyout_item3_release,
+	 menu_flyout_item3_iids, menu_flyout_item3_name, menu_flyout_item3_trust},
+	menu_flyout_item3_get_accelerator_text,
+	menu_flyout_item3_put_accelerator_text,
+	menu_flyout_item3_get_template_settings,
+};
+
+static HRESULT WINAPI menu_flyout_item2_query(IInspectable *iface, REFIID iid, void **out)
+{ return textblock_query((textblock1 *)((struct menu_flyout_item2_part *)iface)->owner, iid, out); }
+static ULONG WINAPI menu_flyout_item2_addref(IInspectable *iface)
+{ return textblock_addref((textblock1 *)((struct menu_flyout_item2_part *)iface)->owner); }
+static ULONG WINAPI menu_flyout_item2_release(IInspectable *iface)
+{ return textblock_release((textblock1 *)((struct menu_flyout_item2_part *)iface)->owner); }
+static HRESULT WINAPI menu_flyout_item2_iids(IInspectable *iface, ULONG *count, IID **iids)
+{ return textblock_iids((textblock1 *)((struct menu_flyout_item2_part *)iface)->owner, count, iids); }
+static HRESULT WINAPI menu_flyout_item2_name(IInspectable *iface, HSTRING *name)
+{ return textblock_name((textblock1 *)((struct menu_flyout_item2_part *)iface)->owner, name); }
+static HRESULT WINAPI menu_flyout_item2_trust(IInspectable *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI menu_flyout_item2_get_icon(struct menu_flyout_item2_part *iface, IInspectable **value)
+{
+	if (!value) return E_POINTER;
+	*value = iface->owner->menu_flyout_item_icon;
+	if (*value) IInspectable_AddRef(*value);
+	return S_OK;
+}
+static HRESULT WINAPI menu_flyout_item2_put_icon(struct menu_flyout_item2_part *iface, IInspectable *value)
+{
+	if (value) IInspectable_AddRef(value);
+	if (iface->owner->menu_flyout_item_icon) IInspectable_Release(iface->owner->menu_flyout_item_icon);
+	iface->owner->menu_flyout_item_icon = value;
+	return S_OK;
+}
+static const struct menu_flyout_item2_vtbl menu_flyout_item2_table = {
+	{menu_flyout_item2_query, menu_flyout_item2_addref, menu_flyout_item2_release,
+	 menu_flyout_item2_iids, menu_flyout_item2_name, menu_flyout_item2_trust},
+	menu_flyout_item2_get_icon, menu_flyout_item2_put_icon,
+};
+
+static HRESULT WINAPI menu_flyout_item_base_query(IInspectable *iface, REFIID iid, void **out)
+{ return textblock_query((textblock1 *)((struct menu_flyout_item_base_part *)iface)->owner, iid, out); }
+static ULONG WINAPI menu_flyout_item_base_addref(IInspectable *iface)
+{ return textblock_addref((textblock1 *)((struct menu_flyout_item_base_part *)iface)->owner); }
+static ULONG WINAPI menu_flyout_item_base_release(IInspectable *iface)
+{ return textblock_release((textblock1 *)((struct menu_flyout_item_base_part *)iface)->owner); }
+static HRESULT WINAPI menu_flyout_item_base_iids(IInspectable *iface, ULONG *count, IID **iids)
+{ return textblock_iids((textblock1 *)((struct menu_flyout_item_base_part *)iface)->owner, count, iids); }
+static HRESULT WINAPI menu_flyout_item_base_name(IInspectable *iface, HSTRING *name)
+{ return textblock_name((textblock1 *)((struct menu_flyout_item_base_part *)iface)->owner, name); }
+static HRESULT WINAPI menu_flyout_item_base_trust(IInspectable *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static const IInspectableVtbl menu_flyout_item_base_table = {
+	menu_flyout_item_base_query, menu_flyout_item_base_addref, menu_flyout_item_base_release,
+	menu_flyout_item_base_iids, menu_flyout_item_base_name, menu_flyout_item_base_trust,
+};
+
+static struct textblock *textblock_control_owner(control1 *iface)
+{ return ((struct textblock_control_part *)iface)->owner; }
+static HRESULT WINAPI textblock_control_query(control1 *iface, REFIID iid, void **out)
+{ return textblock_query((textblock1 *)textblock_control_owner(iface), iid, out); }
+static ULONG WINAPI textblock_control_addref(control1 *iface)
+{ return textblock_addref((textblock1 *)textblock_control_owner(iface)); }
+static ULONG WINAPI textblock_control_release(control1 *iface)
+{ return textblock_release((textblock1 *)textblock_control_owner(iface)); }
+static HRESULT WINAPI textblock_control_iids(control1 *iface, ULONG *count, IID **iids)
+{ return textblock_iids((textblock1 *)textblock_control_owner(iface), count, iids); }
+static HRESULT WINAPI textblock_control_name(control1 *iface, HSTRING *name)
+{ return textblock_name((textblock1 *)textblock_control_owner(iface), name); }
+static HRESULT WINAPI textblock_control_trust(control1 *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT textblock_control_get_word(uint64_t *out, uint64_t value)
+{ if (!out) return E_POINTER; *out = value; return S_OK; }
+static HRESULT textblock_control_put_word(uint64_t *field, uint64_t value)
+{ *field = value; return S_OK; }
+static HRESULT WINAPI textblock_control_get_font_size(control1 *iface, uint64_t out)
+{
+	if (!out) return E_POINTER;
+	uint32_t bits = 0;
+	memcpy(&bits, &textblock_control_owner(iface)->font_size, sizeof bits);
+	*(uint64_t *)(uintptr_t)out = bits;
+	return S_OK;
+}
+static HRESULT WINAPI textblock_control_put_font_size(control1 *iface, uint64_t value)
+{
+	uint32_t bits = (uint32_t)value;
+	memcpy(&textblock_control_owner(iface)->font_size, &bits, sizeof bits);
+	raven_render_changed();
+	return S_OK;
+}
+#define TEXTBLOCK_CONTROL_WORD(name, field) \
+	static HRESULT WINAPI textblock_control_get_##name(control1 *iface, uint64_t out) \
+	{ return textblock_control_get_word((uint64_t *)(uintptr_t)out, textblock_control_owner(iface)->field); } \
+	static HRESULT WINAPI textblock_control_put_##name(control1 *iface, uint64_t value) \
+	{ return textblock_control_put_word(&textblock_control_owner(iface)->field, value); }
+TEXTBLOCK_CONTROL_WORD(FontWeight, control_font_weight)
+TEXTBLOCK_CONTROL_WORD(FontStyle, control_font_style)
+TEXTBLOCK_CONTROL_WORD(FontStretch, control_font_stretch)
+TEXTBLOCK_CONTROL_WORD(IsTabStop, control_is_tab_stop)
+TEXTBLOCK_CONTROL_WORD(IsEnabled, control_is_enabled)
+TEXTBLOCK_CONTROL_WORD(TabIndex, control_tab_index)
+TEXTBLOCK_CONTROL_WORD(TabNavigation, control_tab_navigation)
+TEXTBLOCK_CONTROL_WORD(HorizontalContentAlignment, control_horizontal_content_alignment)
+TEXTBLOCK_CONTROL_WORD(VerticalContentAlignment, control_vertical_content_alignment)
+#undef TEXTBLOCK_CONTROL_WORD
+static HRESULT WINAPI textblock_control_get_character_spacing(control1 *iface, uint64_t out)
+{ return textblock_control_get_word((uint64_t *)(uintptr_t)out, (uint32_t)textblock_control_owner(iface)->character_spacing); }
+static HRESULT WINAPI textblock_control_put_character_spacing(control1 *iface, uint64_t value)
+{ textblock_control_owner(iface)->character_spacing = (INT32)value; return S_OK; }
+#define TEXTBLOCK_CONTROL_OBJECT(name, field) \
+	static HRESULT WINAPI textblock_control_get_##name(control1 *iface, uint64_t out) \
+	{ if (!out) return E_POINTER; IInspectable *value = textblock_control_owner(iface)->field; \
+	  *(IInspectable **)(uintptr_t)out = value; if (value) IInspectable_AddRef(value); return S_OK; } \
+	static HRESULT WINAPI textblock_control_put_##name(control1 *iface, uint64_t in) \
+	{ struct textblock *self = textblock_control_owner(iface); IInspectable *value = (IInspectable *)(uintptr_t)in; \
+	  if (value) IInspectable_AddRef(value); if (self->field) IInspectable_Release(self->field); self->field = value; return S_OK; }
+TEXTBLOCK_CONTROL_OBJECT(FontFamily, control_font_family)
+TEXTBLOCK_CONTROL_OBJECT(Template, control_template)
+TEXTBLOCK_CONTROL_OBJECT(BorderBrush, control_border_brush)
+#undef TEXTBLOCK_CONTROL_OBJECT
+static HRESULT WINAPI textblock_control_get_background(control1 *iface, IInspectable **out)
+{
+	if (!out) return E_POINTER;
+	*out = textblock_control_owner(iface)->control_background;
+	if (*out) IInspectable_AddRef(*out);
+	return S_OK;
+}
+static HRESULT WINAPI textblock_control_put_background(control1 *iface, IInspectable *value)
+{
+	struct textblock *self = textblock_control_owner(iface);
+	if (value) IInspectable_AddRef(value);
+	if (self->control_background) IInspectable_Release(self->control_background);
+	self->control_background = value;
+	return S_OK;
+}
+static HRESULT WINAPI textblock_control_get_foreground(control1 *iface, uint64_t out)
+{
+	if (!out) return E_POINTER;
+	IInspectable *value = textblock_control_owner(iface)->foreground_brush;
+	*(IInspectable **)(uintptr_t)out = value;
+	if (value) IInspectable_AddRef(value);
+	return S_OK;
+}
+static HRESULT WINAPI textblock_control_put_foreground(control1 *iface, uint64_t in)
+{
+	struct textblock *self = textblock_control_owner(iface);
+	IInspectable *value = (IInspectable *)(uintptr_t)in;
+	if (value) IInspectable_AddRef(value);
+	if (self->foreground_brush) IInspectable_Release(self->foreground_brush);
+	self->foreground_brush = value;
+	return S_OK;
+}
+static HRESULT WINAPI textblock_control_unimplemented(control1 *iface, uint64_t value)
+{ (void)iface; (void)value; return E_NOTIMPL; }
+static HRESULT WINAPI textblock_control_get_focus_state(control1 *iface, uint64_t out)
+{ (void)iface; return textblock_control_get_word((uint64_t *)(uintptr_t)out, 0); }
+static HRESULT WINAPI textblock_control_add_enabled_changed(control1 *iface, uint64_t handler, uint64_t token)
+{ return raven_event_add(&textblock_control_owner(iface)->control_is_enabled_changed, (IUnknown *)(uintptr_t)handler, (EventRegistrationToken *)(uintptr_t)token); }
+static HRESULT WINAPI textblock_control_remove_enabled_changed(control1 *iface, uint64_t token)
+{ EventRegistrationToken value = {(INT64)token}; return raven_event_remove(&textblock_control_owner(iface)->control_is_enabled_changed, value); }
+static HRESULT WINAPI textblock_control_apply_template(control1 *iface, uint64_t out)
+{ (void)iface; if (!out) return E_POINTER; *(boolean *)(uintptr_t)out = FALSE; return S_OK; }
+static HRESULT WINAPI textblock_control_focus(control1 *iface, uint64_t state, uint64_t out)
+{ (void)iface; (void)state; if (!out) return E_POINTER; *(boolean *)(uintptr_t)out = FALSE; return S_OK; }
+static const control1_vtbl textblock_control_table = {
+	.QueryInterface = textblock_control_query, .AddRef = textblock_control_addref,
+	.Release = textblock_control_release, .GetIids = textblock_control_iids,
+	.GetRuntimeClassName = textblock_control_name, .GetTrustLevel = textblock_control_trust,
+	.get_FontSize = textblock_control_get_font_size, .put_FontSize = textblock_control_put_font_size,
+	.get_FontFamily = textblock_control_get_FontFamily, .put_FontFamily = textblock_control_put_FontFamily,
+	.get_FontWeight = textblock_control_get_FontWeight, .put_FontWeight = textblock_control_put_FontWeight,
+	.get_FontStyle = textblock_control_get_FontStyle, .put_FontStyle = textblock_control_put_FontStyle,
+	.get_FontStretch = textblock_control_get_FontStretch, .put_FontStretch = textblock_control_put_FontStretch,
+	.get_CharacterSpacing = textblock_control_get_character_spacing, .put_CharacterSpacing = textblock_control_put_character_spacing,
+	.get_Foreground = textblock_control_get_foreground, .put_Foreground = textblock_control_put_foreground,
+	.get_IsTabStop = textblock_control_get_IsTabStop, .put_IsTabStop = textblock_control_put_IsTabStop,
+	.get_IsEnabled = textblock_control_get_IsEnabled, .put_IsEnabled = textblock_control_put_IsEnabled,
+	.get_TabIndex = textblock_control_get_TabIndex, .put_TabIndex = textblock_control_put_TabIndex,
+	.get_TabNavigation = textblock_control_get_TabNavigation, .put_TabNavigation = textblock_control_put_TabNavigation,
+	.get_Template = textblock_control_get_Template, .put_Template = textblock_control_put_Template,
+	.get_Padding = textblock_control_unimplemented, .put_Padding = textblock_control_unimplemented,
+	.get_HorizontalContentAlignment = textblock_control_get_HorizontalContentAlignment,
+	.put_HorizontalContentAlignment = textblock_control_put_HorizontalContentAlignment,
+	.get_VerticalContentAlignment = textblock_control_get_VerticalContentAlignment,
+	.put_VerticalContentAlignment = textblock_control_put_VerticalContentAlignment,
+	.get_Background = textblock_control_get_background, .put_Background = textblock_control_put_background,
+	.get_BorderThickness = textblock_control_unimplemented, .put_BorderThickness = textblock_control_unimplemented,
+	.get_BorderBrush = textblock_control_get_BorderBrush, .put_BorderBrush = textblock_control_put_BorderBrush,
+	.get_FocusState = textblock_control_get_focus_state,
+	.add_IsEnabledChanged = textblock_control_add_enabled_changed,
+	.remove_IsEnabledChanged = textblock_control_remove_enabled_changed,
+	.ApplyTemplate = textblock_control_apply_template, .Focus = textblock_control_focus,
+};
+
+static HRESULT WINAPI menu_flyout_item_query(menu_flyout_item_part *iface, REFIID iid, void **out)
+{ return textblock_query((textblock1 *)iface->owner, iid, out); }
+static ULONG WINAPI menu_flyout_item_addref(menu_flyout_item_part *iface)
+{ return textblock_addref((textblock1 *)iface->owner); }
+static ULONG WINAPI menu_flyout_item_release(menu_flyout_item_part *iface)
+{ return textblock_release((textblock1 *)iface->owner); }
+static HRESULT WINAPI menu_flyout_item_iids(menu_flyout_item_part *iface, ULONG *count, IID **iids)
+{ return textblock_iids((textblock1 *)iface->owner, count, iids); }
+static HRESULT WINAPI menu_flyout_item_name(menu_flyout_item_part *iface, HSTRING *name)
+{
+	if (!name) return E_POINTER;
+	return WindowsCreateString(menu_flyout_item_class, (UINT32)lstrlenW(menu_flyout_item_class), name);
+}
+static HRESULT WINAPI menu_flyout_item_trust(menu_flyout_item_part *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI menu_flyout_item_get_text(menu_flyout_item_part *iface, HSTRING *value)
+{
+	if (!value) return E_POINTER;
+	*value = NULL;
+	return WindowsDuplicateString(iface->owner->text, value);
+}
+static HRESULT WINAPI menu_flyout_item_put_text(menu_flyout_item_part *iface, HSTRING value)
+{
+	struct textblock *self = iface->owner;
+	UINT32 length = 0;
+	const WCHAR *text = value ? WindowsGetStringRawBuffer(value, &length) : NULL;
+	store_name(&self->text, text, length);
+	raven_render_changed();
+	return S_OK;
+}
+static HRESULT WINAPI menu_flyout_item_get_command(menu_flyout_item_part *iface, IInspectable **value)
+{
+	if (!value) return E_POINTER;
+	*value = iface->owner->menu_flyout_item_command;
+	if (*value) IInspectable_AddRef(*value);
+	return S_OK;
+}
+static HRESULT WINAPI menu_flyout_item_put_command(menu_flyout_item_part *iface, IInspectable *value)
+{
+	struct textblock *self = iface->owner;
+	if (value) IInspectable_AddRef(value);
+	if (self->menu_flyout_item_command) IInspectable_Release(self->menu_flyout_item_command);
+	self->menu_flyout_item_command = value;
+	return S_OK;
+}
+static HRESULT WINAPI menu_flyout_item_get_command_parameter(menu_flyout_item_part *iface, IInspectable **value)
+{
+	if (!value) return E_POINTER;
+	*value = iface->owner->menu_flyout_item_command_parameter;
+	if (*value) IInspectable_AddRef(*value);
+	return S_OK;
+}
+static HRESULT WINAPI menu_flyout_item_put_command_parameter(menu_flyout_item_part *iface, IInspectable *value)
+{
+	struct textblock *self = iface->owner;
+	if (value) IInspectable_AddRef(value);
+	if (self->menu_flyout_item_command_parameter) IInspectable_Release(self->menu_flyout_item_command_parameter);
+	self->menu_flyout_item_command_parameter = value;
+	return S_OK;
+}
+static HRESULT WINAPI menu_flyout_item_add_click(menu_flyout_item_part *iface, IUnknown *handler,
+	EventRegistrationToken *token)
+{ return raven_event_add(&iface->owner->menu_flyout_item_click, handler, token); }
+static HRESULT WINAPI menu_flyout_item_remove_click(menu_flyout_item_part *iface, EventRegistrationToken token)
+{ return raven_event_remove(&iface->owner->menu_flyout_item_click, token); }
+static const struct menu_flyout_item_vtbl menu_flyout_item_table = {
+	{menu_flyout_item_query, menu_flyout_item_addref, menu_flyout_item_release,
+	 menu_flyout_item_iids, menu_flyout_item_name, menu_flyout_item_trust},
+	menu_flyout_item_get_text, menu_flyout_item_put_text,
+	menu_flyout_item_get_command, menu_flyout_item_put_command,
+	menu_flyout_item_get_command_parameter, menu_flyout_item_put_command_parameter,
+	menu_flyout_item_add_click, menu_flyout_item_remove_click,
+};
 
 static HRESULT WINAPI selector_query(selector_face *iface, REFIID iid, void **out)
 { return textblock_query((textblock1 *)iface->owner, iid, out); }
@@ -3561,6 +3990,20 @@ static ULONG WINAPI textblock_release(textblock1 *iface)
 			IInspectable_Release(self->menu_items);
 		if (self->flyout_content)
 			IInspectable_Release(self->flyout_content);
+		if (self->control_font_family) IInspectable_Release(self->control_font_family);
+		if (self->control_template) IInspectable_Release(self->control_template);
+		if (self->control_background) IInspectable_Release(self->control_background);
+		if (self->control_border_brush) IInspectable_Release(self->control_border_brush);
+		if (self->menu_flyout_item_command)
+			IInspectable_Release(self->menu_flyout_item_command);
+		if (self->menu_flyout_item_command_parameter)
+			IInspectable_Release(self->menu_flyout_item_command_parameter);
+		if (self->menu_flyout_item_icon)
+			IInspectable_Release(self->menu_flyout_item_icon);
+		if (self->menu_flyout_item_template_settings)
+			IInspectable_Release(self->menu_flyout_item_template_settings);
+		if (self->menu_flyout_item_keyboard_accelerator_text)
+			WindowsDeleteString(self->menu_flyout_item_keyboard_accelerator_text);
 		if (self->data_context)
 			IInspectable_Release(self->data_context);
 		if (self->combobox_template)
@@ -3581,11 +4024,21 @@ static ULONG WINAPI textblock_release(textblock1 *iface)
 		DeleteCriticalSection(&self->ui_preview_key_down.lock);
 		raven_event_close(&self->ui_preview_key_up);
 		DeleteCriticalSection(&self->ui_preview_key_up.lock);
+		for (unsigned i = 0; i < 4; ++i) {
+			raven_event_close(&self->framework_events[i]);
+			DeleteCriticalSection(&self->framework_events[i].lock);
+		}
 		if (self->runtime_class_name == autosuggestbox_class) {
 			raven_event_close(&self->autosuggest_suggestion_chosen);
 			DeleteCriticalSection(&self->autosuggest_suggestion_chosen.lock);
 			raven_event_close(&self->autosuggest_text_changed);
 			DeleteCriticalSection(&self->autosuggest_text_changed.lock);
+		}
+		if (self->runtime_class_name == menu_flyout_item_class) {
+			raven_event_close(&self->menu_flyout_item_click);
+			DeleteCriticalSection(&self->menu_flyout_item_click.lock);
+			raven_event_close(&self->control_is_enabled_changed);
+			DeleteCriticalSection(&self->control_is_enabled_changed.lock);
 		}
 		if (self->inline_text_cache) WindowsDeleteString(self->inline_text_cache);
 		if (self->inlines)
@@ -3616,6 +4069,28 @@ static HRESULT WINAPI textblock_framework_trust(IInspectable *iface, TrustLevel 
 { (void)iface; return inspectable_trust(level); }
 static HRESULT WINAPI textblock_framework_stub(IInspectable *iface)
 { (void)iface; return E_NOTIMPL; }
+static HRESULT textblock_framework_event_add(IInspectable *iface, IUnknown *handler, INT64 *token, unsigned event)
+{
+	struct textblock *self = ((struct textblock_framework_part *)iface)->owner;
+	if (event == 0) raven_trace_note("raven-xaml: TextBlock Loaded handler registered\n");
+	return raven_event_add(&self->framework_events[event], handler, (EventRegistrationToken *)token);
+}
+static HRESULT textblock_framework_event_remove(IInspectable *iface, INT64 token, unsigned event)
+{
+	struct textblock *self = ((struct textblock_framework_part *)iface)->owner;
+	EventRegistrationToken registration = { token };
+	return raven_event_remove(&self->framework_events[event], registration);
+}
+#define TEXTBLOCK_FRAMEWORK_EVENT(name, event) \
+	static HRESULT WINAPI textblock_framework_add_##name(IInspectable *iface, IUnknown *handler, INT64 *token) \
+	{ return textblock_framework_event_add(iface, handler, token, event); } \
+	static HRESULT WINAPI textblock_framework_remove_##name(IInspectable *iface, INT64 token) \
+	{ return textblock_framework_event_remove(iface, token, event); }
+TEXTBLOCK_FRAMEWORK_EVENT(loaded, 0)
+TEXTBLOCK_FRAMEWORK_EVENT(unloaded, 1)
+TEXTBLOCK_FRAMEWORK_EVENT(size_changed, 2)
+TEXTBLOCK_FRAMEWORK_EVENT(layout_updated, 3)
+#undef TEXTBLOCK_FRAMEWORK_EVENT
 static HRESULT WINAPI textblock_framework_get_name(IInspectable *iface, HSTRING *out)
 {
 	struct textblock *self = ((struct textblock_framework_part *)iface)->owner;
@@ -3664,6 +4139,14 @@ static const struct textblock_framework_vtbl textblock_framework_table = {
 		textblock_framework_iids, textblock_framework_name, textblock_framework_trust },
 	.slots = {
 		[0 ... 46] = (void *)textblock_framework_stub,
+		[37] = (void *)textblock_framework_add_loaded,
+		[38] = (void *)textblock_framework_remove_loaded,
+		[39] = (void *)textblock_framework_add_unloaded,
+		[40] = (void *)textblock_framework_remove_unloaded,
+		[41] = (void *)textblock_framework_add_size_changed,
+		[42] = (void *)textblock_framework_remove_size_changed,
+		[43] = (void *)textblock_framework_add_layout_updated,
+		[44] = (void *)textblock_framework_remove_layout_updated,
 		[27] = (void *)textblock_framework_get_name,
 		[28] = (void *)textblock_framework_put_name,
 		[30] = (void *)textblock_framework_get_data_context,
@@ -4043,6 +4526,12 @@ static struct textblock *create_textblock_named(const WCHAR *runtime_class_name)
 	textblock->lpVtbl = &textblock_table;
 	textblock->framework.lpVtbl = &textblock_framework_table;
 	textblock->framework.owner = textblock;
+	textblock->control.lpVtbl = &textblock_control_table;
+	textblock->control.owner = textblock;
+	textblock->menu_flyout_item3.lpVtbl = (const IInspectableVtbl *)&menu_flyout_item3_table;
+	textblock->menu_flyout_item3.owner = textblock;
+	textblock->menu_flyout_item.lpVtbl = &menu_flyout_item_table;
+	textblock->menu_flyout_item.owner = textblock;
 	textblock->runtime_class_name = runtime_class_name;
 	textblock->autosuggestbox.lpVtbl = &autosuggestbox_table;
 	textblock->autosuggestbox.owner = textblock;
@@ -4058,9 +4547,15 @@ static struct textblock *create_textblock_named(const WCHAR *runtime_class_name)
 	InitializeCriticalSection(&textblock->ui_process_keyboard_accelerators.lock);
 	InitializeCriticalSection(&textblock->ui_preview_key_down.lock);
 	InitializeCriticalSection(&textblock->ui_preview_key_up.lock);
+	for (unsigned i = 0; i < 4; ++i)
+		InitializeCriticalSection(&textblock->framework_events[i].lock);
 	if (runtime_class_name == autosuggestbox_class) {
 		InitializeCriticalSection(&textblock->autosuggest_suggestion_chosen.lock);
 		InitializeCriticalSection(&textblock->autosuggest_text_changed.lock);
+	}
+	if (runtime_class_name == menu_flyout_item_class) {
+		InitializeCriticalSection(&textblock->menu_flyout_item_click.lock);
+		InitializeCriticalSection(&textblock->control_is_enabled_changed.lock);
 	}
 	element_ui_init(&textblock->ui, textblock, (element_query_function)textblock_query,
 		(element_reference_function)textblock_addref, (element_reference_function)textblock_release, runtime_class_name);
@@ -4073,6 +4568,11 @@ static struct textblock *create_textblock_named(const WCHAR *runtime_class_name)
 	textblock->horizontal_alignment = textblock->vertical_alignment = 3; /* Stretch */
 	/* The UWP defaults: FontSize 14 and the light theme's black foreground. */
 	textblock->font_size = 14.0f;
+	textblock->control_font_weight = 400;
+	textblock->control_is_enabled = TRUE;
+	textblock->control_tab_navigation = 1;
+	textblock->control_horizontal_content_alignment = 1;
+	textblock->control_vertical_content_alignment = 1;
 	textblock->inlines = create_children(&IID___FIVector_1_UIElement, vector_class_name, FALSE);
 	if (!textblock->inlines) {
 		FREE(textblock);
