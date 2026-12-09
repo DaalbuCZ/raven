@@ -1919,12 +1919,33 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 		call.ret(0);
 	});
 	registry.add("RoGetParameterizedTypeInstanceIID", 5, [](ApiCall &call) { call.ret(0x80004001U); });
-	// No Windows Runtime class exists here: initialization joins the thread to a COM apartment like CoInitializeEx without OLE 1.0 DDE
-	// (RO_INIT_SINGLETHREADED is 1 and RO_INIT_MULTITHREADED is 0, so the apartment bit flips: 6 is the apartment-threaded STA and 4 the
-	// multithreaded MTA), and every activation reports that the class is not registered.
+	// Initialization joins the thread to a COM apartment like CoInitializeEx without OLE 1.0 DDE (RO_INIT_SINGLETHREADED is 1 and
+	// RO_INIT_MULTITHREADED is 0, so the apartment bit flips: 6 is the apartment-threaded STA and 4 the multithreaded MTA).
 	registry.add("RoInitialize", 1, [initialize](ApiCall &call) { initialize(call, call.u32(0) == 1 ? 6 : 4); });
 	registry.add("RoUninitialize", 0, uninitialize);
-	registry.add("RoGetActivationFactory", 3, [](ApiCall &call) {
+	registry.add("RoGetActivationFactory", 3, [&context](ApiCall &call) {
+		// The runtime's XAML component owns these WinRT factories. In particular, WinUI asks for
+		// Windows.Foundation.PropertyValue and XAML types through this API while its own DLL is initializing.
+		if (call[0] && call[2]) {
+			try {
+				const auto module = context.modules.all().find("raven-xaml.dll");
+				if (module != context.modules.all().end()) {
+					const auto symbol = module->second->export_names.find("DllGetActivationFactory");
+					if (symbol != module->second->export_names.end()) {
+						const uint64_t address = module->second->loaded.base() + module->second->exports[symbol->second].address;
+						const std::array<uint64_t, 2> arguments{call[0], call[2]};
+						const auto result = context.call(address, arguments);
+						if (result.stop == NativeStop::returned && uint32_t(result.value) != 0x80040111U) {
+							call.ret(result.value);
+							return;
+						}
+					}
+				}
+			} catch (const ApiFault &) {
+				call.ret(0x80070057U);
+				return;
+			}
+		}
 		// The traced failure says which class was asked for.
 		static const bool traced = std::getenv("RAVEN_TRACE_FAIL") != nullptr;
 		if (traced && call[0]) {
