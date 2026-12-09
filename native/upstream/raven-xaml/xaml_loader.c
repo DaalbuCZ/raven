@@ -252,20 +252,24 @@ static HRESULT metadata_string(const struct metadata *m, uint32_t id, const WCHA
 	return S_OK;
 }
 
-/* A type record's first field names the table its second field indexes. Value 2 is the XML namespace table: every type record
- * in Shapr3D's compiled pages uses it, and the entry it names is a compiler "using:<CLR namespace>" directive (verified across
- * all 235 type records in the package's 84 loadable pages), so the directive prefix is stripped before the name is handed to
- * the application's metadata provider. Other values keep the type-namespace table the older documents and the hand-built
- * fixtures use, where the second field indexes a namespace entry whose second half is the namespace string. A "using:" entry
- * carrying an assembly qualifier is refused rather than dropped: the provider is asked by type name only, so dropping it could
- * resolve a same-named type from the wrong assembly. */
+/* A type record's first field names the table its second field indexes. Value 2 is the XML namespace table: app XBFs usually
+ * carry compiler "using:<CLR namespace>" directives there, while WinUI theme XBFs also use the legacy client/2007 URI, which
+ * can refer to platform or WinUI control/media namespaces. Other values keep the type-namespace table older documents and
+ * hand-built fixtures use. A "using:" entry carrying an assembly qualifier is refused rather than dropped: the provider is
+ * asked by type name only, so dropping it could resolve a same-named type from the wrong assembly. */
 static HRESULT metadata_type_name(const struct metadata *m, uint32_t id, WCHAR *buffer, size_t capacity, UINT32 *length)
 {
 	static const WCHAR using_prefix[] = L"using:";
+	static const WCHAR client_namespace[] = L"http://schemas.microsoft.com/client/2007";
+	static const WCHAR controls_namespace[] = L"Microsoft.UI.Xaml.Controls";
+	static const WCHAR media_namespace[] = L"Microsoft.UI.Xaml.Media";
+	static const WCHAR framework_namespace[] = L"Windows.UI.Xaml";
+	static const WCHAR windows_controls_namespace[] = L"Windows.UI.Xaml.Controls";
 	size_t position;
 	uint32_t namespace_kind, namespace_id, name_id, namespace_name_id;
+	const WCHAR *resolved_namespace = NULL;
 	const WCHAR *namespace_text = NULL, *name_text = NULL;
-	UINT32 namespace_length = 0, name_length = 0;
+	UINT32 namespace_length = 0, name_length = 0, resolved_namespace_length = 0;
 	if (id >= m->type_count)
 		{ raven_trace_note("raven-xaml: E_INVALIDARG at xaml_loader.c:264\n"); { RAVEN_XAML_INVALIDARG(); return E_INVALIDARG; } }
 	position = m->types + 4 + (size_t)id * 12;
@@ -278,16 +282,36 @@ static HRESULT metadata_type_name(const struct metadata *m, uint32_t id, WCHAR *
 		if (namespace_id >= m->xmlns_count)
 			{ raven_trace_note("raven-xaml: E_INVALIDARG at xaml_loader.c:273\n"); { RAVEN_XAML_INVALIDARG(); return E_INVALIDARG; } }
 		namespace_name_id = read_u32(m->data + m->xmlns + 4 + (size_t)namespace_id * 4);
-		if (FAILED(metadata_string(m, namespace_name_id, &namespace_text, &namespace_length)) ||
-			namespace_length < ARRAYSIZE(using_prefix) - 1 ||
-			CompareStringOrdinal(namespace_text, ARRAYSIZE(using_prefix) - 1, using_prefix, -1, TRUE) != CSTR_EQUAL)
+		if (FAILED(metadata_string(m, namespace_name_id, &namespace_text, &namespace_length)))
 			{ raven_trace_note("raven-xaml: E_INVALIDARG at xaml_loader.c:278\n"); { RAVEN_XAML_INVALIDARG(); return E_INVALIDARG; } }
-		namespace_text += ARRAYSIZE(using_prefix) - 1;
-		namespace_length -= ARRAYSIZE(using_prefix) - 1;
-		if (!namespace_length)
+		if (namespace_length >= ARRAYSIZE(using_prefix) - 1 &&
+			CompareStringOrdinal(namespace_text, ARRAYSIZE(using_prefix) - 1, using_prefix, -1, TRUE) == CSTR_EQUAL) {
+			resolved_namespace = namespace_text + ARRAYSIZE(using_prefix) - 1;
+			resolved_namespace_length = namespace_length - (ARRAYSIZE(using_prefix) - 1);
+		} else if (CompareStringOrdinal(namespace_text, (int)namespace_length, client_namespace,
+			ARRAYSIZE(client_namespace) - 1, FALSE) == CSTR_EQUAL) {
+			/* WinUI's legacy client namespace can name both the platform controls and the WinUI
+			 * controls/media namespaces. Resolve the names used by Shapr and WinUI's theme XBFs. */
+			if (CompareStringOrdinal(name_text, (int)name_length, L"AcrylicBrush", -1, FALSE) == CSTR_EQUAL)
+				resolved_namespace = media_namespace;
+			else if (CompareStringOrdinal(name_text, (int)name_length, L"NavigationView", -1, FALSE) == CSTR_EQUAL ||
+				CompareStringOrdinal(name_text, (int)name_length, L"NavigationViewItem", -1, FALSE) == CSTR_EQUAL ||
+				CompareStringOrdinal(name_text, (int)name_length, L"NavigationViewItemPresenter", -1, FALSE) == CSTR_EQUAL ||
+				CompareStringOrdinal(name_text, (int)name_length, L"DropDownButton", -1, FALSE) == CSTR_EQUAL ||
+				CompareStringOrdinal(name_text, (int)name_length, L"CommandBarFlyoutCommandBar", -1, FALSE) == CSTR_EQUAL)
+				resolved_namespace = controls_namespace;
+			else if (CompareStringOrdinal(name_text, (int)name_length, L"FrameworkElement", -1, FALSE) == CSTR_EQUAL)
+				resolved_namespace = framework_namespace;
+			else
+				resolved_namespace = windows_controls_namespace;
+			resolved_namespace_length = (UINT32)lstrlenW(resolved_namespace);
+		} else {
+			{ raven_trace_note("raven-xaml: E_INVALIDARG at xaml_loader.c:278\n"); { RAVEN_XAML_INVALIDARG(); return E_INVALIDARG; } }
+		}
+		if (!resolved_namespace_length)
 			{ raven_trace_note("raven-xaml: E_INVALIDARG at xaml_loader.c:282\n"); { RAVEN_XAML_INVALIDARG(); return E_INVALIDARG; } }
-		for (UINT32 index = 0; index < namespace_length; ++index)
-			if (namespace_text[index] == L';')
+		for (UINT32 index = 0; index < resolved_namespace_length; ++index)
+			if (resolved_namespace[index] == L';')
 				{ raven_trace_note("raven-xaml: E_INVALIDARG at xaml_loader.c:285\n"); { RAVEN_XAML_INVALIDARG(); return E_INVALIDARG; } }
 	} else {
 		if (namespace_id >= m->namespace_count)
@@ -295,15 +319,17 @@ static HRESULT metadata_type_name(const struct metadata *m, uint32_t id, WCHAR *
 		namespace_name_id = read_u32(m->data + m->namespaces + 4 + (size_t)namespace_id * 8 + 4);
 		if (FAILED(metadata_string(m, namespace_name_id, &namespace_text, &namespace_length)))
 			{ raven_trace_note("raven-xaml: E_INVALIDARG at xaml_loader.c:291\n"); { RAVEN_XAML_INVALIDARG(); return E_INVALIDARG; } }
+		resolved_namespace = namespace_text;
+		resolved_namespace_length = namespace_length;
 	}
-	if ((size_t)namespace_length + 1 + name_length + 1 > capacity)
+	if ((size_t)resolved_namespace_length + 1 + name_length + 1 > capacity)
 		{ raven_trace_note("raven-xaml: E_INVALIDARG at xaml_loader.c:294\n"); { RAVEN_XAML_INVALIDARG(); return E_INVALIDARG; } }
-	for (UINT32 index = 0; index < namespace_length; ++index)
-		buffer[index] = namespace_text[index];
-	buffer[namespace_length] = L'.';
+	for (UINT32 index = 0; index < resolved_namespace_length; ++index)
+		buffer[index] = resolved_namespace[index];
+	buffer[resolved_namespace_length] = L'.';
 	for (UINT32 index = 0; index < name_length; ++index)
-		buffer[namespace_length + 1 + index] = name_text[index];
-	*length = namespace_length + 1 + name_length;
+		buffer[resolved_namespace_length + 1 + index] = name_text[index];
+	*length = resolved_namespace_length + 1 + name_length;
 	return S_OK;
 }
 
