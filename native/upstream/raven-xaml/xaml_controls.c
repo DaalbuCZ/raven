@@ -4944,6 +4944,9 @@ HRESULT raven_xaml_frame_render_child(IInspectable *object, IInspectable **out)
 		*out = templated;
 		return S_OK;
 	}
+	const HRESULT splitview_result = raven_xaml_splitview_render_child(object, out);
+	if (splitview_result == S_OK && *out)
+		return S_OK;
 	const HRESULT queried = object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIFrame, (void **)&frame);
 	if (FAILED(queried) || !frame) {
 		if (InterlockedIncrement(&trace_count) <= 32) {

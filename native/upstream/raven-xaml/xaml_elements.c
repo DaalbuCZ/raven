@@ -8194,6 +8194,29 @@ HRESULT raven_xaml_grid_render_child(IInspectable *object, UINT32 index, IInspec
 	return S_OK;
 }
 
+/* SplitView is a Control, not a Panel or ContentControl. Its main visual child is stored on the ISplitView.Content
+ * property, so the generic single-child render walk must ask this face directly or the dashboard stays blank. */
+HRESULT raven_xaml_splitview_render_child(IInspectable *object, IInspectable **out)
+{
+	struct splitview_part *splitview = NULL;
+	if (!out)
+		return E_POINTER;
+	*out = NULL;
+	if (!object || FAILED(object->lpVtbl->QueryInterface(object,
+		&IID___x_ABI_CWindows_CUI_CXaml_CControls_CISplitView, (void **)&splitview)) || !splitview)
+		return S_FALSE;
+	if (splitview->lpVtbl == &splitview_table && splitview->owner->shape == grid_shape_splitview &&
+		splitview->owner->splitview_content) {
+		*out = splitview->owner->splitview_content;
+		(*out)->lpVtbl->AddRef(*out);
+	}
+	if (GetEnvironmentVariableA("RAVEN_TRACE_FRAME_CONTENT", NULL, 0)) {
+		raven_trace_frame_content_pair("splitview object/content ", object, *out);
+	}
+	IInspectable_Release((IInspectable *)splitview);
+	return S_OK;
+}
+
 HRESULT raven_xaml_panel_render_child(IInspectable *object, UINT32 index, IInspectable **out)
 {
 	panel1 *panel = NULL;
@@ -8538,7 +8561,10 @@ static HRESULT WINAPI element_factory_activate(IActivationFactory *iface, IInspe
 	} else if (self->kind == element_menu_flyout_item) {
 		struct textblock *item = create_textblock_named(menu_flyout_item_class);
 		if (!item) return E_OUTOFMEMORY;
-		*out = (IInspectable *)item;
+		/* MenuFlyoutItem's default WinRT interface is IMenuFlyoutItem. Returning the
+		 * backing TextBlock face makes .NET Native project the instance with the wrong
+		 * default interface even though QueryInterface can later find the menu-item face. */
+		*out = (IInspectable *)&item->menu_flyout_item;
 	} else if (self->kind == element_autosuggestbox) {
 		struct textblock *box = create_textblock_named(autosuggestbox_class);
 		if (!box) return E_OUTOFMEMORY;
@@ -8786,10 +8812,14 @@ static HRESULT WINAPI menu_flyout_item_create_instance(menu_flyout_item_factory_
 	if (!instance || (base_interface && !inner_interface)) return E_POINTER;
 	*(IInspectable **)(uintptr_t)instance = NULL;
 	if (inner_interface) *(IInspectable **)(uintptr_t)inner_interface = NULL;
-	if (base_interface) return E_NOINTERFACE;
+	if (base_interface) {
+		raven_trace_note("raven-xaml: MenuFlyoutItem CreateInstance base composition refused\n");
+		return E_NOINTERFACE;
+	}
 	item = create_textblock_named(menu_flyout_item_class);
 	if (!item) return E_OUTOFMEMORY;
-	*(IInspectable **)(uintptr_t)instance = (IInspectable *)item;
+	*(IInspectable **)(uintptr_t)instance = (IInspectable *)&item->menu_flyout_item;
+	raven_trace_note("raven-xaml: MenuFlyoutItem CreateInstance S_OK\n");
 	return S_OK;
 }
 

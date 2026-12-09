@@ -273,6 +273,7 @@ IInspectable *raven_xaml_routed_event_args_create(void);
 void raven_xaml_element_loaded_tree(IInspectable *root);
 HRESULT raven_xaml_grid_render_child(IInspectable *object, UINT32 index, IInspectable **out);
 HRESULT raven_xaml_panel_render_child(IInspectable *object, UINT32 index, IInspectable **out);
+HRESULT raven_xaml_splitview_render_child(IInspectable *object, IInspectable **out);
 HRESULT raven_xaml_frame_render_child(IInspectable *object, IInspectable **out);
 BOOL raven_application_notify(DWORD reason, void *reserved);
 
