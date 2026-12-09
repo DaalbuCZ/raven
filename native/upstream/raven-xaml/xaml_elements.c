@@ -91,6 +91,7 @@ static const IID iid_menu_flyout_item = {0x160775cf, 0xb598, 0x44af, {0xa4,0x88,
 static const IID iid_menu_flyout_item2 = {0x0ae266eb, 0x028c, 0x4423, {0xa8,0xe3,0x98,0x9f,0xd9,0xdd,0x71,0x26}};
 /* Windows.Foundation.UniversalApiContract: IMenuFlyoutItemBase. */
 static const IID iid_menu_flyout_item_base = {0xf9b56047, 0x8da6, 0x4730, {0x92,0x08,0x14,0x41,0x25,0xc6,0xb3,0x96}};
+static const IID iid_menu_flyout_separator = {0x71fa2b7d, 0x0b51, 0x4950, {0xa1,0xa4,0xbb,0xc4,0x2e,0xac,0x4c,0x12}};
 /* Windows.Foundation.UniversalApiContract: IMenuFlyoutItem3. */
 static const IID iid_menu_flyout_item3 = {0x9727b2e3, 0xb2b6, 0x49dc, {0x8c,0x22,0xe0,0x13,0x8b,0x94,0x15,0x59}};
 static const IID iid_menu_flyout = {0xad3210f1, 0x985b, 0x4171, {0xbb, 0xba, 0x67, 0xbc, 0xc7, 0x29, 0x64, 0x9b}};
@@ -205,6 +206,7 @@ static const IID *const element_family_iids[] = {
 	&iid_menu_flyout_item,
 	&iid_menu_flyout_item2,
 	&iid_menu_flyout_item_base,
+	&iid_menu_flyout_separator,
 	&iid_menu_flyout_item3,
 	&iid_menu_flyout,
 	&iid_flyout,
@@ -3481,8 +3483,18 @@ static HRESULT WINAPI textblock_query(textblock1 *iface, REFIID iid, void **out)
 		*out = &self->menu_flyout_item2;
 		return S_OK;
 	}
-	if (((struct textblock *)iface)->runtime_class_name == menu_flyout_item_class &&
+	if ((((struct textblock *)iface)->runtime_class_name == menu_flyout_item_class ||
+		((struct textblock *)iface)->runtime_class_name == menu_flyout_separator_class) &&
 		equal_iid(iid, &iid_menu_flyout_item_base)) {
+		struct textblock *self = (struct textblock *)iface;
+		self->menu_flyout_item_base.lpVtbl = &menu_flyout_item_base_table;
+		self->menu_flyout_item_base.owner = self;
+		InterlockedIncrement(&self->refs);
+		*out = &self->menu_flyout_item_base;
+		return S_OK;
+	}
+	if (((struct textblock *)iface)->runtime_class_name == menu_flyout_separator_class &&
+		equal_iid(iid, &iid_menu_flyout_separator)) {
 		struct textblock *self = (struct textblock *)iface;
 		self->menu_flyout_item_base.lpVtbl = &menu_flyout_item_base_table;
 		self->menu_flyout_item_base.owner = self;
