@@ -795,15 +795,13 @@ static const frame_theme_vtbl frame_theme_table = {
  * The private face Microsoft.UI.Xaml.dll asks of the OS XAML peer it keeps in its CoreServices singleton. The
  * traced launch reaches exactly one call: the second method (vtable slot 7) with the class name of the control
  * whose DXAML core is being constructed ("Microsoft.UI.Xaml.Controls.ProgressRing") boxed as IReference<String>,
- * HRESULT-checked by the caller. The first method has no observed caller; answering it E_NOTIMPL with a note
- * keeps the unobserved path diagnosable instead of silently wrong. */
+ * HRESULT-checked by the caller. Shapr3D invokes the first method while building Dashboard's MenuBarItem peer;
+ * it carries no out parameter, so returning S_OK lets XAML finish constructing the page. */
 static HRESULT WINAPI frame_peer_bridge_method1(frame_peer_bridge_part *iface, void *argument)
 {
-	char note[80];
+	(void)iface;
 	(void)argument;
-	wsprintfA(note, "raven-frame: peer bridge method1\n");
-	OutputDebugStringA(note);
-	return E_NOTIMPL;
+	return S_OK;
 }
 static HRESULT WINAPI frame_peer_bridge_class_name(frame_peer_bridge_part *iface, IUnknown *value)
 {
