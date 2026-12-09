@@ -329,6 +329,21 @@ static void entry_release_deferred(struct dictionary_entry *entry)
 	if (release) release(context);
 }
 
+static BOOL trace_framework_resources(void);
+static int key_is_string(IInspectable *key, HSTRING *text);
+
+static BOOL trace_dashboard_key(const WCHAR *text)
+{
+	static const WCHAR *prefixes[] = {L"Dashboard", L"ProjectsGridView", L"ContentSection", L"WrapGrid"};
+	if (!text) return FALSE;
+	for (UINT32 i = 0; i < ARRAYSIZE(prefixes); ++i) {
+		const WCHAR *left = text, *right = prefixes[i];
+		while (*right && *left == *right) { ++left; ++right; }
+		if (!*right) return TRUE;
+	}
+	return FALSE;
+}
+
 static HRESULT entry_read(struct dictionary *owner, struct dictionary_store *store, IInspectable *key,
 	struct dictionary_entry *entry, IInspectable **out)
 {
@@ -336,6 +351,20 @@ static HRESULT entry_read(struct dictionary *owner, struct dictionary_store *sto
 	if (!entry) return E_BOUNDS;
 	if (entry->realize) {
 		HRESULT result = entry->realize(entry->deferred, (IInspectable *)&owner->resource, entry->token);
+		if (trace_framework_resources()) {
+			HSTRING text = NULL;
+			char note[384];
+			UINT32 length = 0;
+			const WCHAR *raw = NULL;
+			if (key_is_string(key, &text)) raw = WindowsGetStringRawBuffer(text, &length);
+			if (trace_dashboard_key(raw)) {
+				wsprintfA(note, "entry_read owner=%08lx%08lx result=0x%08lx key=<%.*S>\r\n",
+					(unsigned long)((uintptr_t)owner >> 32), (unsigned long)(uintptr_t)owner, (unsigned long)result,
+					length < 100 ? (int)length : 100, raw);
+				raven_trace_resource_note(note);
+			}
+			WindowsDeleteString(text);
+		}
 		if (FAILED(result)) return result;
 		/* Realization may grow the store or replace several aliases. */
 		entry = store_find(store, key);
@@ -555,6 +584,8 @@ extern void raven_xaml_set_pending_theme(const WCHAR *theme, UINT32 length);
  * the framework dictionary keeps what it can. The loaders run on the calling thread only. */
 static int g_tolerant_adopt;
 
+static BOOL trace_framework_resources(void);
+
 static HRESULT adopt_source(struct dictionary *self, IInspectable *locator)
 {
 	static const WCHAR scheme[] = L"ms-appx://";
@@ -570,11 +601,13 @@ static HRESULT adopt_source(struct dictionary *self, IInspectable *locator)
 	UINT32 length = 0, path_length, bytes = 0;
 	struct dictionary *loaded = NULL;
 	HRESULT result;
+	const char *trace_stage = "query";
 	if (!locator)
 		{ raven_trace_note("raven-xaml: E_INVALIDARG at xaml_dictionary.c:468\n"); { RAVEN_XAML_INVALIDARG(); return E_INVALIDARG; } }
 	result = IInspectable_QueryInterface(locator, &IID___x_ABI_CWindows_CFoundation_CIUriRuntimeClass, (void **)&uri);
 	if (FAILED(result))
 		return result;
+	trace_stage = "absolute-uri";
 	result = uri->lpVtbl->get_AbsoluteUri(uri, &absolute);
 	uri->lpVtbl->Release(uri);
 	if (FAILED(result))
@@ -623,6 +656,7 @@ static HRESULT adopt_source(struct dictionary *self, IInspectable *locator)
 		result = raven_pri_get_blob(path, path_length, &blob, &bytes);
 	if (FAILED(result))
 		goto done;
+	trace_stage = "allocate-dictionary";
 	if (!(loaded = create_dictionary())) {
 		result = E_OUTOFMEMORY;
 		goto done;
@@ -630,6 +664,7 @@ static HRESULT adopt_source(struct dictionary *self, IInspectable *locator)
 	UINT32 current_theme_length = 0;
 	const WCHAR *current_theme = raven_xaml_get_current_theme(&current_theme_length);
 	raven_xaml_set_pending_theme(current_theme, current_theme_length);
+	trace_stage = "load-xbf";
 	if (g_tolerant_adopt)
 		result = raven_xaml_load_into_tolerant(blob, bytes, (IInspectable *)&loaded->resource);
 	else
@@ -637,6 +672,7 @@ static HRESULT adopt_source(struct dictionary *self, IInspectable *locator)
 	raven_xaml_set_pending_theme(NULL, 0);
 	if (FAILED(result))
 		goto done;
+	trace_stage = "adopt";
 	/* Adoption replaces the contents: the compiled markup sets Source on a fresh dictionary, and a WinRT caller that wants
 	 * to keep earlier entries can merge them in later. Both maps move — a document's ThemeDictionaries is as much part of it
 	 * as its own entries. The Uri becomes the Source only once the document landed. */
@@ -647,6 +683,21 @@ static HRESULT adopt_source(struct dictionary *self, IInspectable *locator)
 	self->source = locator;
 	locator->lpVtbl->AddRef(locator);
 done:
+	if (trace_framework_resources()) {
+		char note[1200], uri_text[768] = "<unavailable>";
+		if (absolute) {
+			const WCHAR *raw = WindowsGetStringRawBuffer(absolute, NULL);
+			if (raw)
+				WideCharToMultiByte(CP_UTF8, 0, raw, -1, uri_text, ARRAYSIZE(uri_text), NULL, NULL);
+		}
+		wsprintfA(note, "source self=%08lx%08lx loaded=%08lx%08lx resource=%08lx%08lx stage=%s hr=0x%08lx entries=%u themes=%u uri=<%s>\r\n",
+			(unsigned long)((uintptr_t)self >> 32), (unsigned long)(uintptr_t)self,
+			(unsigned long)((uintptr_t)loaded >> 32), (unsigned long)(uintptr_t)loaded,
+			(unsigned long)((uintptr_t)(loaded ? &loaded->resource : NULL) >> 32),
+			(unsigned long)(uintptr_t)(loaded ? &loaded->resource : NULL), trace_stage, (unsigned long)result,
+			loaded ? loaded->store.count : 0, loaded ? loaded->themes.count : 0, uri_text);
+		raven_trace_resource_note(note);
+	}
 	if (loaded)
 		dictionary_release(loaded);
 	WindowsDeleteString(absolute);
@@ -1014,10 +1065,14 @@ static HRESULT map_read(struct map_part *part, IInspectable *key, IInspectable *
 				result = framework_dictionary_lookup(raw, length, value);
 			}
 			if (FAILED(result)) {
-				char note[192];
-				wsprintfA(note, "raven-xaml: map Lookup E_BOUNDS key=<%.*S> size=%u merged=%u\n", length < 80 ? (int)length : 80,
-					raw, part->owner->store.count, part->owner->merged ? part->owner->merged->count : 0);
-				raven_trace_note(note);
+				if (trace_framework_resources() && trace_dashboard_key(raw)) {
+					char note[256];
+					wsprintfA(note, "map miss owner=%08lx%08lx result=0x%08lx key=<%.*S> size=%u merged=%u\r\n",
+						(unsigned long)((uintptr_t)part->owner >> 32), (unsigned long)(uintptr_t)part->owner,
+						(unsigned long)result, length < 100 ? (int)length : 100, raw,
+						part->owner->store.count, part->owner->merged ? part->owner->merged->count : 0);
+					raven_trace_resource_note(note);
+				}
 			}
 			WindowsDeleteString(text);
 			return result;
@@ -1174,6 +1229,14 @@ HRESULT raven_xaml_dictionary_defer(IInspectable *object, const WCHAR *text, UIN
 	/* The insert pass hands back the entry it found or appended, so the deferred state lands on it directly — the second
 	 * find the old shape ran answered exactly this entry, with the whole store scanned twice for it. */
 	entry = map_insert_entry(&self->store, key, NULL, NULL, &result);
+	if (trace_framework_resources() && trace_dashboard_key(text)) {
+		char note[160];
+		wsprintfA(note, "defer owner=%08lx%08lx resource=%08lx%08lx result=0x%08lx count=%u key=<%.*S>\r\n",
+			(unsigned long)((uintptr_t)self >> 32), (unsigned long)(uintptr_t)self,
+			(unsigned long)((uintptr_t)&self->resource >> 32), (unsigned long)(uintptr_t)&self->resource,
+			(unsigned long)result, self->store.count, length < 100 ? (int)length : 100, text);
+		raven_trace_resource_note(note);
+	}
 	if (SUCCEEDED(result) && entry) {
 		entry->deferred = context; entry->token = token; entry->realize = realize; entry->release = release;
 	}
@@ -1874,6 +1937,12 @@ static const WCHAR framework_themes[][64] = {
 	L"Microsoft.UI.Xaml/Themes/21h1_generic.xaml",
 };
 
+static BOOL trace_framework_resources(void)
+{
+	char value[2];
+	return GetEnvironmentVariableA("RAVEN_TRACE_FRAMEWORK_RESOURCES", value, ARRAYSIZE(value)) != 0;
+}
+
 static void merge_framework_dictionaries(struct dictionary *dictionary, const WCHAR *package, UINT32 package_length)
 {
 	g_tolerant_adopt = 1;
@@ -1905,6 +1974,11 @@ static void merge_framework_dictionaries(struct dictionary *dictionary, const WC
 		if (SUCCEEDED(result)) {
 			result = adopt_source(loaded, uri);
 			uri->lpVtbl->Release(uri);
+		}
+		if (trace_framework_resources()) {
+			char note[128];
+			wsprintfA(note, "raven-xaml: framework theme %u load hr=0x%08lx\n", file, (unsigned long)result);
+			raven_trace_resource_note(note);
 		}
 		if (SUCCEEDED(result)) {
 			/* The framework content merges behind the dictionary itself, newest-last: its keys answer only when the
@@ -1947,9 +2021,22 @@ HRESULT raven_xaml_dictionary_create_controls_resources(IInspectable **out)
 			break;
 		if (!name || !(length = (UINT32)lstrlenW(name)))
 			continue;
-		if (raven_xaml_package_dependency_path(index, path, MAX_PATH) != S_OK)
+		result = raven_xaml_package_dependency_path(index, path, MAX_PATH);
+		if (result != S_OK) {
+			if (trace_framework_resources()) {
+				char note[128];
+				wsprintfA(note, "raven-xaml: framework dependency %u path hr=0x%08lx\n", index, (unsigned long)result);
+				OutputDebugStringA(note);
+			}
 			continue;
-		if (raven_pri_open_map(name, length, path) != S_OK)
+		}
+		result = raven_pri_open_map(name, length, path);
+		if (trace_framework_resources()) {
+			char note[128];
+			wsprintfA(note, "raven-xaml: framework dependency %u map hr=0x%08lx\n", index, (unsigned long)result);
+			raven_trace_resource_note(note);
+		}
+		if (result != S_OK)
 			continue;
 		if (length > ARRAYSIZE(L"Microsoft.UI.Xaml.") - 1 &&
 			CompareStringOrdinal(name, (int)(ARRAYSIZE(L"Microsoft.UI.Xaml.") - 1), L"Microsoft.UI.Xaml.", -1, TRUE) == CSTR_EQUAL)

@@ -1638,7 +1638,7 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 			}
 		}
 		record.exception = call[2];
-		if (error == 0x80131509U && record.exception && std::getenv("RAVEN_DUMP_MANAGED_EXCEPTION")) try {
+		if (record.exception && std::getenv("RAVEN_DUMP_MANAGED_EXCEPTION")) try {
 			const auto classify = [&context, &call](uint64_t value) {
 				for (const auto &[name, module] : context.modules.all())
 					if (value >= module->loaded.base() && value < module->loaded.base() + module->image.image_size) {
@@ -1665,13 +1665,14 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 					return std::string("unreadable");
 				}
 			};
-			std::fprintf(stderr, "raven: managed exception fields");
+			std::fprintf(stderr, "raven: managed exception fields hresult=%08x object=%llx", error,
+				static_cast<unsigned long long>(record.exception));
 			for (size_t offset = 0; offset < 0x80; offset += sizeof(uint64_t)) {
 				const auto bytes = call.process.read_memory(record.exception + offset, sizeof(uint64_t));
 				uint64_t value = 0;
 				std::memcpy(&value, bytes.data(), sizeof value);
 				const auto kind = classify(value);
-				std::fprintf(stderr, " +%02zx=%s", offset, kind.c_str());
+				std::fprintf(stderr, " +%02zx=%llx(%s)", offset, static_cast<unsigned long long>(value), kind.c_str());
 			}
 			std::fprintf(stderr, "\n");
 		} catch (const std::exception &) {

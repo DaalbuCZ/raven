@@ -64,6 +64,23 @@ static LONG render_ready;
 static LONG render_trace_count;
 static LONG render_pass_trace_count;
 static LONG render_text_trace_count;
+static IInspectable *render_traced_page;
+
+/* A navigation can replace a nested Frame's hosted tree after the welcome page has consumed the
+ * ordinary render trace budget. Reset from Frame::Navigate so the new page gets a clean trace. */
+void raven_xaml_render_page_changed(IInspectable *page)
+{
+	if (!GetEnvironmentVariableA("RAVEN_TRACE_DASHBOARD_TREE", NULL, 0) || !page)
+		return;
+	if (page != render_traced_page) {
+		render_traced_page = page;
+		InterlockedExchange(&render_trace_count, 0);
+		InterlockedExchange(&render_text_trace_count, 0);
+		char line[128];
+		wsprintfA(line, "raven-render: navigation page changed child=%p trace budget reset\n", page);
+		raven_trace_note(line);
+	}
+}
 
 static void render_trace(IInspectable *element, enum element_render_kind kind, COLORREF color, BYTE alpha,
 	float width, float height, UINT32 child_count, float x, float y)

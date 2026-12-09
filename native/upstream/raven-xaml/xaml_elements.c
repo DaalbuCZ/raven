@@ -1656,6 +1656,11 @@ static HRESULT WINAPI splitview_get_content(IInspectable *iface, ui_element **va
 static HRESULT WINAPI splitview_put_content(IInspectable *iface, ui_element *value)
 {
 	struct grid *self = ((struct splitview_part *)iface)->owner;
+	if (GetEnvironmentVariableA("RAVEN_TRACE_FRAME_CONTENT", NULL, 0)) {
+		char note[160];
+		wsprintfA(note, "raven-xaml: SplitView put_Content owner=%p value=%p\n", self, value);
+		raven_trace_note(note);
+	}
 	if (value) value->lpVtbl->AddRef(value);
 	if (self->splitview_content) IInspectable_Release(self->splitview_content);
 	self->splitview_content = (IInspectable *)value;
@@ -7275,6 +7280,12 @@ HRESULT raven_xaml_elements_set_object(IInspectable *object, const WCHAR *name, 
 			&IID___x_ABI_CWindows_CUI_CXaml_CControls_CISplitView, (void **)&splitview)) && splitview) {
 			if (splitview->lpVtbl == &splitview_table && splitview->owner->shape == grid_shape_splitview) {
 				struct grid *self = splitview->owner;
+				if (GetEnvironmentVariableA("RAVEN_TRACE_FRAME_CONTENT", NULL, 0)) {
+					char note[192];
+					wsprintfA(note, "raven-xaml: SplitView object property %s owner=%p value=%p\n",
+						same_text(name, length, L"Content") ? "Content" : "Pane", self, value);
+					raven_trace_note(note);
+				}
 				IInspectable **slot = same_text(name, length, L"Content") ?
 					&self->splitview_content : &self->splitview_pane;
 				if (value)
@@ -8471,6 +8482,8 @@ DEFINE_GUID(IID_menu_flyout_item_factory, 0xc5aa39e2, 0x44f3, 0x455e, 0x9c, 0x5b
 static HRESULT WINAPI element_factory_query(IActivationFactory *iface, REFIID iid, void **out)
 {
 	struct element_factory *self = (struct element_factory *)iface;
+	if (self->kind == element_menu_flyout_item && iid && equal_iid(iid, &IID_menu_flyout_item_factory))
+		raven_trace_note("raven-xaml: MenuFlyoutItem factory QI IMenuFlyoutItemFactory\n");
 	if (!out)
 		return E_POINTER;
 	*out = NULL;
@@ -8862,6 +8875,12 @@ static HRESULT WINAPI menu_flyout_item_create_instance(menu_flyout_item_factory_
 {
 	struct textblock *item;
 	(void)This;
+	{
+		char line[160];
+		wsprintfA(line, "raven-xaml: MenuFlyoutItem CreateInstance base=%p inner=%p instance=%p\n",
+			(void *)(uintptr_t)base_interface, (void *)(uintptr_t)inner_interface, (void *)(uintptr_t)instance);
+		raven_trace_note(line);
+	}
 	if (!instance || (base_interface && !inner_interface)) return E_POINTER;
 	*(IInspectable **)(uintptr_t)instance = NULL;
 	if (inner_interface) *(IInspectable **)(uintptr_t)inner_interface = NULL;
@@ -9264,9 +9283,10 @@ HRESULT raven_xaml_elements_factory(HSTRING name, IActivationFactory **out)
 		factory = &menu_flyout_separator_factory;
 	else if (same_text(text, length, items_repeater_class))
 		factory = &items_repeater_factory;
-	else if (same_text(text, length, menu_flyout_item_class))
+	else if (same_text(text, length, menu_flyout_item_class)) {
+		raven_trace_note("raven-xaml: MenuFlyoutItem activation factory selected\n");
 		factory = &menu_flyout_item_factory;
-	else if (same_text(text, length, autosuggestbox_class))
+	} else if (same_text(text, length, autosuggestbox_class))
 		factory = &autosuggestbox_factory;
 	else if (same_text(text, length, listview_class))
 		factory = &listview_factory;

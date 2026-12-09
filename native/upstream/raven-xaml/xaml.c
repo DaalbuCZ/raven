@@ -71,6 +71,61 @@ void raven_trace_note(const char *text)
 	OutputDebugStringA(text);
 }
 
+/* A compact, append-only channel for the high-volume XBF resource trace. */
+void raven_trace_resource_note(const char *text)
+{
+	static volatile LONG sequence;
+	char enabled[2];
+	char path[128];
+	DWORD written;
+	HANDLE file;
+	const DWORD process = GetCurrentProcessId(), thread = GetCurrentThreadId();
+	const LONG ticket = InterlockedIncrement(&sequence);
+	if (!text || !GetEnvironmentVariableA("RAVEN_TRACE_FRAMEWORK_RESOURCES", enabled, sizeof(enabled)))
+		return;
+	wsprintfA(path, "C:\\Windows\\Temp\\RavenResourceTrace-%08lx-%08lx-%08lx.txt", process, thread, (DWORD)ticket);
+	file = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+	if (file == INVALID_HANDLE_VALUE)
+		return;
+	WriteFile(file, text, lstrlenA(text), &written, NULL);
+	CloseHandle(file);
+}
+
+/* Keep the small frame identity trace atomic; OutputDebugStringA messages from
+ * Shapr's many worker threads otherwise interleave with these diagnostics. */
+void raven_trace_frame_content(const char *text)
+{
+	char enabled[2];
+	DWORD written;
+	HANDLE file;
+	if (!text || !GetEnvironmentVariableA("RAVEN_TRACE_FRAME_CONTENT", enabled, sizeof(enabled)))
+		return;
+	file = CreateFileA("C:\\Windows\\Temp\\RavenFrameTrace.txt", FILE_APPEND_DATA,
+		FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+	if (file == INVALID_HANDLE_VALUE)
+		return;
+	WriteFile(file, text, lstrlenA(text), &written, NULL);
+	CloseHandle(file);
+}
+
+void raven_trace_frame_content_pair(const char *label, const void *first, const void *second)
+{
+	static const char digits[] = "0123456789abcdef";
+	char line[192], *out = line;
+	const void *values[2] = {first, second};
+	for (const char *scan = label; scan && *scan && out < line + sizeof(line) - 1; ++scan)
+		*out++ = *scan;
+	for (unsigned n = 0; n < 2; ++n) {
+		uintptr_t value = (uintptr_t)values[n];
+		for (unsigned i = sizeof(value) * 2; i > 0 && out < line + sizeof(line) - 1; --i)
+			*out++ = digits[(value >> ((i - 1) * 4)) & 0xf];
+		if (n == 0 && out < line + sizeof(line) - 1) *out++ = ' ';
+	}
+	if (out < line + sizeof(line) - 2) { *out++ = '\r'; *out++ = '\n'; }
+	*out = 0;
+	raven_trace_frame_content(line);
+}
+
 void raven_trace_invalidarg_site(const char *source, unsigned line_number)
 {
 	static volatile LONG emitted;

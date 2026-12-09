@@ -275,6 +275,7 @@ HRESULT raven_xaml_grid_render_child(IInspectable *object, UINT32 index, IInspec
 HRESULT raven_xaml_panel_render_child(IInspectable *object, UINT32 index, IInspectable **out);
 HRESULT raven_xaml_splitview_render_child(IInspectable *object, IInspectable **out);
 HRESULT raven_xaml_frame_render_child(IInspectable *object, IInspectable **out);
+void raven_xaml_render_page_changed(IInspectable *page);
 BOOL raven_application_notify(DWORD reason, void *reserved);
 
 /* The ControlTemplate surface (xaml_controls.c): raven_xaml_control_template_root answers S_OK for an engine
@@ -308,3 +309,6 @@ HRESULT raven_xaml_elements_set_integer(IInspectable *object, const WCHAR *name,
 /* A member the component does not serve names itself in the trace, so the guest's next wall is legible. */
 void raven_trace_not_implemented(const char *function);
 void raven_trace_note(const char *text);
+void raven_trace_resource_note(const char *text);
+void raven_trace_frame_content(const char *text);
+void raven_trace_frame_content_pair(const char *label, const void *first, const void *second);

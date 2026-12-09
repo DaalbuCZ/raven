@@ -2743,6 +2743,32 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 								<< (repeat_hits ? " for " + std::to_string(repeat_hits) + " hits\n" : " for " + std::to_string(count) + " instructions\n");
 							auto trace_break = [&modules, &process, address](uint64_t rip) {
 								const auto registers = process.context().registers;
+								if (rip == address) {
+									if (const char *wanted = std::getenv("RAVEN_BREAK_EXEC_CALLER")) try {
+										const std::string caller_spec(wanted);
+										const auto caller_plus = caller_spec.find('+');
+										if (caller_plus == std::string::npos) return;
+										const auto caller_name = caller_spec.substr(0, caller_plus);
+										const uint64_t caller_offset = std::stoull(caller_spec.substr(caller_plus + 1), nullptr, 16);
+										uint64_t return_address = 0;
+										const auto return_bytes = process.read_memory(registers.rsp, sizeof return_address);
+										std::memcpy(&return_address, return_bytes.data(), sizeof return_address);
+										bool matched = false;
+										for (const auto &[name, module] : modules.all()) {
+											if (!equal_fold(from_utf8(name), from_utf8(caller_name)) ||
+												return_address < module->loaded.base() ||
+												return_address >= module->loaded.base() + module->image.image_size)
+												continue;
+											const uint64_t offset = return_address - module->loaded.base();
+											matched = offset == caller_offset || offset + 0x10000 == caller_offset ||
+												caller_offset + 0x10000 == offset;
+											break;
+										}
+										if (!matched) return;
+									} catch (const std::exception &) {
+										return;
+									}
+								}
 								std::cerr << "exec-step";
 								for (const auto &[name, module] : modules.all())
 									if (rip >= module->loaded.base() && rip < module->loaded.base() + module->image.image_size)
@@ -2776,9 +2802,9 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 						std::cerr << std::dec << '\n';
 					} catch (const std::exception &) {
 					}
-									for (const auto [name, object] : {std::pair{"rcx", registers.rcx}, std::pair{"r8", registers.r8}}) {
+								for (const auto [name, object] : {std::pair{"rcx", registers.rcx}, std::pair{"rdx", registers.rdx}, std::pair{"r8", registers.r8}, std::pair{"r9", registers.r9}}) {
 										try {
-											const auto bytes = process.read_memory(object, 0x40);
+										const auto bytes = process.read_memory(object, 0x80);
 											std::cerr << "raven: execute breakpoint " << name << " object " << std::hex << object << ':';
 											for (size_t offset = 0; offset + sizeof(uint64_t) <= bytes.size(); offset += sizeof(uint64_t)) {
 												uint64_t value = 0;

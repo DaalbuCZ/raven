@@ -154,6 +154,9 @@ struct WaylandPresentation::State {
 	// from a press, so the move begins with the next press on that window, as a click ends the move on Windows; a key cancels it.
 	uint32_t buttons_down=0;
 	uint64_t pending_move=0;
+	bool automation_click_sent=false;
+	uint64_t automation_click_target=0;
+	std::chrono::steady_clock::time_point automation_click_due{};
 	const char *input_error="unsupported native input event or input queue exhaustion";
 	std::vector<DesktopEvent> pending;
 	// Host selection: text offered by other clients is fetched on demand, text from the guest is served to whoever asks.
@@ -1097,6 +1100,25 @@ DesktopPresentation WaylandPresentation::callbacks()
 		if (!state->display) { if (budget.count()>0) ::poll(nullptr,0,int(budget.count())); return events; }
 		state->events(budget);
 		events.swap(state->pending);
+		if (!state->automation_click_sent && !state->automation_click_target && std::getenv("RAVEN_WAYLAND_CLICK_ONCE")) {
+			for (const auto &[handle,surface] : state->surfaces) {
+				if (surface->is_popup || !surface->configured) continue;
+				state->automation_click_target=handle;
+				state->automation_click_due=std::chrono::steady_clock::now()+std::chrono::seconds(3);
+				fprintf(stderr,"raven: one-shot Wayland pointer click scheduled\n");
+				break;
+			}
+		}
+		// Wait until the hosted HWND has entered Raven's window registry before routing this one-shot click.
+		if (!state->automation_click_sent && state->automation_click_target &&
+			std::chrono::steady_clock::now()>=state->automation_click_due) {
+			state->automation_click_sent=true;
+			constexpr int32_t click_x=456,click_y=346;
+			events.push_back({state->automation_click_target,0,0,0,DesktopEventKind::pointer_motion,click_x,click_y});
+			events.push_back({state->automation_click_target,0x110,1,0,DesktopEventKind::pointer_button,click_x,click_y});
+			events.push_back({state->automation_click_target,0x110,0,0,DesktopEventKind::pointer_button,click_x,click_y});
+			fprintf(stderr,"raven: one-shot Wayland pointer click injected at %d,%d\n",click_x,click_y);
+		}
 		for (auto &[handle,surface] : state->surfaces) {
 			// The compositor maximized or restored the window itself, with a shortcut or a move holding its modifier: the program gets
 			// the system command Windows sends when the shell changes a window's state, once, so its style, caption and frame follow.

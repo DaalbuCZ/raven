@@ -1764,6 +1764,18 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 	const WCHAR *effective_theme, UINT32 effective_theme_length, size_t map_start, size_t map_limit,
 	struct deferred_frame *entry_frame);
 
+static BOOL trace_dashboard_resource(const WCHAR *text)
+{
+	static const WCHAR *prefixes[] = {L"Dashboard", L"ProjectsGridView", L"ContentSection", L"WrapGrid"};
+	if (!text) return FALSE;
+	for (UINT32 i = 0; i < ARRAYSIZE(prefixes); ++i) {
+		const WCHAR *left = text, *right = prefixes[i];
+		while (*right && *left == *right) { ++left; ++right; }
+		if (!*right) return TRUE;
+	}
+	return FALSE;
+}
+
 static HRESULT materialize_resource(IInspectable *dictionary, const WCHAR *key, UINT32 length)
 {
 	for (struct deferred_frame *frame = TlsGetValue(deferred_tls); frame; frame = frame->previous) {
@@ -1802,6 +1814,15 @@ static HRESULT materialize_resource(IInspectable *dictionary, const WCHAR *key, 
 			if (root) IInspectable_Release(root);
 			for (uint32_t j = 0; j < frame->map->capacity; ++j)
 				if (frame->map->entries[j].token == entry->token) frame->map->entries[j].loading = FALSE;
+			if (GetEnvironmentVariableA("RAVEN_TRACE_FRAMEWORK_RESOURCES", NULL, 0) && trace_dashboard_resource(text)) {
+				char note[384];
+				wsprintfA(note, "materialize dictionary=%08lx%08lx frame=%08lx%08lx result=0x%08lx applied=%u key=<%.*S>\r\n",
+					(unsigned long)((uintptr_t)dictionary >> 32), (unsigned long)(uintptr_t)dictionary,
+					(unsigned long)((uintptr_t)frame->dictionary >> 32), (unsigned long)(uintptr_t)frame->dictionary,
+					(unsigned long)result, entry->applied,
+					text_length < 100 ? (int)text_length : 100, text);
+				raven_trace_resource_note(note);
+			}
 			return FAILED(result) ? result : entry->applied ? S_OK : E_BOUNDS;
 		}
 	}
@@ -1935,6 +1956,14 @@ static HRESULT load_dictionary_content(const struct metadata *m, size_t begin, s
 	stream->begin = begin; stream->end = end; stream->deferral_depth = deferral_depth;
 	result = theme ? WindowsCreateString(theme, theme_length, &stream->theme) : S_OK;
 	if (SUCCEEDED(result)) result = resource_map_init(&stream->map, &stream->metadata, map_start, map_limit, end - begin);
+	if (GetEnvironmentVariableA("RAVEN_TRACE_FRAMEWORK_RESOURCES", NULL, 0) &&
+		stream->map.capacity == 32 && stream->map.remaining == 15) {
+		char note[192];
+		wsprintfA(note, "content map start=%u capacity=%u remaining=%u hr=0x%08lx target=%08lx%08lx\r\n",
+			(unsigned)map_start, stream->map.capacity, stream->map.remaining, (unsigned long)result,
+			(unsigned long)((uintptr_t)target >> 32), (unsigned long)(uintptr_t)target);
+		raven_trace_resource_note(note);
+	}
 	if (FAILED(result)) { deferred_stream_release(stream); return result; }
 	if (!stream->map.capacity) {
 		deferred_stream_release(stream);

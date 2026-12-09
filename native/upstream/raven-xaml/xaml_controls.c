@@ -799,9 +799,15 @@ static const frame_theme_vtbl frame_theme_table = {
  * it carries no out parameter, so returning S_OK lets XAML finish constructing the page. */
 static HRESULT WINAPI frame_peer_bridge_method1(frame_peer_bridge_part *iface, void *argument)
 {
-	(void)iface;
-	(void)argument;
-	return S_OK;
+ char note[128];
+ (void)iface;
+ wsprintfA(note, "raven-frame: peer bridge method1 argument=%08lx%08lx\n",
+  (unsigned long)((uintptr_t)argument >> 32), (unsigned long)(uintptr_t)argument);
+	OutputDebugStringA(note);
+ /* The method is reached while WinUI constructs Dashboard's MenuBarItem peer. The previous
+  * E_NOTIMPL reply aborts page initialization; this callback has no out parameter, so accept
+  * the notification while its exact private meaning is still being characterized. */
+ return S_OK;
 }
 static HRESULT WINAPI frame_peer_bridge_class_name(frame_peer_bridge_part *iface, IUnknown *value)
 {
@@ -1550,6 +1556,7 @@ static void dialog_handler_invoke(void *handler, void *operation, AsyncStatus st
 struct dialog_operation {
 	dialog_op_i iface;
 	IAsyncInfo info;
+	struct raven_tracker_part tracker;
 	struct {
 		LONG refs;
 		CRITICAL_SECTION lock;
@@ -1580,6 +1587,8 @@ static HRESULT WINAPI dialog_operation_query(dialog_op_i *iface, REFIID iid, voi
 		*out = iface;
 	else if (equal_iid(iid, &IID_IWeakReferenceSource))
 		*out = &self->weak;
+	else if (equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CHosting_CIReferenceTracker))
+		*out = &self->tracker;
 	else {
 		for (which = 0; which < 2 && !*out; ++which)
 			if (equal_iid(iid, &dialog_operation_instance_iids[which]))
@@ -1600,6 +1609,13 @@ static HRESULT WINAPI dialog_operation_query(dialog_op_i *iface, REFIID iid, voi
 	InterlockedIncrement(&self->core.refs);
 	return S_OK;
 }
+
+static HRESULT WINAPI dialog_operation_owner_query(void *owner, REFIID iid, void **out)
+{
+	struct dialog_operation *self = owner;
+	return dialog_operation_query(&self->iface, iid, out);
+}
+
 static ULONG WINAPI dialog_operation_addref(dialog_op_i *iface)
 { return (ULONG)InterlockedIncrement(&((struct dialog_operation *)iface)->core.refs); }
 static ULONG WINAPI dialog_operation_release(dialog_op_i *iface)
@@ -1769,6 +1785,7 @@ static struct dialog_operation *dialog_operation_new(void)
 	self->result = contentdialog_result_none;
 	InitializeCriticalSection(&self->core.lock);
 	raven_weak_source_init(&self->weak, self, &self->core.refs, (raven_weak_query_fn)dialog_operation_query);
+	raven_tracker_part_init(&self->tracker, self, &self->core.refs, dialog_operation_owner_query);
 	return self;
 }
 
@@ -1824,6 +1841,16 @@ static HRESULT WINAPI frame_contentdialog_show_async(contentdialog_i *iface, IIn
 			wsprintfA(note, "raven-xaml: ContentDialog.ShowAsync state content=%p title=%p primary=%s secondary=%s close=%s\n",
 				self->usercontrol_content, self->dialog_title, primary_text, secondary_text, close_text);
 			raven_trace_note(note);
+			{
+				char enabled[2], state[128];
+				if (GetEnvironmentVariableA("RAVEN_TRACE_DIALOG_STATE", enabled, sizeof(enabled))) {
+					DWORD written;
+					wsprintfA(state, "raven-xaml-dialog: content=%u title=%u primary-len=%u secondary-len=%u close-len=%u\n",
+						self->usercontrol_content != NULL, self->dialog_title != NULL,
+						(unsigned)primary_len, (unsigned)secondary_len, (unsigned)close_len);
+					WriteFile(GetStdHandle(STD_ERROR_HANDLE), state, lstrlenA(state), &written, NULL);
+				}
+			}
 		}
 	}
 	if (!(op = dialog_operation_new()))
@@ -2869,6 +2896,57 @@ static void navigation_args_trace_object(const char *operation, IInspectable *va
 	}
 	if (iids)
 		CoTaskMemFree(iids);
+	if (!lstrcmpA(operation, "Parameter") && GetEnvironmentVariableA("RAVEN_TRACE_PARAMETER_METADATA", enabled, sizeof enabled)) {
+		static const IID IID_custom_property_provider = {0x7c925755, 0x3e48, 0x42b4,
+			{0x86, 0x77, 0x76, 0x37, 0x22, 0x67, 0x03, 0x3f}};
+		IInspectable *provider = NULL;
+		HRESULT provider_hr = IInspectable_QueryInterface(value, &IID_custom_property_provider, (void **)&provider);
+		wsprintfA(note, "raven-page-navargs: Parameter custom-property-provider hr=0x%08lx\n", (unsigned long)provider_hr);
+		raven_trace_note(note);
+		if (SUCCEEDED(provider_hr) && provider) {
+			typedef HRESULT (WINAPI *get_string_representation_fn)(IInspectable *, HSTRING *);
+			typedef HRESULT (WINAPI *get_type_fn)(IInspectable *, xaml_type_name *);
+			void **vtable = *(void ***)provider;
+			HSTRING representation = NULL;
+			HRESULT representation_hr = ((get_string_representation_fn)vtable[8])(provider, &representation);
+			if (SUCCEEDED(representation_hr) && representation) {
+				UINT32 representation_length = 0;
+				const WCHAR *representation_text = WindowsGetStringRawBuffer(representation, &representation_length);
+				char representation_ascii[160] = "";
+				WideCharToMultiByte(CP_UTF8, 0, representation_text,
+					(int)(representation_length < sizeof representation_ascii - 1 ? representation_length : sizeof representation_ascii - 1),
+					representation_ascii, sizeof representation_ascii - 1, NULL, NULL);
+				wsprintfA(note, "raven-page-navargs: Parameter ToString hr=0x%08lx value=%s\n",
+					(unsigned long)representation_hr, representation_ascii);
+				raven_trace_note(note);
+				WindowsDeleteString(representation);
+			} else {
+				wsprintfA(note, "raven-page-navargs: Parameter ToString hr=0x%08lx\n", (unsigned long)representation_hr);
+				raven_trace_note(note);
+			}
+			xaml_type_name managed_type = {0};
+			HRESULT type_hr = ((get_type_fn)vtable[9])(provider, &managed_type);
+			if (SUCCEEDED(type_hr) && managed_type.Name) {
+				UINT32 type_length = 0;
+				const WCHAR *type_text = WindowsGetStringRawBuffer(managed_type.Name, &type_length);
+				char type_ascii[160] = "";
+				WideCharToMultiByte(CP_UTF8, 0, type_text,
+					(int)(type_length < sizeof type_ascii - 1 ? type_length : sizeof type_ascii - 1),
+					type_ascii, sizeof type_ascii - 1, NULL, NULL);
+				wsprintfA(note, "raven-page-navargs: Parameter metadata type hr=0x%08lx kind=%u name=%s\n",
+					(unsigned long)type_hr, (unsigned)managed_type.Kind, type_ascii);
+				raven_trace_note(note);
+				WindowsDeleteString(managed_type.Name);
+			} else {
+				wsprintfA(note, "raven-page-navargs: Parameter metadata type hr=0x%08lx kind=%u\n",
+					(unsigned long)type_hr, (unsigned)managed_type.Kind);
+				raven_trace_note(note);
+				if (managed_type.Name)
+					WindowsDeleteString(managed_type.Name);
+			}
+			IInspectable_Release(provider);
+		}
+	}
 }
 
 static HRESULT navigation_args_owner_query(struct navigation_event_args *self, REFIID iid, void **out)
@@ -2944,14 +3022,82 @@ static HRESULT WINAPI navigation_args_content(navigation_args1 *iface, uint64_t 
 		IInspectable_AddRef(self->content);
 	return S_OK;
 }
+
+/* A temporary, opt-in probe for the managed class cast Shapr performs on NavigationEventArgs.Parameter.
+ * Its generic IInspectable methods preserve the wrapped object's identity metadata; QI forwards every
+ * requested application interface and records the IID/result. */
+struct navigation_parameter_probe {
+	const IInspectableVtbl *lpVtbl;
+	LONG refs;
+	IInspectable *target;
+};
+static HRESULT WINAPI navigation_parameter_probe_query(IInspectable *iface, REFIID iid, void **out)
+{
+	struct navigation_parameter_probe *self = (struct navigation_parameter_probe *)iface;
+	HRESULT result;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (equal_iid(iid, &IID_IUnknown) || equal_iid(iid, &IID_IInspectable)) {
+		*out = self;
+		InterlockedIncrement(&self->refs);
+		return S_OK;
+	}
+	result = IInspectable_QueryInterface(self->target, iid, out);
+	if (GetEnvironmentVariableA("RAVEN_TRACE_PARAMETER_QI", NULL, 0)) {
+		char note[160];
+		wsprintfA(note, "raven-parameter: QI %08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x hr=0x%08lx\n",
+			(unsigned long)iid->Data1, iid->Data2, iid->Data3, iid->Data4[0], iid->Data4[1], iid->Data4[2],
+			iid->Data4[3], iid->Data4[4], iid->Data4[5], iid->Data4[6], iid->Data4[7], (unsigned long)result);
+		raven_trace_note(note);
+	}
+	return result;
+}
+static ULONG WINAPI navigation_parameter_probe_addref(IInspectable *iface)
+{ return (ULONG)InterlockedIncrement(&((struct navigation_parameter_probe *)iface)->refs); }
+static ULONG WINAPI navigation_parameter_probe_release(IInspectable *iface)
+{
+	struct navigation_parameter_probe *self = (struct navigation_parameter_probe *)iface;
+	const LONG refs = InterlockedDecrement(&self->refs);
+	if (!refs) {
+		IInspectable_Release(self->target);
+		FREE(self);
+	}
+	return (ULONG)refs;
+}
+static HRESULT WINAPI navigation_parameter_probe_iids(IInspectable *iface, ULONG *count, IID **iids)
+{ return IInspectable_GetIids(((struct navigation_parameter_probe *)iface)->target, count, iids); }
+static HRESULT WINAPI navigation_parameter_probe_name(IInspectable *iface, HSTRING *name)
+{ return IInspectable_GetRuntimeClassName(((struct navigation_parameter_probe *)iface)->target, name); }
+static HRESULT WINAPI navigation_parameter_probe_trust(IInspectable *iface, TrustLevel *level)
+{ return IInspectable_GetTrustLevel(((struct navigation_parameter_probe *)iface)->target, level); }
+static const IInspectableVtbl navigation_parameter_probe_vtbl = {
+	navigation_parameter_probe_query, navigation_parameter_probe_addref, navigation_parameter_probe_release,
+	navigation_parameter_probe_iids, navigation_parameter_probe_name, navigation_parameter_probe_trust,
+};
+static IInspectable *navigation_parameter_probe_create(IInspectable *target)
+{
+	struct navigation_parameter_probe *probe = ALLOC(sizeof *probe);
+	if (!probe) return NULL;
+	probe->lpVtbl = &navigation_parameter_probe_vtbl;
+	probe->refs = 1;
+	probe->target = target;
+	IInspectable_AddRef(target);
+	return (IInspectable *)probe;
+}
 static HRESULT WINAPI navigation_args_parameter(navigation_args1 *iface, uint64_t out)
 {
 	struct navigation_event_args *self = navigation_args_of(iface);
 	navigation_args_trace_object("Parameter", self->parameter);
 	if (!out) return E_POINTER;
-	*(void **)(uintptr_t)out = self->parameter;
-	if (self->parameter)
-		IInspectable_AddRef(self->parameter);
+	if (self->parameter && GetEnvironmentVariableA("RAVEN_TRACE_PARAMETER_QI", NULL, 0)) {
+		IInspectable *probe = navigation_parameter_probe_create(self->parameter);
+		if (!probe) return E_OUTOFMEMORY;
+		*(void **)(uintptr_t)out = probe;
+	} else {
+		*(void **)(uintptr_t)out = self->parameter;
+		if (self->parameter)
+			IInspectable_AddRef(self->parameter);
+	}
 	return S_OK;
 }
 static HRESULT WINAPI navigation_args_source_type(navigation_args1 *iface, uint64_t out)
@@ -3186,6 +3332,10 @@ static HRESULT frame_navigate(struct frame *self, uint64_t type_address, uint64_
 	if (self->page)
 		IInspectable_Release(self->page);
 	self->page = page_object;
+	raven_xaml_render_page_changed(page_object);
+	if (GetEnvironmentVariableA("RAVEN_TRACE_FRAME_CONTENT", NULL, 0)) {
+		raven_trace_frame_content_pair("navigate frame/page ", self, page_object);
+	}
 	raven_xaml_page_set_frame(page_object, (IInspectable *)&self->first);
 	if (navigated)
 		*navigated = TRUE;
@@ -4967,6 +5117,14 @@ HRESULT raven_xaml_frame_render_child(IInspectable *object, IInspectable **out)
 		return S_FALSE;
 	}
 	struct frame *self = ((struct frame1_part *)frame)->owner;
+	if (GetEnvironmentVariableA("RAVEN_TRACE_FRAME_CONTENT", NULL, 0)) {
+		static void *last_frame, *last_page;
+		if (last_frame != self || last_page != self->page) {
+			raven_trace_frame_content_pair("visual frame/page ", self, self->page);
+			last_frame = self;
+			last_page = self->page;
+		}
+	}
 	if (InterlockedIncrement(&trace_count) <= 32) {
 		char note[128];
 		wsprintfA(note, "raven-render: frame child frame=%p page=%p\n", self, self->page);

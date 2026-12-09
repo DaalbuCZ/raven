@@ -339,15 +339,38 @@ HRESULT raven_xaml_create_from_type(const xaml_type_name *type, IInspectable **o
 	*out = NULL;
 	if (!type || !type->Name)
 		{ RAVEN_XAML_INVALIDARG(); return E_INVALIDARG; }
+	if (GetEnvironmentVariableA("RAVEN_TRACE_METADATA_CREATE", NULL, 0))
+		raven_trace_note("raven-xaml: TypeName metadata provider lookup begin\n");
 	result = provider_from_application(&provider);
+	if (GetEnvironmentVariableA("RAVEN_TRACE_METADATA_CREATE", NULL, 0)) {
+		char note[128];
+		wsprintfA(note, "raven-xaml: TypeName metadata provider lookup end hr=0x%08lx\n", (unsigned long)result);
+		raven_trace_note(note);
+	}
 	if (FAILED(result))
 		return result;
 	text = WindowsGetStringRawBuffer(type->Name, &length);
+	if (GetEnvironmentVariableA("RAVEN_TRACE_METADATA_CREATE", NULL, 0))
+		raven_trace_note("raven-xaml: TypeName metadata type lookup begin\n");
 	result = provider_type_by_name(provider, type, text, length, &xaml_type);
+	if (GetEnvironmentVariableA("RAVEN_TRACE_METADATA_CREATE", NULL, 0)) {
+		char note[128];
+		wsprintfA(note, "raven-xaml: TypeName metadata type lookup end hr=0x%08lx type=%p\n",
+			(unsigned long)result, xaml_type);
+		raven_trace_note(note);
+	}
 	provider->lpVtbl->Release(provider);
 	if (FAILED(result) || !xaml_type)
 		return FAILED(result) ? result : CLASS_E_CLASSNOTAVAILABLE;
+	if (GetEnvironmentVariableA("RAVEN_TRACE_METADATA_CREATE", NULL, 0))
+		raven_trace_note("raven-xaml: TypeName metadata activation begin\n");
 	result = provider_activate(xaml_type, text, length, out);
+	if (GetEnvironmentVariableA("RAVEN_TRACE_METADATA_CREATE", NULL, 0)) {
+		char note[128];
+		wsprintfA(note, "raven-xaml: TypeName metadata activation end hr=0x%08lx object=%p\n",
+			(unsigned long)result, *out);
+		raven_trace_note(note);
+	}
 	xaml_type->lpVtbl->Release(xaml_type);
 	return result;
 }
