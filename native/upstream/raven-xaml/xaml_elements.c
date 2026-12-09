@@ -7997,7 +7997,8 @@ HRESULT raven_xaml_element_render_info(IInspectable *object, enum element_render
 			*alpha = self->alpha;
 			*width = self->width > 0 ? self->width : (float)self->image_pixel_width;
 			*height = self->height > 0 ? self->height : (float)self->image_pixel_height;
-			*child_count = self->children ? self->children->count : 0;
+			*child_count = self->shape == grid_shape_splitview ? (self->splitview_content ? 1 : 0) :
+				(self->children ? self->children->count : 0);
 		}
 		panel->lpVtbl->Release(panel);
 		return S_OK;
@@ -8268,6 +8269,13 @@ HRESULT raven_xaml_panel_render_child(IInspectable *object, UINT32 index, IInspe
 	if (!out)
 		return E_POINTER;
 	*out = NULL;
+	/* SplitView implements the panel face used by this renderer, but its main visual child lives in
+	 * ISplitView.Content rather than the panel's Children collection. */
+	if (index == 0) {
+		const HRESULT splitview_result = raven_xaml_splitview_render_child(object, out);
+		if (splitview_result == S_OK && *out)
+			return S_OK;
+	}
 	if (FAILED(object->lpVtbl->QueryInterface(object,
 		&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIPanel, (void **)&panel)) || !panel)
 		return S_FALSE;
