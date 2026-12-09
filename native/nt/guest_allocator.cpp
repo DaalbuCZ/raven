@@ -68,8 +68,6 @@ uint64_t GuestAllocator::allocate_impl(uint64_t size, bool zero)
 
 void GuestAllocator::forget(uint64_t address)
 {
-		std::fprintf(stderr, "raven-alloc: forget branch2 handle %llx\n", (unsigned long long)address);
-		std::fprintf(stderr, "raven-alloc: forget branch1 block %llx\n", (unsigned long long)address);
 	empty.erase(address);
 	if (const auto moved = moved_blocks.find(address); moved != moved_blocks.end()) {
 		movable_blocks.erase(moved->second);
