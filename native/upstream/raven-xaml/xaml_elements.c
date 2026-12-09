@@ -7266,6 +7266,29 @@ HRESULT raven_xaml_elements_set_object(IInspectable *object, const WCHAR *name, 
 			raven_render_changed();
 		return result;
 	}
+	/* SplitView does not implement IContentControl, but its Content and Pane are ordinary object-valued XAML
+	 * properties. Route them to their dedicated storage before the generic ContentControl path; otherwise the XBF
+	 * property assignment is treated as unsupported and a Dashboard's SplitView remains visually empty. */
+	if (same_text(name, length, L"Content") || same_text(name, length, L"Pane")) {
+		struct splitview_part *splitview = NULL;
+		if (SUCCEEDED(object->lpVtbl->QueryInterface(object,
+			&IID___x_ABI_CWindows_CUI_CXaml_CControls_CISplitView, (void **)&splitview)) && splitview) {
+			if (splitview->lpVtbl == &splitview_table && splitview->owner->shape == grid_shape_splitview) {
+				struct grid *self = splitview->owner;
+				IInspectable **slot = same_text(name, length, L"Content") ?
+					&self->splitview_content : &self->splitview_pane;
+				if (value)
+					IInspectable_AddRef(value);
+				if (*slot)
+					IInspectable_Release(*slot);
+				*slot = value;
+				raven_render_changed();
+				IInspectable_Release((IInspectable *)splitview);
+				return S_OK;
+			}
+			IInspectable_Release((IInspectable *)splitview);
+		}
+	}
 	if (same_text(name, length, L"Content")) {
 		struct flyout_part *flyout = NULL;
 		if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &iid_flyout, (void **)&flyout)) && flyout) {
@@ -7957,7 +7980,8 @@ HRESULT raven_xaml_element_render_info(IInspectable *object, enum element_render
 			*alpha = self->alpha;
 			*width = self->width > 0 ? self->width : (float)self->image_pixel_width;
 			*height = self->height > 0 ? self->height : (float)self->image_pixel_height;
-			*child_count = self->children ? self->children->count : 0;
+			*child_count = self->shape == grid_shape_splitview ? (self->splitview_content ? 1 : 0) :
+				(self->children ? self->children->count : 0);
 			/* A stored style contributed at put time: its setters landed in the fields above, so the pass reads the
 			 * own state untouched, the way it reads every directly-set value. */
 		}
@@ -8195,7 +8219,16 @@ HRESULT raven_xaml_grid_render_child(IInspectable *object, UINT32 index, IInspec
 		grid->lpVtbl->Release(grid);
 		return S_FALSE;
 	}
-	struct children_vector *children = ((struct grid1_part *)grid)->owner->children;
+	struct grid *self = ((struct grid1_part *)grid)->owner;
+	if (self->shape == grid_shape_splitview) {
+		if (index == 0 && self->splitview_content) {
+			*out = self->splitview_content;
+			(*out)->lpVtbl->AddRef(*out);
+		}
+		grid->lpVtbl->Release(grid);
+		return S_OK;
+	}
+	struct children_vector *children = self->children;
 	if (!children || index >= children->count) {
 		grid->lpVtbl->Release(grid);
 		return S_OK;

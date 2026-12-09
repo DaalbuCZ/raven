@@ -4938,13 +4938,16 @@ HRESULT raven_xaml_frame_render_child(IInspectable *object, IInspectable **out)
 	if (!out)
 		return E_POINTER;
 	*out = NULL;
+	/* SplitView.Content is the control's actual main visual child. Its default template is not modeled as a
+	 * ContentPresenter, so consulting the generic template slot first can return an empty template root and
+	 * hide the dashboard content. */
+	const HRESULT splitview_result = raven_xaml_splitview_render_child(object, out);
+	if (splitview_result == S_OK && *out)
+		return S_OK;
 	if (raven_xaml_element_template_child(object, &templated) == S_OK && templated) {
 		*out = templated;
 		return S_OK;
 	}
-	const HRESULT splitview_result = raven_xaml_splitview_render_child(object, out);
-	if (splitview_result == S_OK && *out)
-		return S_OK;
 	const HRESULT queried = object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIFrame, (void **)&frame);
 	if (FAILED(queried) || !frame) {
 		if (InterlockedIncrement(&trace_count) <= 32) {
