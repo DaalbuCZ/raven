@@ -1112,12 +1112,40 @@ DesktopPresentation WaylandPresentation::callbacks()
 		// Wait until the hosted HWND has entered Raven's window registry before routing this one-shot click.
 		if (!state->automation_click_sent && state->automation_click_target &&
 			std::chrono::steady_clock::now()>=state->automation_click_due) {
+			// A packaged app may create a small splash/host window before the visible XAML page.
+			// Route the startup click to the largest configured top-level surface available when
+			// the delay expires, rather than the first surface that happened to configure.
+			uint64_t click_area=0;
+			for (const auto &[handle,surface] : state->surfaces) {
+				if (surface->is_popup || !surface->configured) continue;
+				const uint64_t area=uint64_t(surface->width)*surface->height;
+				if (area>click_area) {
+					click_area=area;
+					state->automation_click_target=handle;
+				}
+			}
 			state->automation_click_sent=true;
-			constexpr int32_t click_x=456,click_y=346;
-			events.push_back({state->automation_click_target,0,0,0,DesktopEventKind::pointer_motion,click_x,click_y});
-			events.push_back({state->automation_click_target,0x110,1,0,DesktopEventKind::pointer_button,click_x,click_y});
-			events.push_back({state->automation_click_target,0x110,0,0,DesktopEventKind::pointer_button,click_x,click_y});
-			fprintf(stderr,"raven: one-shot Wayland pointer click injected at %d,%d\n",click_x,click_y);
+			int32_t click_x=456,click_y=346;
+			if (const char *value=std::getenv("RAVEN_WAYLAND_CLICK_X")) {
+				char *end=nullptr;
+				long parsed=std::strtol(value,&end,10);
+				if (end!=value && !*end && parsed>=INT32_MIN && parsed<=INT32_MAX) click_x=(int32_t)parsed;
+			}
+			if (const char *value=std::getenv("RAVEN_WAYLAND_CLICK_Y")) {
+				char *end=nullptr;
+				long parsed=std::strtol(value,&end,10);
+				if (end!=value && !*end && parsed>=INT32_MIN && parsed<=INT32_MAX) click_y=(int32_t)parsed;
+			}
+			const auto target=state->surfaces.find(state->automation_click_target);
+			if (target!=state->surfaces.end()) {
+				events.push_back({state->automation_click_target,0,0,0,DesktopEventKind::pointer_motion,click_x,click_y});
+				events.push_back({state->automation_click_target,0x110,1,0,DesktopEventKind::pointer_button,click_x,click_y});
+				events.push_back({state->automation_click_target,0x110,0,0,DesktopEventKind::pointer_button,click_x,click_y});
+				fprintf(stderr,"raven: one-shot Wayland pointer click injected at %d,%d into window %llu (%ux%u)\n",
+					click_x,click_y,(unsigned long long)state->automation_click_target,target->second->width,target->second->height);
+			} else {
+				fprintf(stderr,"raven: one-shot Wayland pointer click skipped because its window closed\n");
+			}
 		}
 		for (auto &[handle,surface] : state->surfaces) {
 			// The compositor maximized or restored the window itself, with a shortcut or a move holding its modifier: the program gets

@@ -2741,7 +2741,7 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 							const size_t repeat_hits = repeat_text ? std::stoul(repeat_text) : 0;
 							std::cerr << "raven: execute breakpoint armed at " << where << " after " << api_name << ':' << seen[api_name]
 								<< (repeat_hits ? " for " + std::to_string(repeat_hits) + " hits\n" : " for " + std::to_string(count) + " instructions\n");
-							auto trace_break = [&modules, &process, address](uint64_t rip) {
+							auto trace_break = [&modules, &process, address, kernel_ptr](uint64_t rip) {
 								const auto registers = process.context().registers;
 								if (rip == address) {
 									if (const char *wanted = std::getenv("RAVEN_BREAK_EXEC_CALLER")) try {
@@ -2779,6 +2779,8 @@ NativeResult run_native_process(ModuleSet &modules, PEModule &entry,
 									<< " rsi " << registers.rsi << " rdi " << registers.rdi << " r12 " << registers.r12
 									<< " r13 " << registers.r13 << " r14 " << registers.r14 << " r15 " << registers.r15
 									<< " rsp " << registers.rsp << std::dec << '\n';
+								if (rip == address && std::getenv("RAVEN_BREAK_EXEC_TRACE_STACK") && kernel_ptr && kernel_ptr->describe_stack)
+									std::cerr << "raven: execute breakpoint stack trace:" << kernel_ptr->describe_stack() << '\n';
 								if (rip == address && std::getenv("RAVEN_BREAK_EXEC_DUMP")) {
 					try {
 						const auto stack = process.read_memory(registers.rsp, 16 * sizeof(uint64_t));
