@@ -404,6 +404,10 @@ static HRESULT create_reference(const struct metadata *m, uint16_t reference, II
 			static const WCHAR placeholder_name[] = L"Windows.UI.Xaml.Controls.Grid";
 			return create_known(placeholder_name, ARRAYSIZE(placeholder_name) - 1, out);
 		}
+		if (stable == 552) { /* ScrollViewer: preserve the dashboard nudge's single content subtree without scroll behavior. */
+			static const WCHAR presenter_name[] = L"Windows.UI.Xaml.Controls.ContentPresenter";
+			return create_known(presenter_name, ARRAYSIZE(presenter_name) - 1, out);
+		}
 		if (stable == 557) { /* AppBarButton: its clickable surface is covered by the engine's Button implementation. */
 			static const WCHAR button_name[] = L"Windows.UI.Xaml.Controls.Button";
 			return create_known(button_name, ARRAYSIZE(button_name) - 1, out);

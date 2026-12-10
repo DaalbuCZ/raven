@@ -870,6 +870,26 @@ void NativeProcess::write_memory(uint64_t address, std::span<const uint8_t> byte
 	}
 }
 
+bool NativeProcess::write_process_memory(uint64_t address, std::span<const uint8_t> bytes)
+{
+	state->require_memory();
+	if (bytes.size() > UINT64_MAX - address) return false;
+	const uint64_t stack_pointer = context().registers.rsp;
+	constexpr uint64_t native_stack_window = 8 * 1024 * 1024;
+	const uint64_t stack_begin = stack_pointer > native_stack_window ? stack_pointer - native_stack_window : 0;
+	const uint64_t stack_end = stack_pointer > UINT64_MAX - native_stack_window ? UINT64_MAX : stack_pointer + native_stack_window;
+	if (address < stack_begin || address + bytes.size() > stack_end) return false;
+	for (size_t offset = 0; offset < bytes.size();) {
+		const iovec local{const_cast<uint8_t *>(bytes.data() + offset), bytes.size() - offset};
+		const iovec remote{reinterpret_cast<void *>(address + offset), bytes.size() - offset};
+		const auto copied = process_vm_writev(state->child->pid, &local, 1, &remote, 1, 0);
+		if (copied < 0 && errno == EINTR) continue;
+		if (copied <= 0) return false;
+		offset += static_cast<size_t>(copied);
+	}
+	return true;
+}
+
 void NativeProcess::validate_write_memory(uint64_t address,size_t size) const
 {
 	state->require_memory();

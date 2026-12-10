@@ -107,6 +107,12 @@ void ApiCall::write(uint64_t address, std::span<const uint8_t> bytes) const
 	} catch (const std::runtime_error &failure) {
 		if (!memory_error(failure))
 			throw;
+		/* Native execution may pass an output pointer into its own thread stack. Those
+		 * pages are valid process memory, but do not appear in the guest allocation map.
+		 * Let the kernel validate that range before treating the API write as invalid. */
+		if (std::string_view(failure.what()) == "native write exceeds writable guest memory" &&
+			process.write_process_memory(address, bytes))
+			return;
 		static const bool traced = std::getenv("RAVEN_TRACE_FAIL") != nullptr;
 		if (traced)
 			std::fprintf(stderr, "raven: %s writes %zu bytes at %llx\n", api_in_progress, bytes.size(), static_cast<unsigned long long>(address));
