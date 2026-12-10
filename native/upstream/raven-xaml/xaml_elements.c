@@ -83,8 +83,10 @@ static const WCHAR fonticon_class[] = L"Windows.UI.Xaml.Controls.FontIcon";
 static const WCHAR flyout_class[] = L"Windows.UI.Xaml.Controls.Flyout";
 static const WCHAR menu_flyout_class[] = L"Windows.UI.Xaml.Controls.MenuFlyout";
 static const WCHAR menu_flyout_separator_class[] = L"Windows.UI.Xaml.Controls.MenuFlyoutSeparator";
+static const WCHAR menu_flyout_subitem_class[] = L"Windows.UI.Xaml.Controls.MenuFlyoutSubItem";
 static const WCHAR items_repeater_class[] = L"Microsoft.UI.Xaml.Controls.ItemsRepeater";
 static const WCHAR menu_flyout_item_class[] = L"Windows.UI.Xaml.Controls.MenuFlyoutItem";
+static const WCHAR toggle_menu_flyout_item_class[] = L"Windows.UI.Xaml.Controls.ToggleMenuFlyoutItem";
 /* Windows.Foundation.UniversalApiContract: IMenuFlyoutItem. */
 static const IID iid_menu_flyout_item = {0x160775cf, 0xb598, 0x44af, {0xa4,0x88,0xc3,0xce,0x2a,0xf6,0xd3,0xf0}};
 /* Windows.Foundation.UniversalApiContract: IMenuFlyoutItem2. */
@@ -92,8 +94,14 @@ static const IID iid_menu_flyout_item2 = {0x0ae266eb, 0x028c, 0x4423, {0xa8,0xe3
 /* Windows.Foundation.UniversalApiContract: IMenuFlyoutItemBase. */
 static const IID iid_menu_flyout_item_base = {0xf9b56047, 0x8da6, 0x4730, {0x92,0x08,0x14,0x41,0x25,0xc6,0xb3,0x96}};
 static const IID iid_menu_flyout_separator = {0x71fa2b7d, 0x0b51, 0x4950, {0xa1,0xa4,0xbb,0xc4,0x2e,0xac,0x4c,0x12}};
+static const IID iid_menu_flyout_subitem = {0xe5386550, 0xfe2c, 0x43e2, {0xa7,0x3f,0x62,0x16,0x8f,0x61,0x99,0x73}};
+static const IID iid_menu_flyout_subitem2 = {0xac935626, 0x190a, 0x4de2, {0x8d,0x71,0x7c,0xc4,0x74,0x7d,0xa5,0x80}};
+DEFINE_GUID(IID___FIVector_1_MenuFlyoutItemBase, 0xf7f1c37b, 0xb4df, 0x5128, 0xa4,0x76,0xfc,0x83,0x99,0xbc,0x10,0xaf);
 /* Windows.Foundation.UniversalApiContract: IMenuFlyoutItem3. */
 static const IID iid_menu_flyout_item3 = {0x9727b2e3, 0xb2b6, 0x49dc, {0x8c,0x22,0xe0,0x13,0x8b,0x94,0x15,0x59}};
+/* Windows.Foundation.UniversalApiContract: IToggleMenuFlyoutItem and its factory. */
+static const IID iid_toggle_menu_flyout_item = {0x49841edd, 0x88e9, 0x4663, {0xa7,0x01,0xcd,0x4f,0xd2,0x5e,0x39,0x8f}};
+static const IID iid_toggle_menu_flyout_item_factory = {0xa151966f, 0x3bf7, 0x46b6, {0xb6,0x1c,0x9b,0x2c,0x1b,0xa6,0x88,0x43}};
 static const IID iid_menu_flyout = {0xad3210f1, 0x985b, 0x4171, {0xbb, 0xba, 0x67, 0xbc, 0xc7, 0x29, 0x64, 0x9b}};
 static const IID iid_flyout = {0x6584ebdf, 0xcbc7, 0x4e19, {0x84, 0x3a, 0xa1, 0x4f, 0x24, 0xa7, 0x93, 0xea}};
 static const IID iid_flyout_base = {0x723eea0b, 0xd12e, 0x430d, {0xa9, 0xf0, 0x9b, 0xb3, 0x2b, 0xbf, 0x99, 0x13}};
@@ -122,6 +130,7 @@ static const WCHAR vector_class_name[] = L"Windows.Foundation.Collections.IVecto
 static const WCHAR theme_shadow_receivers_class[] = L"Windows.UI.Xaml.UIElementWeakCollection";
 static const WCHAR row_vector_class_name[] = L"Windows.Foundation.Collections.IVector`1<Windows.UI.Xaml.Controls.RowDefinition>";
 static const WCHAR column_vector_class_name[] = L"Windows.Foundation.Collections.IVector`1<Windows.UI.Xaml.Controls.ColumnDefinition>";
+static const WCHAR menu_flyout_subitem_vector_class_name[] = L"Windows.Foundation.Collections.IVector`1<Windows.UI.Xaml.Controls.MenuFlyoutItemBase>";
 
 /* The real IButtonFactory ABI (Windows.Foundation.UniversalApiContract.winmd, uuid 80A13C19-843A-451C-8CF5-44C701B0E216,
  * resolved through the SDK metadata's CustomAttribute blob on the IButtonFactory TypeDef): the factory face the .NET
@@ -207,6 +216,8 @@ static const IID *const element_family_iids[] = {
 	&iid_menu_flyout_item2,
 	&iid_menu_flyout_item_base,
 	&iid_menu_flyout_separator,
+	&iid_menu_flyout_subitem,
+	&iid_menu_flyout_subitem2,
 	&iid_menu_flyout_item3,
 	&iid_menu_flyout,
 	&iid_flyout,
@@ -2903,6 +2914,28 @@ struct menu_flyout_item_vtbl {
 };
 struct menu_flyout_item_part { const struct menu_flyout_item_vtbl *lpVtbl; struct textblock *owner; };
 static const struct menu_flyout_item_vtbl menu_flyout_item_table;
+struct menu_flyout_subitem_part { const IInspectableVtbl *lpVtbl; struct textblock *owner; };
+struct menu_flyout_subitem_vtbl {
+	IInspectableVtbl inspectable;
+	HRESULT (STDMETHODCALLTYPE *get_Items)(struct menu_flyout_subitem_part *, void **);
+	HRESULT (STDMETHODCALLTYPE *get_Text)(struct menu_flyout_subitem_part *, HSTRING *);
+	HRESULT (STDMETHODCALLTYPE *put_Text)(struct menu_flyout_subitem_part *, HSTRING);
+};
+static const struct menu_flyout_subitem_vtbl menu_flyout_subitem_table;
+struct menu_flyout_subitem2_part { const IInspectableVtbl *lpVtbl; struct textblock *owner; };
+struct menu_flyout_subitem2_vtbl {
+	IInspectableVtbl inspectable;
+	HRESULT (STDMETHODCALLTYPE *get_Icon)(struct menu_flyout_subitem2_part *, IInspectable **);
+	HRESULT (STDMETHODCALLTYPE *put_Icon)(struct menu_flyout_subitem2_part *, IInspectable *);
+};
+static const struct menu_flyout_subitem2_vtbl menu_flyout_subitem2_table;
+struct toggle_menu_flyout_item_part { const IInspectableVtbl *lpVtbl; struct textblock *owner; };
+struct toggle_menu_flyout_item_vtbl {
+	IInspectableVtbl inspectable;
+	HRESULT (STDMETHODCALLTYPE *get_IsChecked)(struct toggle_menu_flyout_item_part *, boolean *);
+	HRESULT (STDMETHODCALLTYPE *put_IsChecked)(struct toggle_menu_flyout_item_part *, boolean);
+};
+static const struct toggle_menu_flyout_item_vtbl toggle_menu_flyout_item_table;
 struct autosuggestbox_part { const void *lpVtbl; struct textblock *owner; };
 struct autosuggestbox_vtbl { IInspectableVtbl inspectable; void *slots[22]; };
 static const struct autosuggestbox_vtbl autosuggestbox_table;
@@ -2921,6 +2954,9 @@ struct textblock {
 	struct menu_flyout_item_base_part menu_flyout_item_base;
 	struct menu_flyout_item3_part menu_flyout_item3;
 	menu_flyout_item_part menu_flyout_item;
+	struct menu_flyout_subitem_part menu_flyout_subitem;
+	struct menu_flyout_subitem2_part menu_flyout_subitem2;
+	struct toggle_menu_flyout_item_part toggle_menu_flyout_item;
 	struct autosuggestbox_part autosuggestbox;
 	struct autosuggest_control_part autosuggest_control;
 	struct ui_element7_part ui_element7;
@@ -2930,6 +2966,7 @@ struct textblock {
 	struct element_ui ui;
 	LONG refs;
 	HSTRING name, text;
+	boolean toggle_menu_flyout_item_is_checked;
 	const WCHAR *runtime_class_name;
 	IInspectable *data_context;
 	/* FrameworkElement event handlers stay attached for the lifetime of the element. */
@@ -2957,6 +2994,7 @@ struct textblock {
 	IInspectable *menu_flyout_item_command;
 	IInspectable *menu_flyout_item_command_parameter;
 	IInspectable *menu_flyout_item_icon;
+	struct children_vector *menu_flyout_subitems;
 	IInspectable *menu_flyout_item_template_settings;
 	HSTRING menu_flyout_item_keyboard_accelerator_text;
 	struct raven_event_list menu_flyout_item_click;
@@ -3461,7 +3499,9 @@ static HRESULT WINAPI textblock_query(textblock1 *iface, REFIID iid, void **out)
 		*out = iface;
 		return S_OK;
 	}
-	if (((struct textblock *)iface)->runtime_class_name == menu_flyout_item_class &&
+	if ((((struct textblock *)iface)->runtime_class_name == menu_flyout_item_class ||
+		((struct textblock *)iface)->runtime_class_name == toggle_menu_flyout_item_class ||
+		((struct textblock *)iface)->runtime_class_name == menu_flyout_subitem_class) &&
 		equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CControls_CIControl)) {
 		struct textblock *self = (struct textblock *)iface;
 		self->control.lpVtbl = &textblock_control_table;
@@ -3470,7 +3510,17 @@ static HRESULT WINAPI textblock_query(textblock1 *iface, REFIID iid, void **out)
 		*out = &self->control;
 		return S_OK;
 	}
-	if (((struct textblock *)iface)->runtime_class_name == menu_flyout_item_class &&
+	if (((struct textblock *)iface)->runtime_class_name == toggle_menu_flyout_item_class &&
+		equal_iid(iid, &iid_toggle_menu_flyout_item)) {
+		struct textblock *self = (struct textblock *)iface;
+		self->toggle_menu_flyout_item.lpVtbl = (const IInspectableVtbl *)&toggle_menu_flyout_item_table;
+		self->toggle_menu_flyout_item.owner = self;
+		InterlockedIncrement(&self->refs);
+		*out = &self->toggle_menu_flyout_item;
+		return S_OK;
+	}
+	if ((((struct textblock *)iface)->runtime_class_name == menu_flyout_item_class ||
+		((struct textblock *)iface)->runtime_class_name == toggle_menu_flyout_item_class) &&
 		equal_iid(iid, &iid_menu_flyout_item)) {
 		struct textblock *self = (struct textblock *)iface;
 		self->menu_flyout_item.lpVtbl = &menu_flyout_item_table;
@@ -3479,7 +3529,8 @@ static HRESULT WINAPI textblock_query(textblock1 *iface, REFIID iid, void **out)
 		*out = &self->menu_flyout_item;
 		return S_OK;
 	}
-	if (((struct textblock *)iface)->runtime_class_name == menu_flyout_item_class &&
+	if ((((struct textblock *)iface)->runtime_class_name == menu_flyout_item_class ||
+		((struct textblock *)iface)->runtime_class_name == toggle_menu_flyout_item_class) &&
 		equal_iid(iid, &iid_menu_flyout_item2)) {
 		struct textblock *self = (struct textblock *)iface;
 		self->menu_flyout_item2.lpVtbl = (const IInspectableVtbl *)&menu_flyout_item2_table;
@@ -3489,6 +3540,7 @@ static HRESULT WINAPI textblock_query(textblock1 *iface, REFIID iid, void **out)
 		return S_OK;
 	}
 	if ((((struct textblock *)iface)->runtime_class_name == menu_flyout_item_class ||
+		((struct textblock *)iface)->runtime_class_name == toggle_menu_flyout_item_class ||
 		((struct textblock *)iface)->runtime_class_name == menu_flyout_separator_class) &&
 		equal_iid(iid, &iid_menu_flyout_item_base)) {
 		struct textblock *self = (struct textblock *)iface;
@@ -3507,13 +3559,41 @@ static HRESULT WINAPI textblock_query(textblock1 *iface, REFIID iid, void **out)
 		*out = &self->menu_flyout_item_base;
 		return S_OK;
 	}
-	if (((struct textblock *)iface)->runtime_class_name == menu_flyout_item_class &&
+	if ((((struct textblock *)iface)->runtime_class_name == menu_flyout_item_class ||
+		((struct textblock *)iface)->runtime_class_name == toggle_menu_flyout_item_class) &&
 		equal_iid(iid, &iid_menu_flyout_item3)) {
 		struct textblock *self = (struct textblock *)iface;
 		self->menu_flyout_item3.lpVtbl = (const IInspectableVtbl *)&menu_flyout_item3_table;
 		self->menu_flyout_item3.owner = self;
 		InterlockedIncrement(&self->refs);
 		*out = &self->menu_flyout_item3;
+		return S_OK;
+	}
+	if (((struct textblock *)iface)->runtime_class_name == menu_flyout_subitem_class &&
+		equal_iid(iid, &iid_menu_flyout_subitem)) {
+		struct textblock *self = (struct textblock *)iface;
+		self->menu_flyout_subitem.lpVtbl = (const IInspectableVtbl *)&menu_flyout_subitem_table;
+		self->menu_flyout_subitem.owner = self;
+		InterlockedIncrement(&self->refs);
+		*out = &self->menu_flyout_subitem;
+		return S_OK;
+	}
+	if (((struct textblock *)iface)->runtime_class_name == menu_flyout_subitem_class &&
+		equal_iid(iid, &iid_menu_flyout_subitem2)) {
+		struct textblock *self = (struct textblock *)iface;
+		self->menu_flyout_subitem2.lpVtbl = (const IInspectableVtbl *)&menu_flyout_subitem2_table;
+		self->menu_flyout_subitem2.owner = self;
+		InterlockedIncrement(&self->refs);
+		*out = &self->menu_flyout_subitem2;
+		return S_OK;
+	}
+	if (((struct textblock *)iface)->runtime_class_name == menu_flyout_subitem_class &&
+		equal_iid(iid, &iid_menu_flyout_item_base)) {
+		struct textblock *self = (struct textblock *)iface;
+		self->menu_flyout_item_base.lpVtbl = &menu_flyout_item_base_table;
+		self->menu_flyout_item_base.owner = self;
+		InterlockedIncrement(&self->refs);
+		*out = &self->menu_flyout_item_base;
 		return S_OK;
 	}
 	if (((struct textblock *)iface)->runtime_class_name == menu_flyout_class && equal_iid(iid, &iid_menu_flyout)) {
@@ -3942,6 +4022,130 @@ static const struct menu_flyout_item_vtbl menu_flyout_item_table = {
 	menu_flyout_item_add_click, menu_flyout_item_remove_click,
 };
 
+static HRESULT WINAPI toggle_menu_flyout_item_query(struct toggle_menu_flyout_item_part *iface, REFIID iid, void **out)
+{ return textblock_query((textblock1 *)iface->owner, iid, out); }
+static ULONG WINAPI toggle_menu_flyout_item_addref(struct toggle_menu_flyout_item_part *iface)
+{ return textblock_addref((textblock1 *)iface->owner); }
+static ULONG WINAPI toggle_menu_flyout_item_release(struct toggle_menu_flyout_item_part *iface)
+{ return textblock_release((textblock1 *)iface->owner); }
+static HRESULT WINAPI toggle_menu_flyout_item_iids(struct toggle_menu_flyout_item_part *iface, ULONG *count, IID **iids)
+{ return textblock_iids((textblock1 *)iface->owner, count, iids); }
+static HRESULT WINAPI toggle_menu_flyout_item_name(struct toggle_menu_flyout_item_part *iface, HSTRING *name)
+{
+	(void)iface;
+	if (!name) return E_POINTER;
+	return WindowsCreateString(toggle_menu_flyout_item_class, (UINT32)lstrlenW(toggle_menu_flyout_item_class), name);
+}
+static HRESULT WINAPI toggle_menu_flyout_item_trust(struct toggle_menu_flyout_item_part *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI toggle_menu_flyout_item_get_checked(struct toggle_menu_flyout_item_part *iface, boolean *value)
+{
+	if (!value) return E_POINTER;
+	*value = iface->owner->toggle_menu_flyout_item_is_checked;
+	return S_OK;
+}
+static HRESULT WINAPI toggle_menu_flyout_item_put_checked(struct toggle_menu_flyout_item_part *iface, boolean value)
+{
+	iface->owner->toggle_menu_flyout_item_is_checked = value;
+	raven_render_changed();
+	return S_OK;
+}
+static const struct toggle_menu_flyout_item_vtbl toggle_menu_flyout_item_table = {
+	{ (HRESULT (WINAPI *)(IInspectable *, REFIID, void **))toggle_menu_flyout_item_query,
+	  (ULONG (WINAPI *)(IInspectable *))toggle_menu_flyout_item_addref,
+	  (ULONG (WINAPI *)(IInspectable *))toggle_menu_flyout_item_release,
+	  (HRESULT (WINAPI *)(IInspectable *, ULONG *, IID **))toggle_menu_flyout_item_iids,
+	  (HRESULT (WINAPI *)(IInspectable *, HSTRING *))toggle_menu_flyout_item_name,
+	  (HRESULT (WINAPI *)(IInspectable *, TrustLevel *))toggle_menu_flyout_item_trust },
+	toggle_menu_flyout_item_get_checked,
+	toggle_menu_flyout_item_put_checked,
+};
+
+static HRESULT WINAPI menu_flyout_subitem_query(struct menu_flyout_subitem_part *iface, REFIID iid, void **out)
+{ return textblock_query((textblock1 *)iface->owner, iid, out); }
+static ULONG WINAPI menu_flyout_subitem_addref(struct menu_flyout_subitem_part *iface)
+{ return textblock_addref((textblock1 *)iface->owner); }
+static ULONG WINAPI menu_flyout_subitem_release(struct menu_flyout_subitem_part *iface)
+{ return textblock_release((textblock1 *)iface->owner); }
+static HRESULT WINAPI menu_flyout_subitem_iids(struct menu_flyout_subitem_part *iface, ULONG *count, IID **iids)
+{ return textblock_iids((textblock1 *)iface->owner, count, iids); }
+static HRESULT WINAPI menu_flyout_subitem_name(struct menu_flyout_subitem_part *iface, HSTRING *name)
+{ return textblock_name((textblock1 *)iface->owner, name); }
+static HRESULT WINAPI menu_flyout_subitem_trust(struct menu_flyout_subitem_part *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI menu_flyout_subitem_get_items(struct menu_flyout_subitem_part *iface, void **value)
+{
+	if (!value) return E_POINTER;
+	*value = NULL;
+	if (!iface->owner->menu_flyout_subitems) {
+		iface->owner->menu_flyout_subitems = create_children(&IID___FIVector_1_MenuFlyoutItemBase,
+			menu_flyout_subitem_vector_class_name, FALSE);
+		if (!iface->owner->menu_flyout_subitems) return E_OUTOFMEMORY;
+	}
+	iface->owner->menu_flyout_subitems->lpVtbl->AddRef(iface->owner->menu_flyout_subitems);
+	*value = iface->owner->menu_flyout_subitems;
+	return S_OK;
+}
+static HRESULT WINAPI menu_flyout_subitem_get_text(struct menu_flyout_subitem_part *iface, HSTRING *value)
+{
+	if (!value) return E_POINTER;
+	*value = NULL;
+	return WindowsDuplicateString(iface->owner->text, value);
+}
+static HRESULT WINAPI menu_flyout_subitem_put_text(struct menu_flyout_subitem_part *iface, HSTRING value)
+{
+	UINT32 length = 0;
+	const WCHAR *text = value ? WindowsGetStringRawBuffer(value, &length) : NULL;
+	store_name(&iface->owner->text, text, length);
+	raven_render_changed();
+	return S_OK;
+}
+static const struct menu_flyout_subitem_vtbl menu_flyout_subitem_table = {
+	{ (HRESULT (WINAPI *)(IInspectable *, REFIID, void **))menu_flyout_subitem_query,
+	  (ULONG (WINAPI *)(IInspectable *))menu_flyout_subitem_addref,
+	  (ULONG (WINAPI *)(IInspectable *))menu_flyout_subitem_release,
+	  (HRESULT (WINAPI *)(IInspectable *, ULONG *, IID **))menu_flyout_subitem_iids,
+	  (HRESULT (WINAPI *)(IInspectable *, HSTRING *))menu_flyout_subitem_name,
+	  (HRESULT (WINAPI *)(IInspectable *, TrustLevel *))menu_flyout_subitem_trust },
+	menu_flyout_subitem_get_items, menu_flyout_subitem_get_text, menu_flyout_subitem_put_text,
+};
+
+static HRESULT WINAPI menu_flyout_subitem2_query(struct menu_flyout_subitem2_part *iface, REFIID iid, void **out)
+{ return textblock_query((textblock1 *)iface->owner, iid, out); }
+static ULONG WINAPI menu_flyout_subitem2_addref(struct menu_flyout_subitem2_part *iface)
+{ return textblock_addref((textblock1 *)iface->owner); }
+static ULONG WINAPI menu_flyout_subitem2_release(struct menu_flyout_subitem2_part *iface)
+{ return textblock_release((textblock1 *)iface->owner); }
+static HRESULT WINAPI menu_flyout_subitem2_iids(struct menu_flyout_subitem2_part *iface, ULONG *count, IID **iids)
+{ return textblock_iids((textblock1 *)iface->owner, count, iids); }
+static HRESULT WINAPI menu_flyout_subitem2_name(struct menu_flyout_subitem2_part *iface, HSTRING *name)
+{ return textblock_name((textblock1 *)iface->owner, name); }
+static HRESULT WINAPI menu_flyout_subitem2_trust(struct menu_flyout_subitem2_part *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static HRESULT WINAPI menu_flyout_subitem2_get_icon(struct menu_flyout_subitem2_part *iface, IInspectable **value)
+{
+	if (!value) return E_POINTER;
+	*value = iface->owner->menu_flyout_item_icon;
+	if (*value) IInspectable_AddRef(*value);
+	return S_OK;
+}
+static HRESULT WINAPI menu_flyout_subitem2_put_icon(struct menu_flyout_subitem2_part *iface, IInspectable *value)
+{
+	if (value) IInspectable_AddRef(value);
+	if (iface->owner->menu_flyout_item_icon) IInspectable_Release(iface->owner->menu_flyout_item_icon);
+	iface->owner->menu_flyout_item_icon = value;
+	return S_OK;
+}
+static const struct menu_flyout_subitem2_vtbl menu_flyout_subitem2_table = {
+	{ (HRESULT (WINAPI *)(IInspectable *, REFIID, void **))menu_flyout_subitem2_query,
+	  (ULONG (WINAPI *)(IInspectable *))menu_flyout_subitem2_addref,
+	  (ULONG (WINAPI *)(IInspectable *))menu_flyout_subitem2_release,
+	  (HRESULT (WINAPI *)(IInspectable *, ULONG *, IID **))menu_flyout_subitem2_iids,
+	  (HRESULT (WINAPI *)(IInspectable *, HSTRING *))menu_flyout_subitem2_name,
+	  (HRESULT (WINAPI *)(IInspectable *, TrustLevel *))menu_flyout_subitem2_trust },
+	menu_flyout_subitem2_get_icon, menu_flyout_subitem2_put_icon,
+};
+
 static HRESULT WINAPI selector_query(selector_face *iface, REFIID iid, void **out)
 { return textblock_query((textblock1 *)iface->owner, iid, out); }
 static ULONG WINAPI selector_addref(selector_face *iface)
@@ -4005,6 +4209,8 @@ static ULONG WINAPI textblock_release(textblock1 *iface)
 			self->resources->lpVtbl->Release(self->resources);
 		if (self->menu_items)
 			IInspectable_Release(self->menu_items);
+		if (self->menu_flyout_subitems)
+			self->menu_flyout_subitems->lpVtbl->Release(self->menu_flyout_subitems);
 		if (self->flyout_content)
 			IInspectable_Release(self->flyout_content);
 		if (self->control_font_family) IInspectable_Release(self->control_font_family);
@@ -4549,6 +4755,10 @@ static struct textblock *create_textblock_named(const WCHAR *runtime_class_name)
 	textblock->menu_flyout_item3.owner = textblock;
 	textblock->menu_flyout_item.lpVtbl = &menu_flyout_item_table;
 	textblock->menu_flyout_item.owner = textblock;
+	textblock->menu_flyout_subitem.lpVtbl = (const IInspectableVtbl *)&menu_flyout_subitem_table;
+	textblock->menu_flyout_subitem.owner = textblock;
+	textblock->menu_flyout_subitem2.lpVtbl = (const IInspectableVtbl *)&menu_flyout_subitem2_table;
+	textblock->menu_flyout_subitem2.owner = textblock;
 	textblock->runtime_class_name = runtime_class_name;
 	textblock->autosuggestbox.lpVtbl = &autosuggestbox_table;
 	textblock->autosuggestbox.owner = textblock;
@@ -8460,7 +8670,7 @@ HRESULT raven_xaml_element_render_slot(IInspectable *object, UINT32 *row, UINT32
 
 /* Factories */
 
-enum element_kind { element_grid, element_splitview, element_textblock, element_fonticon, element_flyout, element_menu_flyout, element_menu_flyout_separator, element_items_repeater, element_menu_flyout_item, element_autosuggestbox, element_listview, element_gridview, element_button, element_run, element_hyperlink, element_combobox, element_row_definition, element_column_definition,
+enum element_kind { element_grid, element_splitview, element_textblock, element_fonticon, element_flyout, element_menu_flyout, element_menu_flyout_separator, element_menu_flyout_subitem, element_items_repeater, element_menu_flyout_item, element_toggle_menu_flyout_item, element_autosuggestbox, element_listview, element_gridview, element_button, element_run, element_hyperlink, element_combobox, element_row_definition, element_column_definition,
 	element_presenter, element_border, element_stackpanel, element_image, element_media_player, element_rectangle, element_ellipse };
 
 struct element_factory {
@@ -8475,13 +8685,26 @@ struct button_factory_create_part;
 static struct button_factory_create_part button_create_part;
 struct menu_flyout_item_factory_part;
 static struct menu_flyout_item_factory_part menu_flyout_item_create_part;
+struct menu_flyout_separator_factory_part;
+static struct menu_flyout_separator_factory_part menu_flyout_separator_create_part;
+struct toggle_menu_flyout_item_factory_part;
+static struct toggle_menu_flyout_item_factory_part toggle_menu_flyout_item_create_part;
 
 /* Windows.UI.Xaml.Controls.IMenuFlyoutItemFactory, from the Windows Runtime metadata. */
 DEFINE_GUID(IID_menu_flyout_item_factory, 0xc5aa39e2, 0x44f3, 0x455e, 0x9c, 0x5b, 0x62, 0xbb, 0x6a, 0xfc, 0xe3, 0xad);
+DEFINE_GUID(IID_menu_flyout_separator_factory, 0xc159dcc8, 0xb437, 0x44e0, 0xb2, 0x4b, 0x57, 0x20, 0xae, 0xa1, 0xdb, 0xac);
 
 static HRESULT WINAPI element_factory_query(IActivationFactory *iface, REFIID iid, void **out)
 {
 	struct element_factory *self = (struct element_factory *)iface;
+	if (self->kind == element_menu_flyout_separator && iid) {
+		char line[192];
+		wsprintfA(line, "raven-xaml: MenuFlyoutSeparator activation factory QueryInterface iid=%08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x outnull=%u match=%u\n",
+			(unsigned long)iid->Data1, (unsigned)iid->Data2, (unsigned)iid->Data3,
+			iid->Data4[0], iid->Data4[1], iid->Data4[2], iid->Data4[3], iid->Data4[4], iid->Data4[5], iid->Data4[6], iid->Data4[7],
+			(unsigned)(out == NULL), (unsigned)equal_iid(iid, &IID_menu_flyout_separator_factory));
+		raven_trace_note(line);
+	}
 	if (self->kind == element_menu_flyout_item && iid && equal_iid(iid, &IID_menu_flyout_item_factory))
 		raven_trace_note("raven-xaml: MenuFlyoutItem factory QI IMenuFlyoutItemFactory\n");
 	if (!out)
@@ -8498,6 +8721,17 @@ static HRESULT WINAPI element_factory_query(IActivationFactory *iface, REFIID ii
 		if (self->kind == element_menu_flyout_item && equal_iid(iid, &IID_menu_flyout_item_factory)) {
 			InterlockedIncrement(&self->refs);
 			*out = &menu_flyout_item_create_part;
+			return S_OK;
+		}
+		if (self->kind == element_toggle_menu_flyout_item && equal_iid(iid, &iid_toggle_menu_flyout_item_factory)) {
+			InterlockedIncrement(&self->refs);
+			*out = &toggle_menu_flyout_item_create_part;
+			return S_OK;
+		}
+		if (self->kind == element_menu_flyout_separator && equal_iid(iid, &IID_menu_flyout_separator_factory)) {
+			raven_trace_note("raven-xaml: MenuFlyoutSeparator factory QI IMenuFlyoutSeparatorFactory\n");
+			InterlockedIncrement(&self->refs);
+			*out = &menu_flyout_separator_create_part;
 			return S_OK;
 		}
 		if (self->kind == element_media_player && equal_iid(iid, &iid_media_player_element_factory)) {
@@ -8537,8 +8771,10 @@ static HRESULT WINAPI element_factory_name(IActivationFactory *iface, HSTRING *n
 		self->kind == element_flyout ? flyout_class :
 		self->kind == element_menu_flyout ? menu_flyout_class :
 		self->kind == element_menu_flyout_separator ? menu_flyout_separator_class :
+		self->kind == element_menu_flyout_subitem ? menu_flyout_subitem_class :
 		self->kind == element_items_repeater ? items_repeater_class :
 		self->kind == element_menu_flyout_item ? menu_flyout_item_class :
+		self->kind == element_toggle_menu_flyout_item ? toggle_menu_flyout_item_class :
 		self->kind == element_autosuggestbox ? autosuggestbox_class :
 		self->kind == element_listview ? listview_class :
 		self->kind == element_gridview ? gridview_class :
@@ -8617,9 +8853,19 @@ static HRESULT WINAPI element_factory_activate(IActivationFactory *iface, IInspe
 		if (!flyout) return E_OUTOFMEMORY;
 		*out = (IInspectable *)flyout;
 	} else if (self->kind == element_menu_flyout_separator) {
+		raven_trace_note("raven-xaml: MenuFlyoutSeparator activation factory ActivateInstance\n");
 		struct textblock *separator = create_textblock_named(menu_flyout_separator_class);
 		if (!separator) return E_OUTOFMEMORY;
-		*out = (IInspectable *)separator;
+		/* MenuFlyoutSeparator projects through IMenuFlyoutSeparator, not the
+		 * backing TextBlock's ITextBlock face. The managed projection uses the
+		 * default interface when it materializes the runtime class. */
+		separator->menu_flyout_item_base.lpVtbl = &menu_flyout_item_base_table;
+		separator->menu_flyout_item_base.owner = separator;
+		*out = (IInspectable *)&separator->menu_flyout_item_base;
+	} else if (self->kind == element_menu_flyout_subitem) {
+		struct textblock *subitem = create_textblock_named(menu_flyout_subitem_class);
+		if (!subitem) return E_OUTOFMEMORY;
+		*out = (IInspectable *)&subitem->menu_flyout_subitem;
 	} else if (self->kind == element_items_repeater) {
 		struct grid *repeater = create_grid_shape(grid_shape_items_repeater);
 		if (!repeater) return E_OUTOFMEMORY;
@@ -8631,6 +8877,12 @@ static HRESULT WINAPI element_factory_activate(IActivationFactory *iface, IInspe
 		 * backing TextBlock face makes .NET Native project the instance with the wrong
 		 * default interface even though QueryInterface can later find the menu-item face. */
 		*out = (IInspectable *)&item->menu_flyout_item;
+	} else if (self->kind == element_toggle_menu_flyout_item) {
+		struct textblock *item = create_textblock_named(toggle_menu_flyout_item_class);
+		if (!item) return E_OUTOFMEMORY;
+		item->toggle_menu_flyout_item.lpVtbl = (const IInspectableVtbl *)&toggle_menu_flyout_item_table;
+		item->toggle_menu_flyout_item.owner = item;
+		*out = (IInspectable *)&item->toggle_menu_flyout_item;
 	} else if (self->kind == element_autosuggestbox) {
 		struct textblock *box = create_textblock_named(autosuggestbox_class);
 		if (!box) return E_OUTOFMEMORY;
@@ -8705,8 +8957,10 @@ static struct element_factory fonticon_factory = {&element_factory_table, 1, ele
 static struct element_factory flyout_factory = {&element_factory_table, 1, element_flyout};
 static struct element_factory menu_flyout_factory = {&element_factory_table, 1, element_menu_flyout};
 static struct element_factory menu_flyout_separator_factory = {&element_factory_table, 1, element_menu_flyout_separator};
+static struct element_factory menu_flyout_subitem_factory = {&element_factory_table, 1, element_menu_flyout_subitem};
 static struct element_factory items_repeater_factory = {&element_factory_table, 1, element_items_repeater};
 static struct element_factory menu_flyout_item_factory = {&element_factory_table, 1, element_menu_flyout_item};
+static struct element_factory toggle_menu_flyout_item_factory = {&element_factory_table, 1, element_toggle_menu_flyout_item};
 static struct element_factory autosuggestbox_factory = {&element_factory_table, 1, element_autosuggestbox};
 static struct element_factory listview_factory = {&element_factory_table, 1, element_listview};
 static struct element_factory gridview_factory = {&element_factory_table, 1, element_gridview};
@@ -8906,6 +9160,171 @@ static const menu_flyout_item_factory_vtbl menu_flyout_item_create_vtbl = {
 };
 
 static struct menu_flyout_item_factory_part menu_flyout_item_create_part = {&menu_flyout_item_create_vtbl, 1};
+
+typedef struct toggle_menu_flyout_item_factory_i toggle_menu_flyout_item_factory_i;
+typedef struct toggle_menu_flyout_item_factory_vtbl {
+	HRESULT (STDMETHODCALLTYPE *QueryInterface)(toggle_menu_flyout_item_factory_i *, REFIID, void **);
+	ULONG (STDMETHODCALLTYPE *AddRef)(toggle_menu_flyout_item_factory_i *);
+	ULONG (STDMETHODCALLTYPE *Release)(toggle_menu_flyout_item_factory_i *);
+	HRESULT (STDMETHODCALLTYPE *GetIids)(toggle_menu_flyout_item_factory_i *, ULONG *, IID **);
+	HRESULT (STDMETHODCALLTYPE *GetRuntimeClassName)(toggle_menu_flyout_item_factory_i *, HSTRING *);
+	HRESULT (STDMETHODCALLTYPE *GetTrustLevel)(toggle_menu_flyout_item_factory_i *, TrustLevel *);
+	HRESULT (STDMETHODCALLTYPE *CreateInstance)(toggle_menu_flyout_item_factory_i *, uint64_t, uint64_t, uint64_t);
+} toggle_menu_flyout_item_factory_vtbl;
+struct toggle_menu_flyout_item_factory_i { const toggle_menu_flyout_item_factory_vtbl *lpVtbl; };
+struct toggle_menu_flyout_item_factory_part { const toggle_menu_flyout_item_factory_vtbl *lpVtbl; LONG refs; };
+
+static HRESULT WINAPI toggle_menu_flyout_item_create_query(toggle_menu_flyout_item_factory_i *This, REFIID iid, void **out)
+{
+	struct toggle_menu_flyout_item_factory_part *self = (struct toggle_menu_flyout_item_factory_part *)This;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!equal_iid(iid, &iid_toggle_menu_flyout_item_factory) && !equal_iid(iid, &IID_IUnknown) &&
+		!equal_iid(iid, &IID_IInspectable)) return E_NOINTERFACE;
+	InterlockedIncrement(&self->refs);
+	*out = This;
+	return S_OK;
+}
+static ULONG WINAPI toggle_menu_flyout_item_create_addref(toggle_menu_flyout_item_factory_i *This)
+{ return (ULONG)InterlockedIncrement(&((struct toggle_menu_flyout_item_factory_part *)This)->refs); }
+static ULONG WINAPI toggle_menu_flyout_item_create_release(toggle_menu_flyout_item_factory_i *This)
+{ return (ULONG)InterlockedDecrement(&((struct toggle_menu_flyout_item_factory_part *)This)->refs); }
+static HRESULT WINAPI toggle_menu_flyout_item_create_iids(toggle_menu_flyout_item_factory_i *This, ULONG *count, IID **iids)
+{ (void)This; return inspectable_iids(count, iids); }
+static HRESULT WINAPI toggle_menu_flyout_item_create_name(toggle_menu_flyout_item_factory_i *This, HSTRING *name)
+{
+	(void)This;
+	if (!name) return E_POINTER;
+	return WindowsCreateString(toggle_menu_flyout_item_class, (UINT32)lstrlenW(toggle_menu_flyout_item_class), name);
+}
+static HRESULT WINAPI toggle_menu_flyout_item_create_trust(toggle_menu_flyout_item_factory_i *This, TrustLevel *level)
+{ (void)This; return inspectable_trust(level); }
+static HRESULT WINAPI toggle_menu_flyout_item_create_instance(toggle_menu_flyout_item_factory_i *This,
+	uint64_t base_interface, uint64_t inner_interface, uint64_t instance)
+{
+	struct textblock *item;
+	(void)This;
+	if (!instance || (base_interface && !inner_interface)) return E_POINTER;
+	*(IInspectable **)(uintptr_t)instance = NULL;
+	if (inner_interface) *(IInspectable **)(uintptr_t)inner_interface = NULL;
+	if (base_interface) return E_NOINTERFACE;
+	item = create_textblock_named(toggle_menu_flyout_item_class);
+	if (!item) return E_OUTOFMEMORY;
+	item->toggle_menu_flyout_item.lpVtbl = (const IInspectableVtbl *)&toggle_menu_flyout_item_table;
+	item->toggle_menu_flyout_item.owner = item;
+	*(IInspectable **)(uintptr_t)instance = (IInspectable *)&item->toggle_menu_flyout_item;
+	return S_OK;
+}
+static const toggle_menu_flyout_item_factory_vtbl toggle_menu_flyout_item_create_vtbl = {
+	toggle_menu_flyout_item_create_query, toggle_menu_flyout_item_create_addref,
+	toggle_menu_flyout_item_create_release, toggle_menu_flyout_item_create_iids,
+	toggle_menu_flyout_item_create_name, toggle_menu_flyout_item_create_trust,
+	toggle_menu_flyout_item_create_instance,
+};
+static struct toggle_menu_flyout_item_factory_part toggle_menu_flyout_item_create_part = {
+	&toggle_menu_flyout_item_create_vtbl, 1
+};
+
+/* MenuFlyoutSeparator is composable in WinRT metadata and its generated projection asks
+ * the activation factory for IMenuFlyoutSeparatorFactory before calling CreateInstance. */
+typedef struct menu_flyout_separator_factory_i menu_flyout_separator_factory_i;
+typedef struct menu_flyout_separator_factory_vtbl {
+	HRESULT (STDMETHODCALLTYPE *QueryInterface)(menu_flyout_separator_factory_i *This, REFIID iid, void **out);
+	ULONG (STDMETHODCALLTYPE *AddRef)(menu_flyout_separator_factory_i *This);
+	ULONG (STDMETHODCALLTYPE *Release)(menu_flyout_separator_factory_i *This);
+	HRESULT (STDMETHODCALLTYPE *GetIids)(menu_flyout_separator_factory_i *This, ULONG *count, IID **iids);
+	HRESULT (STDMETHODCALLTYPE *GetRuntimeClassName)(menu_flyout_separator_factory_i *This, HSTRING *name);
+	HRESULT (STDMETHODCALLTYPE *GetTrustLevel)(menu_flyout_separator_factory_i *This, TrustLevel *level);
+	HRESULT (STDMETHODCALLTYPE *CreateInstance)(menu_flyout_separator_factory_i *This, uint64_t base_interface,
+		uint64_t inner_interface, uint64_t instance);
+} menu_flyout_separator_factory_vtbl;
+struct menu_flyout_separator_factory_i { const menu_flyout_separator_factory_vtbl *lpVtbl; };
+struct menu_flyout_separator_factory_part {
+	const menu_flyout_separator_factory_vtbl *lpVtbl;
+	LONG refs;
+};
+
+static HRESULT WINAPI menu_flyout_separator_create_query(menu_flyout_separator_factory_i *This, REFIID iid, void **out)
+{
+	struct menu_flyout_separator_factory_part *self = (struct menu_flyout_separator_factory_part *)This;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!equal_iid(iid, &IID_menu_flyout_separator_factory) && !equal_iid(iid, &IID_IUnknown) &&
+		!equal_iid(iid, &IID_IInspectable)) return E_NOINTERFACE;
+	InterlockedIncrement(&self->refs);
+	*out = This;
+	return S_OK;
+}
+
+static ULONG WINAPI menu_flyout_separator_create_addref(menu_flyout_separator_factory_i *This)
+{
+	return (ULONG)InterlockedIncrement(&((struct menu_flyout_separator_factory_part *)This)->refs);
+}
+
+static ULONG WINAPI menu_flyout_separator_create_release(menu_flyout_separator_factory_i *This)
+{
+	return (ULONG)InterlockedDecrement(&((struct menu_flyout_separator_factory_part *)This)->refs);
+}
+
+static HRESULT WINAPI menu_flyout_separator_create_iids(menu_flyout_separator_factory_i *This, ULONG *count, IID **iids)
+{
+	(void)This;
+	return inspectable_iids(count, iids);
+}
+
+static HRESULT WINAPI menu_flyout_separator_create_name(menu_flyout_separator_factory_i *This, HSTRING *name)
+{
+	(void)This;
+	if (!name) return E_POINTER;
+	return WindowsCreateString(menu_flyout_separator_class, (UINT32)lstrlenW(menu_flyout_separator_class), name);
+}
+
+static HRESULT WINAPI menu_flyout_separator_create_trust(menu_flyout_separator_factory_i *This, TrustLevel *level)
+{
+	(void)This;
+	return inspectable_trust(level);
+}
+
+static HRESULT WINAPI menu_flyout_separator_create_instance(menu_flyout_separator_factory_i *This, uint64_t base_interface,
+	uint64_t inner_interface, uint64_t instance)
+{
+	struct textblock *separator;
+	(void)This;
+	{
+		char line[192];
+		wsprintfA(line, "raven-xaml: MenuFlyoutSeparator CreateInstance base=%p inner=%p instance=%p\n",
+			(void *)(uintptr_t)base_interface, (void *)(uintptr_t)inner_interface, (void *)(uintptr_t)instance);
+		raven_trace_note(line);
+	}
+	if (!instance || (base_interface && !inner_interface)) return E_POINTER;
+	*(IInspectable **)(uintptr_t)instance = NULL;
+	if (inner_interface) *(IInspectable **)(uintptr_t)inner_interface = NULL;
+	if (base_interface) {
+		raven_trace_note("raven-xaml: MenuFlyoutSeparator CreateInstance base composition refused\n");
+		return E_NOINTERFACE;
+	}
+	separator = create_textblock_named(menu_flyout_separator_class);
+	if (!separator) return E_OUTOFMEMORY;
+	separator->menu_flyout_item_base.lpVtbl = &menu_flyout_item_base_table;
+	separator->menu_flyout_item_base.owner = separator;
+	*(IInspectable **)(uintptr_t)instance = (IInspectable *)&separator->menu_flyout_item_base;
+	raven_trace_note("raven-xaml: MenuFlyoutSeparator CreateInstance S_OK\n");
+	return S_OK;
+}
+
+static const menu_flyout_separator_factory_vtbl menu_flyout_separator_create_vtbl = {
+	.QueryInterface = menu_flyout_separator_create_query,
+	.AddRef = menu_flyout_separator_create_addref,
+	.Release = menu_flyout_separator_create_release,
+	.GetIids = menu_flyout_separator_create_iids,
+	.GetRuntimeClassName = menu_flyout_separator_create_name,
+	.GetTrustLevel = menu_flyout_separator_create_trust,
+	.CreateInstance = menu_flyout_separator_create_instance,
+};
+
+static struct menu_flyout_separator_factory_part menu_flyout_separator_create_part = {
+	&menu_flyout_separator_create_vtbl, 1
+};
 
 /* UIElement statics expose stable RoutedEvent identities, in metadata slot order. */
 DEFINE_GUID(IID_ui_statics, 0x58d3573b, 0xf52c, 0x45be, 0x98, 0x8b, 0xa5, 0x86, 0x95, 0x64, 0x87, 0x3c);
@@ -9280,12 +9699,20 @@ HRESULT raven_xaml_elements_factory(HSTRING name, IActivationFactory **out)
 	else if (same_text(text, length, menu_flyout_class))
 		factory = &menu_flyout_factory;
 	else if (same_text(text, length, menu_flyout_separator_class))
+	{
+		raven_trace_note("raven-xaml: MenuFlyoutSeparator activation factory selected\n");
 		factory = &menu_flyout_separator_factory;
+	}
+	else if (same_text(text, length, menu_flyout_subitem_class))
+		factory = &menu_flyout_subitem_factory;
 	else if (same_text(text, length, items_repeater_class))
 		factory = &items_repeater_factory;
 	else if (same_text(text, length, menu_flyout_item_class)) {
 		raven_trace_note("raven-xaml: MenuFlyoutItem activation factory selected\n");
 		factory = &menu_flyout_item_factory;
+	} else if (same_text(text, length, toggle_menu_flyout_item_class)) {
+		raven_trace_note("raven-xaml: ToggleMenuFlyoutItem activation factory selected\n");
+		factory = &toggle_menu_flyout_item_factory;
 	} else if (same_text(text, length, autosuggestbox_class))
 		factory = &autosuggestbox_factory;
 	else if (same_text(text, length, listview_class))
