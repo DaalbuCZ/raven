@@ -5044,7 +5044,7 @@ HRESULT raven_xaml_element_set_object(IInspectable *object, const WCHAR *name, U
 	__x_ABI_CWindows_CUI_CXaml_CIWindow *window = NULL;
 	if (!object)
 		return E_POINTER;
-	if (same_text(name, length, L"Children"))
+	if (same_text(name, length, L"Children") || same_text(name, length, L"Child"))
 		return raven_xaml_elements_set_object(object, name, length, value);
 	/* The "Template" object property (the loader's deferred template application) routes to the elements dispatch like
 	 * the children do; the elements side answers the button's control storage or the skip convention. The presenter's

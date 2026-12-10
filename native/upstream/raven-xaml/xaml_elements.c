@@ -1305,6 +1305,7 @@ struct grid {
 	struct raven_event_list splitview_pane_opened;
 	IInspectable *splitview_content;
 	IInspectable *splitview_pane;
+	IInspectable *border_child;
 	BOOL splitview_is_pane_open;
 	LONG refs;
 	HSTRING name;
@@ -2588,6 +2589,8 @@ static ULONG grid_release(struct grid *self)
 			IInspectable_Release(self->splitview_content);
 		if (self->splitview_pane)
 			IInspectable_Release(self->splitview_pane);
+		if (self->border_child)
+			IInspectable_Release(self->border_child);
 		if (self->listview_footer)
 			IInspectable_Release(self->listview_footer);
 		if (self->listview_footer_template)
@@ -7465,6 +7468,27 @@ HRESULT raven_xaml_elements_set_object(IInspectable *object, const WCHAR *name, 
 			raven_render_changed();
 		return result;
 	}
+	/* Border has a single Child property rather than Panel.Children. Dashboard templates put whole
+	 * sections under Borders, so keep that object and let the renderer walk it like the other
+	 * single-child containers. */
+	if (same_text(name, length, L"Child")) {
+		if (FAILED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIPanel,
+			(void **)&panel)) || !panel)
+			return S_FALSE;
+		if (panel->lpVtbl != &panel_table || ((struct panel_part *)panel)->owner->shape != grid_shape_border) {
+			panel->lpVtbl->Release(panel);
+			return S_FALSE;
+		}
+		struct grid *self = ((struct panel_part *)panel)->owner;
+		if (value)
+			IInspectable_AddRef(value);
+		if (self->border_child)
+			IInspectable_Release(self->border_child);
+		self->border_child = value;
+		panel->lpVtbl->Release(panel);
+		raven_render_changed();
+		return S_OK;
+	}
 	if (same_text(name, length, L"RowDefinitions") || same_text(name, length, L"ColumnDefinitions")) {
 		grid1 *grid = NULL;
 		if (FAILED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIGrid, (void **)&grid)) || !grid)
@@ -8202,6 +8226,7 @@ HRESULT raven_xaml_element_render_info(IInspectable *object, enum element_render
 			*width = self->width > 0 ? self->width : (float)self->image_pixel_width;
 			*height = self->height > 0 ? self->height : (float)self->image_pixel_height;
 			*child_count = self->shape == grid_shape_splitview ? (self->splitview_content ? 1 : 0) :
+				self->shape == grid_shape_border ? (self->border_child ? 1 : 0) :
 				(self->children ? self->children->count : 0);
 			/* A stored style contributed at put time: its setters landed in the fields above, so the pass reads the
 			 * own state untouched, the way it reads every directly-set value. */
@@ -8219,6 +8244,7 @@ HRESULT raven_xaml_element_render_info(IInspectable *object, enum element_render
 			*width = self->width > 0 ? self->width : (float)self->image_pixel_width;
 			*height = self->height > 0 ? self->height : (float)self->image_pixel_height;
 			*child_count = self->shape == grid_shape_splitview ? (self->splitview_content ? 1 : 0) :
+				self->shape == grid_shape_border ? (self->border_child ? 1 : 0) :
 				(self->children ? self->children->count : 0);
 		}
 		panel->lpVtbl->Release(panel);
@@ -8504,7 +8530,16 @@ HRESULT raven_xaml_panel_render_child(IInspectable *object, UINT32 index, IInspe
 		panel->lpVtbl->Release(panel);
 		return S_FALSE;
 	}
-	struct children_vector *children = ((struct panel_part *)panel)->owner->children;
+	struct grid *owner = ((struct panel_part *)panel)->owner;
+	if (owner->shape == grid_shape_border) {
+		if (index == 0 && owner->border_child) {
+			*out = owner->border_child;
+			(*out)->lpVtbl->AddRef(*out);
+		}
+		panel->lpVtbl->Release(panel);
+		return S_OK;
+	}
+	struct children_vector *children = owner->children;
 	if (children && index < children->count) {
 		*out = (IInspectable *)children->items[index];
 		(*out)->lpVtbl->AddRef(*out);
