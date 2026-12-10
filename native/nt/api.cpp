@@ -102,17 +102,18 @@ void ApiCall::write(uint64_t address, std::span<const uint8_t> bytes) const
 {
 	if (bytes.empty())
 		return;
+	static const bool trace_native_stack = std::getenv("RAVEN_TRACE_NATIVE_STACK_WRITE") != nullptr;
+	if (trace_native_stack && address >= 0x0000700000000000ULL && api_in_progress &&
+		std::string_view(api_in_progress).find("GetModuleFileName") != std::string_view::npos)
+		std::fprintf(stderr, "raven: %s native output address=%llx size=%zu\n", api_in_progress,
+			static_cast<unsigned long long>(address), bytes.size());
+	if (process.write_process_memory(address, bytes))
+		return;
 	try {
 		process.write_memory(address, bytes);
 	} catch (const std::runtime_error &failure) {
 		if (!memory_error(failure))
 			throw;
-		/* Native execution may pass an output pointer into its own thread stack. Those
-		 * pages are valid process memory, but do not appear in the guest allocation map.
-		 * Let the kernel validate that range before treating the API write as invalid. */
-		if (std::string_view(failure.what()) == "native write exceeds writable guest memory" &&
-			process.write_process_memory(address, bytes))
-			return;
 		static const bool traced = std::getenv("RAVEN_TRACE_FAIL") != nullptr;
 		if (traced)
 			std::fprintf(stderr, "raven: %s writes %zu bytes at %llx\n", api_in_progress, bytes.size(), static_cast<unsigned long long>(address));

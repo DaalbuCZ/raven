@@ -693,6 +693,15 @@ NativeProcess::NativeProcess(std::span<LoadedImage *const> images, const std::st
 		}
 	}
 	// The first thread's stack is as large as the program's headers reserve, as Windows makes it, from 1 MiB to 64 MiB.
+	// The native execution backend runs guest frames on a Linux stack mapping. A
+	// larger reserve can be selected when a guest's native callback depth exceeds
+	// its PE stack reserve (Windows normally grows this stack on demand).
+	if (const char *override_size = std::getenv("RAVEN_NATIVE_STACK_RESERVE")) {
+		char *end = nullptr;
+		const auto requested = std::strtoull(override_size, &end, 0);
+		if (end != override_size && *end == '\0')
+			stack_reserve = std::max<uint64_t>(stack_reserve, std::min<uint64_t>(requested, 64 * 1024 * 1024));
+	}
 	const uint64_t stack_size = std::clamp<uint64_t>((stack_reserve + 0xffff) & ~uint64_t(0xffff), 1024 * 1024, 64 * 1024 * 1024);
 	state->initial_stack_size = stack_size;
 	const uint64_t low_flag = mode == NativeMode::x86 ? MAP_32BIT : 0;
@@ -873,18 +882,22 @@ void NativeProcess::write_memory(uint64_t address, std::span<const uint8_t> byte
 bool NativeProcess::write_process_memory(uint64_t address, std::span<const uint8_t> bytes)
 {
 	state->require_memory();
+	// Native Linux stacks and other native-only buffers live above the Windows guest
+	// address space. Let process_vm_writev check their actual mapping and permissions.
+	if (address < 0x0000700000000000ULL) return false;
+	static const bool trace = std::getenv("RAVEN_TRACE_NATIVE_STACK_WRITE") != nullptr;
 	if (bytes.size() > UINT64_MAX - address) return false;
-	const uint64_t stack_pointer = context().registers.rsp;
-	constexpr uint64_t native_stack_window = 8 * 1024 * 1024;
-	const uint64_t stack_begin = stack_pointer > native_stack_window ? stack_pointer - native_stack_window : 0;
-	const uint64_t stack_end = stack_pointer > UINT64_MAX - native_stack_window ? UINT64_MAX : stack_pointer + native_stack_window;
-	if (address < stack_begin || address + bytes.size() > stack_end) return false;
 	for (size_t offset = 0; offset < bytes.size();) {
 		const iovec local{const_cast<uint8_t *>(bytes.data() + offset), bytes.size() - offset};
 		const iovec remote{reinterpret_cast<void *>(address + offset), bytes.size() - offset};
 		const auto copied = process_vm_writev(state->child->pid, &local, 1, &remote, 1, 0);
 		if (copied < 0 && errno == EINTR) continue;
-		if (copied <= 0) return false;
+		if (copied <= 0) {
+			if (trace) std::fprintf(stderr, "raven: native process output write failed address=%llx size=%zu pid=%d errno=%d\n",
+				static_cast<unsigned long long>(address + offset), bytes.size() - offset,
+				state->child->pid, errno);
+			return false;
+		}
 		offset += static_cast<size_t>(copied);
 	}
 	return true;
@@ -893,7 +906,15 @@ bool NativeProcess::write_process_memory(uint64_t address, std::span<const uint8
 void NativeProcess::validate_write_memory(uint64_t address,size_t size) const
 {
 	state->require_memory();
-	if (!state->covers(address,size,PROT_WRITE)) throw std::runtime_error("native write exceeds writable guest memory");
+	if (!state->covers(address,size,PROT_WRITE)) {
+		static const bool trace = std::getenv("RAVEN_TRACE_NATIVE_STACK_WRITE") != nullptr;
+		if (trace && address >= 0x0000700000000000ULL)
+			std::fprintf(stderr, "raven: native write rejected address=%llx size=%zu initial-stack=[%llx,%llx)\n",
+				static_cast<unsigned long long>(address), size,
+				static_cast<unsigned long long>(state->initial_stack_top - state->initial_stack_size),
+				static_cast<unsigned long long>(state->initial_stack_top));
+		throw std::runtime_error("native write exceeds writable guest memory");
+	}
 }
 
 uint64_t NativeProcess::compare_exchange(uint64_t address, uint64_t expected, uint64_t desired, size_t size)
