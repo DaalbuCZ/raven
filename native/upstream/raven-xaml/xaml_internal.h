@@ -252,6 +252,8 @@ HRESULT raven_composition_text_extent(const WCHAR *text, UINT32 length, float fo
 HRESULT raven_composition_attach(__x_ABI_CWindows_CUI_CCore_CICoreWindow *window,
 	__x_ABI_CWindows_CUI_CComposition_CIVisual *root);
 HRESULT raven_render_hosted(__x_ABI_CWindows_CUI_CCore_CICoreWindow *window, IInspectable *element);
+void raven_render_defer_begin(void);
+void raven_render_defer_end(void);
 void raven_render_changed(void);
 HRESULT raven_xaml_elements_set_float(IInspectable *object, const WCHAR *name, UINT32 length, float value);
 HRESULT raven_xaml_elements_set_thickness(IInspectable *object, const WCHAR *name, UINT32 length,

@@ -625,7 +625,9 @@ void NativeThreads::serve()
 		std::fprintf(stderr, " rip %llx rsp %llx\n", (unsigned long long)thread->snapshot.context.registers.rip, (unsigned long long)thread->snapshot.context.registers.rsp);
 		if (std::getenv("RAVEN_DUMP_THREAD_STACKS") && thread->snapshot.context.registers.rsp) {
 			try {
-				const auto stack = process.read_memory(thread->snapshot.context.registers.rsp, 24 * sizeof(uint64_t));
+				const char *main_stack = std::getenv("RAVEN_DUMP_MAIN_THREAD_STACK");
+				const size_t stack_words = thread->id == 1 && main_stack && *main_stack && *main_stack != '0' ? 160 : 24;
+				const auto stack = process.read_memory(thread->snapshot.context.registers.rsp, stack_words * sizeof(uint64_t));
 				std::fprintf(stderr, "raven: thread-stack %u", thread->id);
 				for (size_t at = 0; at + sizeof(uint64_t) <= stack.size(); at += sizeof(uint64_t)) {
 					uint64_t value;

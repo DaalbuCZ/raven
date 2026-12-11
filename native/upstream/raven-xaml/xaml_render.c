@@ -61,6 +61,8 @@ struct render_root {
 
 static struct render_root *render_roots;
 static LONG render_ready;
+static volatile LONG render_defer_count;
+static volatile LONG render_deferred_dirty;
 static LONG render_trace_count;
 static LONG render_pass_trace_count;
 static LONG render_text_trace_count;
@@ -766,10 +768,38 @@ static void render_pass(struct render_root *root)
 
 /* Any change to a hosted tree rebuilds its projection; the composition present makes it visible. */
 
-void raven_render_changed(void)
+static void render_changed_now(void)
 {
 	if (!render_ready)
 		return;
 	for (struct render_root *root = render_roots; root; root = root->next)
 		render_pass(root);
+}
+
+/* A compiled XAML document applies thousands of dependency properties and style setters while it is being built.
+ * Rendering after every setter walks the partial tree repeatedly (and can re-enter the loader through resource lookup).
+ * Keep those changes dirty until the outermost load finishes, then project the completed tree once. */
+void raven_render_defer_begin(void)
+{
+	InterlockedIncrement(&render_defer_count);
+}
+
+void raven_render_defer_end(void)
+{
+	if (InterlockedDecrement(&render_defer_count) == 0 && InterlockedExchange(&render_deferred_dirty, 0))
+		render_changed_now();
+}
+
+void raven_render_changed(void)
+{
+	if (!render_ready)
+		return;
+	if (InterlockedCompareExchange(&render_defer_count, 0, 0) > 0) {
+		InterlockedExchange(&render_deferred_dirty, 1);
+		if (InterlockedCompareExchange(&render_defer_count, 0, 0) > 0)
+			return;
+		if (!InterlockedExchange(&render_deferred_dirty, 0))
+			return;
+	}
+	render_changed_now();
 }

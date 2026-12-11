@@ -2211,6 +2211,7 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 	const WCHAR *effective_theme, UINT32 effective_theme_length, size_t map_start, size_t map_limit,
 	struct deferred_frame *entry_frame)
 {
+	raven_render_defer_begin();
 	struct reader r = {m->data, begin, end, 0};
 	struct scope stack[LOADER_DEPTH];
 	uint32_t scope_tokens[LOADER_DEPTH] = {0};
@@ -2243,7 +2244,7 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 	uint8_t failed_kind = 0;
 	if (!entry_frame) {
 		status = resource_map_init(resource_map, m, map_start, map_limit, end - begin);
-		if (FAILED(status)) { if (status == E_INVALIDARG) RAVEN_XAML_INVALIDARG(); return status; }
+		if (FAILED(status)) { if (status == E_INVALIDARG) RAVEN_XAML_INVALIDARG(); raven_render_defer_end(); return status; }
 	} else {
 		stack[0] = (struct scope){entry_frame->dictionary, 0, NULL, NULL, 0};
 		IInspectable_AddRef(stack[0].object);
@@ -2255,6 +2256,7 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 	if (!TlsSetValue(deferred_tls, &frame)) {
 		if (entry_frame) IInspectable_Release(stack[0].object);
 		else HeapFree(GetProcessHeap(), 0, resource_map->entries);
+		raven_render_defer_end();
 		return E_OUTOFMEMORY;
 	}
 	g_current_effective_theme = effective_theme;
@@ -3508,6 +3510,7 @@ done:
 		if (object)
 			IInspectable_Release(object);
 	}
+	raven_render_defer_end();
 	return status;
 }
 

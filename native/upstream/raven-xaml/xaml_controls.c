@@ -5178,6 +5178,7 @@ HRESULT raven_xaml_frame_render_child(IInspectable *object, IInspectable **out)
 {
 	frame1 *frame = NULL;
 	IInspectable *templated = NULL;
+	IInspectable *query_object = object;
 	static volatile LONG trace_count;
 	if (!out)
 		return E_POINTER;
@@ -5191,7 +5192,44 @@ HRESULT raven_xaml_frame_render_child(IInspectable *object, IInspectable **out)
 	const HRESULT splitview_result = raven_xaml_splitview_render_child(object, out);
 	if (splitview_result == S_OK && *out)
 		return S_OK;
-	const HRESULT queried = object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIFrame, (void **)&frame);
+	/* A composed Frame's public IUIElement face delegates QueryInterface to the WinUI outer. That outer
+	 * does not expose the inner Frame interface to the renderer, even though the inner object owns the
+	 * navigated page. Route this one internal lookup through the stable, nondelegating UI face so the
+	 * render walk follows Frame.Navigate instead of the outer's stale Content value. */
+	HSTRING runtime_name = NULL;
+	UINT32 frame_name_length = 0;
+	BOOL is_frame_name = FALSE;
+	if (SUCCEEDED(object->lpVtbl->GetRuntimeClassName(object, &runtime_name)) && runtime_name) {
+		const WCHAR *name = WindowsGetStringRawBuffer(runtime_name, &frame_name_length);
+		if (name && frame_name_length == ARRAYSIZE(frame_class) - 1 &&
+			!memcmp(name, frame_class, frame_name_length * sizeof(WCHAR))) {
+			is_frame_name = TRUE;
+			__x_ABI_CWindows_CUI_CXaml_CIUIElement *stable = raven_frame_routed_ui(
+				(__x_ABI_CWindows_CUI_CXaml_CIUIElement *)object);
+			if (stable)
+				query_object = (IInspectable *)stable;
+		}
+		WindowsDeleteString(runtime_name);
+	}
+	if (GetEnvironmentVariableA("RAVEN_TRACE_FRAME_RENDER", NULL, 0)) {
+		static volatile LONG pointer_trace_count;
+		if (InterlockedIncrement(&pointer_trace_count) <= 64) {
+		char note[192];
+		const ULONG_PTR object_value = (ULONG_PTR)object;
+		const ULONG_PTR object_vtable = (ULONG_PTR)(object ? object->lpVtbl : NULL);
+		const ULONG_PTR query_value = (ULONG_PTR)query_object;
+		const ULONG_PTR query_vtable = (ULONG_PTR)(query_object ? query_object->lpVtbl : NULL);
+		wsprintfA(note, "raven-render: frame QI object=%08lx%08lx vtbl=%08lx%08lx query=%08lx%08lx qvtbl=%08lx%08lx frame-name=%u length=%u\n",
+			(unsigned long)(object_value >> 32), (unsigned long)object_value,
+			(unsigned long)(object_vtable >> 32), (unsigned long)object_vtable,
+			(unsigned long)(query_value >> 32), (unsigned long)query_value,
+			(unsigned long)(query_vtable >> 32), (unsigned long)query_vtable,
+			(unsigned)is_frame_name, (unsigned)frame_name_length);
+		raven_trace_note(note);
+		}
+	}
+	const HRESULT queried = query_object->lpVtbl->QueryInterface(query_object,
+		&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIFrame, (void **)&frame);
 	if (FAILED(queried) || !frame) {
 		if (InterlockedIncrement(&trace_count) <= 32) {
 			char note[128];

@@ -34,6 +34,7 @@ struct settings_object {
 	__FIMapView_2_HSTRING_IInspectable view;
 	__FIObservableMap_2_HSTRING_IInspectable observable;
 	__FIMapView_2_HSTRING_Windows__CStorage__CApplicationDataContainer children;
+	__FIIterable_1___FIKeyValuePair_2_HSTRING_IInspectable iterable;
 	SRWLOCK lock;
 	struct settings_handler *handlers;
 	UINT32 handler_count, handler_capacity;
@@ -55,10 +56,13 @@ static const __FIMap_2_HSTRING_IInspectableVtbl settings_map_vtbl;
 static const __FIMapView_2_HSTRING_IInspectableVtbl settings_view_vtbl;
 static const __FIObservableMap_2_HSTRING_IInspectableVtbl settings_observable_vtbl;
 static const __FIMapView_2_HSTRING_Windows__CStorage__CApplicationDataContainerVtbl settings_children_vtbl;
+static const __FIIterable_1___FIKeyValuePair_2_HSTRING_IInspectableVtbl settings_iterable_vtbl;
+static HRESULT settings_walk(struct settings_object *self, UINT32 *count);
 static struct settings_object settings = {
 	.container = {(void *)&settings_container_table}, .set = {(void *)&settings_set_table},
 	.map = {(void *)&settings_map_vtbl}, .view = {(void *)&settings_view_vtbl},
-	.observable = {(void *)&settings_observable_vtbl}, .children = {(void *)&settings_children_vtbl}, .lock = SRWLOCK_INIT,
+	.observable = {(void *)&settings_observable_vtbl}, .children = {(void *)&settings_children_vtbl},
+	.iterable = {(void *)&settings_iterable_vtbl}, .lock = SRWLOCK_INIT,
 };
 static LONG settings_sequence;
 static const WCHAR hex_digits[] = L"0123456789abcdef";
@@ -442,13 +446,6 @@ static HRESULT settings_lookup(struct settings_object *self, HSTRING key, IInspe
 	if (!value) return E_POINTER;
 	*value = NULL;
 	result = settings_read(self, key, &record, path);
-	if (FAILED(result)) {
-		UINT32 length = 0;
-		const WCHAR *raw = WindowsGetStringRawBuffer(key, &length);
-		char note[192];
-		wsprintfA(note, "raven-storage: settings Lookup %08x key=<%.*S>\n", (unsigned)result, length < 96 ? (int)length : 96, raw);
-		raven_trace_note(note);
-	}
 	return SUCCEEDED(result) ? settings_decode(&record, value) : result;
 }
 
@@ -524,6 +521,7 @@ static const IID *settings_iids_list[] = {
 	&IID___FIMap_2_HSTRING_IInspectable,
 	&IID___FIMapView_2_HSTRING_IInspectable,
 	&IID___FIObservableMap_2_HSTRING_IInspectable,
+	&IID___FIIterable_1___FIKeyValuePair_2_HSTRING_IInspectable,
 };
 
 static HRESULT WINAPI settings_copied_iids(const IID *list, ULONG size, ULONG *count, IID **iids)
@@ -605,7 +603,7 @@ static HRESULT settings_owned_iids(struct settings_object *self, ULONG *count, I
 		return E_POINTER;
 	*count = 0;
 	*iids = NULL;
-	list = ALLOC(sizeof settings_iids_list);
+	list = ALLOC(ARRAYSIZE(settings_iids_list) * sizeof *list);
 	if (!list)
 		return E_OUTOFMEMORY;
 	for (ULONG index = 0; index < ARRAYSIZE(settings_iids_list); ++index)
@@ -614,6 +612,377 @@ static HRESULT settings_owned_iids(struct settings_object *self, ULONG *count, I
 	*iids = list;
 	return S_OK;
 }
+
+struct settings_iter_entry {
+	HSTRING key;
+	IInspectable *value;
+};
+
+struct settings_snapshot {
+	LONG refs;
+	UINT32 count;
+	struct settings_iter_entry entries[];
+};
+
+struct settings_pair {
+	__FIKeyValuePair_2_HSTRING_IInspectable iface;
+	LONG refs;
+	HSTRING key;
+	IInspectable *value;
+};
+
+struct settings_iterator {
+	__FIIterator_1___FIKeyValuePair_2_HSTRING_IInspectable iface;
+	LONG refs;
+	struct settings_snapshot *snapshot;
+	UINT32 index;
+};
+
+static HRESULT WINAPI settings_pair_query(__FIKeyValuePair_2_HSTRING_IInspectable *iface, REFIID iid, void **out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IInspectable) &&
+		!IsEqualIID(iid, &IID___FIKeyValuePair_2_HSTRING_IInspectable))
+		return E_NOINTERFACE;
+	*out = iface;
+	InterlockedIncrement(&((struct settings_pair *)iface)->refs);
+	return S_OK;
+}
+
+static ULONG WINAPI settings_pair_addref(__FIKeyValuePair_2_HSTRING_IInspectable *iface)
+{
+	return (ULONG)InterlockedIncrement(&((struct settings_pair *)iface)->refs);
+}
+
+static ULONG WINAPI settings_pair_release(__FIKeyValuePair_2_HSTRING_IInspectable *iface)
+{
+	struct settings_pair *self = (struct settings_pair *)iface;
+	LONG refs = InterlockedDecrement(&self->refs);
+	if (!refs) {
+		WindowsDeleteString(self->key);
+		if (self->value) IInspectable_Release(self->value);
+		FREE(self);
+	}
+	return (ULONG)refs;
+}
+
+static HRESULT WINAPI settings_pair_iids(__FIKeyValuePair_2_HSTRING_IInspectable *iface, ULONG *count, IID **iids)
+{
+	static const IID iid = IID___FIKeyValuePair_2_HSTRING_IInspectable;
+	(void)iface;
+	return settings_copied_iids(&iid, 1, count, iids);
+}
+
+static HRESULT WINAPI settings_pair_name(__FIKeyValuePair_2_HSTRING_IInspectable *iface, HSTRING *name)
+{
+	static const WCHAR text[] = L"Windows.Foundation.Collections.IKeyValuePair`2<String, Object>";
+	(void)iface;
+	if (!name) return E_POINTER;
+	return WindowsCreateString(text, ARRAYSIZE(text) - 1, name);
+}
+
+static HRESULT WINAPI settings_pair_trust(__FIKeyValuePair_2_HSTRING_IInspectable *iface, TrustLevel *level)
+{
+	(void)iface;
+	if (!level) return E_POINTER;
+	*level = BaseTrust;
+	return S_OK;
+}
+
+static HRESULT WINAPI settings_pair_key(__FIKeyValuePair_2_HSTRING_IInspectable *iface, HSTRING *key)
+{
+	if (!key) return E_POINTER;
+	return WindowsDuplicateString(((struct settings_pair *)iface)->key, key);
+}
+
+static HRESULT WINAPI settings_pair_value(__FIKeyValuePair_2_HSTRING_IInspectable *iface, IInspectable **value)
+{
+	if (!value) return E_POINTER;
+	*value = ((struct settings_pair *)iface)->value;
+	if (*value) IInspectable_AddRef(*value);
+	return S_OK;
+}
+
+static const __FIKeyValuePair_2_HSTRING_IInspectableVtbl settings_pair_vtbl = {
+	settings_pair_query, settings_pair_addref, settings_pair_release, settings_pair_iids,
+	settings_pair_name, settings_pair_trust, settings_pair_key, settings_pair_value,
+};
+
+static HRESULT settings_pair_create(const struct settings_iter_entry *entry, __FIKeyValuePair_2_HSTRING_IInspectable **out)
+{
+	struct settings_pair *self;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	self = ALLOC(sizeof *self);
+	if (!self) return E_OUTOFMEMORY;
+	self->iface.lpVtbl = &settings_pair_vtbl;
+	self->refs = 1;
+	HRESULT result = WindowsDuplicateString(entry->key, &self->key);
+	if (SUCCEEDED(result) && entry->value) {
+		self->value = entry->value;
+		IInspectable_AddRef(self->value);
+	}
+	if (FAILED(result)) {
+		FREE(self);
+		return result;
+	}
+	*out = &self->iface;
+	return S_OK;
+}
+
+static void settings_snapshot_addref(struct settings_snapshot *snapshot)
+{
+	InterlockedIncrement(&snapshot->refs);
+}
+
+static void settings_snapshot_release(struct settings_snapshot *snapshot)
+{
+	if (!snapshot || InterlockedDecrement(&snapshot->refs)) return;
+	for (UINT32 index = 0; index < snapshot->count; ++index) {
+		WindowsDeleteString(snapshot->entries[index].key);
+		if (snapshot->entries[index].value) IInspectable_Release(snapshot->entries[index].value);
+	}
+	FREE(snapshot);
+}
+
+static HRESULT settings_snapshot_create(struct settings_object *owner, struct settings_snapshot **out)
+{
+	struct settings_snapshot *snapshot;
+	WCHAR directory[MAX_PATH], pattern[MAX_PATH], path[MAX_PATH], expected[MAX_PATH];
+	WIN32_FIND_DATAW found;
+	UINT32 capacity = 0;
+	HRESULT result;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	result = settings_walk(owner, &capacity);
+	if (FAILED(result)) return result;
+	if (capacity > (MAXDWORD - sizeof *snapshot) / sizeof snapshot->entries[0])
+		return HRESULT_FROM_WIN32(ERROR_NOT_ENOUGH_MEMORY);
+	snapshot = ALLOC(sizeof *snapshot + (SIZE_T)capacity * sizeof snapshot->entries[0]);
+	if (!snapshot) return E_OUTOFMEMORY;
+	snapshot->refs = 1;
+	result = settings_directory(owner, directory);
+	if (FAILED(result)) goto fail;
+	if (lstrlenW(directory) + 6 >= MAX_PATH) { result = HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW); goto fail; }
+	lstrcpyW(pattern, directory); lstrcatW(pattern, L"\\*.rvs");
+	HANDLE search = FindFirstFileW(pattern, &found);
+	if (search == INVALID_HANDLE_VALUE) {
+		result = GetLastError() == ERROR_FILE_NOT_FOUND ? S_OK : last_error();
+		if (SUCCEEDED(result)) { *out = snapshot; return S_OK; }
+		goto fail;
+	}
+	do {
+		struct settings_record raw = {0}, verified;
+		LARGE_INTEGER size;
+		DWORD got = 0;
+		HSTRING key = NULL;
+		IInspectable *value = NULL;
+		if ((found.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+			lstrlenW(found.cFileName) != 20 || lstrcmpW(found.cFileName + 16, L".rvs")) {
+			result = HRESULT_FROM_WIN32(ERROR_INVALID_DATA); break;
+		}
+		lstrcpyW(path, directory); lstrcatW(path, L"\\"); lstrcatW(path, found.cFileName);
+		HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+			NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+		if (file == INVALID_HANDLE_VALUE) { result = last_error(); break; }
+		if (!GetFileSizeEx(file, &size) || size.QuadPart < 16 + sizeof raw.key || size.QuadPart > sizeof raw ||
+			!ReadFile(file, &raw, (DWORD)size.QuadPart, &got, NULL) || got != (DWORD)size.QuadPart ||
+			raw.magic != SETTINGS_MAGIC || raw.key_length > 255 || raw.length > SETTINGS_LIMIT ||
+			size.QuadPart != (LONGLONG)(16 + sizeof raw.key + raw.length))
+			result = HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+		else
+			result = S_OK;
+		CloseHandle(file);
+		if (FAILED(result)) break;
+		result = WindowsCreateString(raw.key, raw.key_length, &key);
+		if (SUCCEEDED(result)) result = settings_read(owner, key, &verified, expected);
+		if (SUCCEEDED(result) && lstrcmpW(expected, path)) result = HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+		if (SUCCEEDED(result)) result = settings_decode(&verified, &value);
+		if (SUCCEEDED(result) && snapshot->count >= capacity) result = HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+		if (SUCCEEDED(result)) {
+			snapshot->entries[snapshot->count].key = key;
+			snapshot->entries[snapshot->count].value = value;
+			++snapshot->count;
+			key = NULL;
+			value = NULL;
+		}
+		if (key) WindowsDeleteString(key);
+		if (value) IInspectable_Release(value);
+		if (FAILED(result)) break;
+	} while (FindNextFileW(search, &found));
+	if (SUCCEEDED(result) && GetLastError() != ERROR_NO_MORE_FILES) result = last_error();
+	FindClose(search);
+	if (FAILED(result)) goto fail;
+	*out = snapshot;
+	return S_OK;
+fail:
+	settings_snapshot_release(snapshot);
+	return result;
+}
+
+static HRESULT WINAPI settings_iterator_query(__FIIterator_1___FIKeyValuePair_2_HSTRING_IInspectable *iface, REFIID iid, void **out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IInspectable) &&
+		!IsEqualIID(iid, &IID___FIIterator_1___FIKeyValuePair_2_HSTRING_IInspectable))
+		return E_NOINTERFACE;
+	*out = iface;
+	InterlockedIncrement(&((struct settings_iterator *)iface)->refs);
+	return S_OK;
+}
+
+static ULONG WINAPI settings_iterator_addref(__FIIterator_1___FIKeyValuePair_2_HSTRING_IInspectable *iface)
+{
+	return (ULONG)InterlockedIncrement(&((struct settings_iterator *)iface)->refs);
+}
+
+static ULONG WINAPI settings_iterator_release(__FIIterator_1___FIKeyValuePair_2_HSTRING_IInspectable *iface)
+{
+	struct settings_iterator *self = (struct settings_iterator *)iface;
+	LONG refs = InterlockedDecrement(&self->refs);
+	if (!refs) { settings_snapshot_release(self->snapshot); FREE(self); }
+	return (ULONG)refs;
+}
+
+static HRESULT WINAPI settings_iterator_iids(__FIIterator_1___FIKeyValuePair_2_HSTRING_IInspectable *iface, ULONG *count, IID **iids)
+{
+	static const IID iid = IID___FIIterator_1___FIKeyValuePair_2_HSTRING_IInspectable;
+	(void)iface;
+	return settings_copied_iids(&iid, 1, count, iids);
+}
+
+static HRESULT WINAPI settings_iterator_name(__FIIterator_1___FIKeyValuePair_2_HSTRING_IInspectable *iface, HSTRING *name)
+{
+	static const WCHAR text[] = L"Windows.Foundation.Collections.IIterator`1<Windows.Foundation.Collections.IKeyValuePair`2<String, Object>>";
+	(void)iface;
+	if (!name) return E_POINTER;
+	return WindowsCreateString(text, ARRAYSIZE(text) - 1, name);
+}
+
+static HRESULT WINAPI settings_iterator_trust(__FIIterator_1___FIKeyValuePair_2_HSTRING_IInspectable *iface, TrustLevel *level)
+{
+	(void)iface;
+	if (!level) return E_POINTER;
+	*level = BaseTrust;
+	return S_OK;
+}
+
+static HRESULT WINAPI settings_iterator_current(__FIIterator_1___FIKeyValuePair_2_HSTRING_IInspectable *iface,
+	__FIKeyValuePair_2_HSTRING_IInspectable **value)
+{
+	struct settings_iterator *self = (struct settings_iterator *)iface;
+	if (!value) return E_POINTER;
+	*value = NULL;
+	return self->index < self->snapshot->count ? settings_pair_create(&self->snapshot->entries[self->index], value) : E_BOUNDS;
+}
+
+static HRESULT WINAPI settings_iterator_has_current(__FIIterator_1___FIKeyValuePair_2_HSTRING_IInspectable *iface, boolean *value)
+{
+	if (!value) return E_POINTER;
+	*value = (boolean)(((struct settings_iterator *)iface)->index < ((struct settings_iterator *)iface)->snapshot->count);
+	return S_OK;
+}
+
+static HRESULT WINAPI settings_iterator_next(__FIIterator_1___FIKeyValuePair_2_HSTRING_IInspectable *iface, boolean *value)
+{
+	struct settings_iterator *self = (struct settings_iterator *)iface;
+	if (!value) return E_POINTER;
+	if (self->index < self->snapshot->count) ++self->index;
+	*value = (boolean)(self->index < self->snapshot->count);
+	return S_OK;
+}
+
+static HRESULT WINAPI settings_iterator_many(__FIIterator_1___FIKeyValuePair_2_HSTRING_IInspectable *iface,
+	UINT32 capacity, __FIKeyValuePair_2_HSTRING_IInspectable **items, UINT32 *actual)
+{
+	struct settings_iterator *self = (struct settings_iterator *)iface;
+	if (!actual || (capacity && !items)) return E_POINTER;
+	*actual = 0;
+	while (*actual < capacity && self->index < self->snapshot->count) {
+		HRESULT result = settings_pair_create(&self->snapshot->entries[self->index], &items[*actual]);
+		if (FAILED(result)) return result;
+		++*actual;
+		++self->index;
+	}
+	return S_OK;
+}
+
+static const __FIIterator_1___FIKeyValuePair_2_HSTRING_IInspectableVtbl settings_iterator_vtbl = {
+	settings_iterator_query, settings_iterator_addref, settings_iterator_release, settings_iterator_iids,
+	settings_iterator_name, settings_iterator_trust, settings_iterator_current, settings_iterator_has_current,
+	settings_iterator_next, settings_iterator_many,
+};
+
+static HRESULT WINAPI settings_iterable_query(__FIIterable_1___FIKeyValuePair_2_HSTRING_IInspectable *iface, REFIID iid, void **out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IInspectable) &&
+		!IsEqualIID(iid, &IID___FIIterable_1___FIKeyValuePair_2_HSTRING_IInspectable))
+		return E_NOINTERFACE;
+	*out = iface;
+	settings_addref(SETTINGS_OWNER(iface, iterable));
+	return S_OK;
+}
+
+static ULONG WINAPI settings_iterable_addref(__FIIterable_1___FIKeyValuePair_2_HSTRING_IInspectable *iface)
+{
+	return settings_addref(SETTINGS_OWNER(iface, iterable));
+}
+
+static ULONG WINAPI settings_iterable_release(__FIIterable_1___FIKeyValuePair_2_HSTRING_IInspectable *iface)
+{
+	return settings_release(SETTINGS_OWNER(iface, iterable));
+}
+
+static HRESULT WINAPI settings_iterable_iids(__FIIterable_1___FIKeyValuePair_2_HSTRING_IInspectable *iface, ULONG *count, IID **iids)
+{
+	static const IID iid = IID___FIIterable_1___FIKeyValuePair_2_HSTRING_IInspectable;
+	(void)iface;
+	return settings_copied_iids(&iid, 1, count, iids);
+}
+
+static HRESULT WINAPI settings_iterable_name(__FIIterable_1___FIKeyValuePair_2_HSTRING_IInspectable *iface, HSTRING *name)
+{
+	static const WCHAR text[] = L"Windows.Foundation.Collections.IIterable`1<Windows.Foundation.Collections.IKeyValuePair`2<String, Object>>";
+	(void)iface;
+	if (!name) return E_POINTER;
+	return WindowsCreateString(text, ARRAYSIZE(text) - 1, name);
+}
+
+static HRESULT WINAPI settings_iterable_trust(__FIIterable_1___FIKeyValuePair_2_HSTRING_IInspectable *iface, TrustLevel *level)
+{
+	(void)iface;
+	if (!level) return E_POINTER;
+	*level = BaseTrust;
+	return S_OK;
+}
+
+static HRESULT WINAPI settings_iterable_first(__FIIterable_1___FIKeyValuePair_2_HSTRING_IInspectable *iface,
+	__FIIterator_1___FIKeyValuePair_2_HSTRING_IInspectable **value)
+{
+	struct settings_object *owner = SETTINGS_OWNER(iface, iterable);
+	struct settings_snapshot *snapshot = NULL;
+	struct settings_iterator *iterator;
+	if (!value) return E_POINTER;
+	*value = NULL;
+	HRESULT result = settings_snapshot_create(owner, &snapshot);
+	if (FAILED(result)) return result;
+	iterator = ALLOC(sizeof *iterator);
+	if (!iterator) { settings_snapshot_release(snapshot); return E_OUTOFMEMORY; }
+	iterator->iface.lpVtbl = &settings_iterator_vtbl;
+	iterator->refs = 1;
+	iterator->snapshot = snapshot;
+	*value = &iterator->iface;
+	return S_OK;
+}
+
+static const __FIIterable_1___FIKeyValuePair_2_HSTRING_IInspectableVtbl settings_iterable_vtbl = {
+	settings_iterable_query, settings_iterable_addref, settings_iterable_release, settings_iterable_iids,
+	settings_iterable_name, settings_iterable_trust, settings_iterable_first,
+};
 
 static HRESULT WINAPI settings_owner_query(struct settings_object *self, REFIID iid, void **out)
 {
@@ -626,6 +995,8 @@ static HRESULT WINAPI settings_owner_query(struct settings_object *self, REFIID 
 		*out = &self->view;
 	else if (IsEqualIID(iid, &IID___FIObservableMap_2_HSTRING_IInspectable))
 		*out = &self->observable;
+	else if (IsEqualIID(iid, &IID___FIIterable_1___FIKeyValuePair_2_HSTRING_IInspectable))
+		*out = &self->iterable;
 	else if (IsEqualIID(iid, &IID_IWeakReferenceSource))
 		*out = &self->set_weak;
 	else
@@ -696,52 +1067,9 @@ static HRESULT WINAPI settings_map_lookup(__FIMap_2_HSTRING_IInspectable *iface,
 {
 	struct settings_object *self = SETTINGS_OWNER(iface, map);
 	HRESULT result = settings_lookup(self, key, value);
-	static volatile LONG trace_count;
-	static const WCHAR trace_key[] = L"com.shapr3d.shapr.userDefaults.remoteConfiguration.expirationTimes";
-	static const WCHAR onboarding_key[] = L"onboarding.hasSeenGetStartedPage";
-	UINT32 length = 0;
-	const WCHAR *text = WindowsGetStringRawBuffer(key, &length);
-	BOOL trace = length == ARRAYSIZE(trace_key) - 1 && text && !memcmp(text, trace_key, sizeof(trace_key) - sizeof(WCHAR));
-	if (length == ARRAYSIZE(onboarding_key) - 1 && text && !memcmp(text, onboarding_key, sizeof(onboarding_key) - sizeof(WCHAR))) {
-		static volatile LONG onboarding_trace_count;
-		LONG count = InterlockedIncrement(&onboarding_trace_count);
-		if (count <= 3 || !(count & (count - 1))) {
-			ULONG_PTR caller = (ULONG_PTR)__builtin_return_address(0);
-			PVOID frames[64] = {0};
-			WORD frame_count = RtlCaptureStackBackTrace(0, ARRAYSIZE(frames), frames, NULL);
-			char note[2048];
-			int used = wsprintfA(note, "raven-storage: onboarding Lookup n=%08lx caller=%08lx%08lx thread=%08lx stack=%u [",
-				(unsigned long)count, (unsigned long)(caller >> 32), (unsigned long)caller,
-				(unsigned long)GetCurrentThreadId(), (unsigned)frame_count);
-			for (WORD index = 0; index < frame_count && used < (int)sizeof(note) - 64; ++index) {
-				ULONG_PTR frame = (ULONG_PTR)frames[index];
-				used += wsprintfA(note + used, "%s%08lx%08lx", index ? "," : "",
-					(unsigned long)(frame >> 32), (unsigned long)frame);
-			}
-			wsprintfA(note + used, "] container=%08lx%08lx hr=%08lx\n",
-				(unsigned long)(self->id >> 32), (unsigned long)self->id, (unsigned long)result);
-			raven_trace_note(note);
-		}
-	}
-	/* ApplicationDataContainerSettings projects absent values as null, unlike a general PropertySet. */
+	/* ApplicationDataContainerSettings treats a missing value as a null setting. */
 	if (result == E_BOUNDS)
 		result = S_OK;
-	if (trace && InterlockedIncrement(&trace_count) <= 8) {
-		HRESULT type_result = E_NOINTERFACE;
-		UINT32 type = 0;
-		if (SUCCEEDED(result) && value && *value) {
-			property_value_i *property = NULL;
-			type_result = IInspectable_QueryInterface(*value, &IID___x_ABI_CWindows_CFoundation_CIPropertyValue, (void **)&property);
-			if (SUCCEEDED(type_result)) {
-				type_result = property->lpVtbl->get_Type(property, (property_type *)&type);
-				property->lpVtbl->Release(property);
-			}
-		}
-		char note[192];
-		wsprintfA(note, "raven-storage: settings Lookup expirationTimes hr=%08x type_hr=%08x type=%u\n",
-			(unsigned)result, (unsigned)type_result, (unsigned)type);
-		raven_trace_note(note);
-	}
 	return result;
 }
 
@@ -783,27 +1111,6 @@ static HRESULT WINAPI settings_map_insert(__FIMap_2_HSTRING_IInspectable *iface,
 	HRESULT result;
 	struct settings_object *self = SETTINGS_OWNER(iface, map);
 	result = settings_insert(self, key, value, replaced);
-	if (FAILED(result)) {
-		char enabled[2];
-		static volatile LONG trace_count;
-		if (GetEnvironmentVariableA("RAVEN_TRACE_XAML_ACTION_FAILURE", enabled, sizeof enabled) && enabled[0] && enabled[0] != '0' &&
-			InterlockedIncrement(&trace_count) <= 32) {
-			UINT32 length = 0;
-			const WCHAR *text = WindowsGetStringRawBuffer(key, &length);
-			BOOL expiration_times = length == 66 && text && !memcmp(text, L"com.shapr3d.shapr.userDefaults.remoteConfiguration.expirationTimes", length * sizeof(WCHAR));
-			property_value_i *property = NULL;
-			property_type type = PropertyType_Empty;
-			HRESULT type_result = E_NOINTERFACE;
-			if (value && SUCCEEDED(IInspectable_QueryInterface(value, &IID___x_ABI_CWindows_CFoundation_CIPropertyValue, (void **)&property))) {
-				type_result = property->lpVtbl->get_Type(property, &type);
-				property->lpVtbl->Release(property);
-			}
-			char note[192];
-			wsprintfA(note, "raven-storage: settings Insert failed hr=%08x key_length=%lu expiration_times=%u type_hr=%08x type=%u\n",
-				(unsigned)result, (unsigned long)length, (unsigned)expiration_times, (unsigned)type_result, (unsigned)type);
-			raven_trace_note(note);
-		}
-	}
 	if (SUCCEEDED(result)) {
 		HSTRING change_key = NULL;
 		if (WindowsDuplicateString(key, &change_key) == S_OK) {
@@ -1229,6 +1536,7 @@ static HRESULT settings_open_child(struct settings_object *parent, HSTRING name,
 	child->view.lpVtbl = (void *)&settings_view_vtbl;
 	child->observable.lpVtbl = (void *)&settings_observable_vtbl;
 	child->children.lpVtbl = (void *)&settings_children_vtbl;
+	child->iterable.lpVtbl = (void *)&settings_iterable_vtbl;
 	InitializeSRWLock(&child->lock);
 	child->refs = 1; child->dynamic = TRUE; child->id = id; child->parent_id = parent->id; child->depth = parent->depth + 1;
 	child->generation_time = record.generation_time; child->generation_id = record.generation_id;
