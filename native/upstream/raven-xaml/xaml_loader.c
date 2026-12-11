@@ -139,7 +139,9 @@ static int32_t next_vint(struct reader *r)
 	uint32_t value = 0;
 	for (int shift = 0; shift <= 28; shift += 7) {
 		const uint8_t byte = next_byte(r);
-		if (r->invalid || (shift == 28 && (byte & 0xf8))) {
+		/* The fifth 7-bit group carries the remaining four bits of a 32-bit value. Reject bits 4–6,
+		 * while allowing 0x0f so full-width tokens such as 0xffffffff decode correctly. */
+		if (r->invalid || (shift == 28 && (byte & 0xf0))) {
 			r->invalid = 1;
 			return 0;
 		}
