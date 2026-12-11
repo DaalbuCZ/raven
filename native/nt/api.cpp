@@ -3,6 +3,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
+#include <mutex>
 #include <stdexcept>
 
 namespace raven {
@@ -205,6 +207,21 @@ bool ApiRegistry::dispatch(NativeProcess &process, NativeEnvironment &environmen
 	const auto found = entries.find(std::string(name));
 	if (found == entries.end())
 		return false;
+	if (std::getenv("RAVEN_TRACE_SHAPR_API_RATE")) {
+		static std::mutex lock;
+		static uint64_t total = 0;
+		static std::map<std::string, uint64_t> counts;
+		const std::lock_guard guard(lock);
+		++total;
+		++counts[found->first];
+		if (total % 5000 == 0) {
+			std::fprintf(stderr, "shapr-api-rate total=%llu at=%s thread=%u\n",
+				static_cast<unsigned long long>(total), found->first.c_str(), environment.thread_id());
+			for (const auto &[api, count] : counts)
+				std::fprintf(stderr, "shapr-api-count %s %llu\n", api.c_str(), static_cast<unsigned long long>(count));
+			counts.clear();
+		}
+	}
 	auto words = process.api_arguments(found->second.arguments);
 	if (widen_handles)
 		for (auto &word : words)

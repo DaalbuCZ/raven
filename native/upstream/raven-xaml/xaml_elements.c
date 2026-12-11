@@ -1226,7 +1226,7 @@ static const struct grid_ui_element7_vtbl grid_ui_element7_table;
  * document declares directly, not a panel) rides the same struct too and answers the IGrid face beside the
  * Panel/UIElement ones, so the attached Grid.Row it is given stores and the layout pass reads it back — the
  * machinery bargain the other shapes already have, extended to the one face its layout needs. */
-enum grid_shape { grid_shape_grid, grid_shape_splitview, grid_shape_border, grid_shape_stackpanel, grid_shape_image, grid_shape_media_player, grid_shape_rectangle, grid_shape_ellipse, grid_shape_items_repeater, grid_shape_listview, grid_shape_gridview };
+enum grid_shape { grid_shape_grid, grid_shape_splitview, grid_shape_border, grid_shape_panel, grid_shape_stackpanel, grid_shape_image, grid_shape_media_player, grid_shape_rectangle, grid_shape_ellipse, grid_shape_items_repeater, grid_shape_listview, grid_shape_gridview };
 
 /* MediaPlayerElement is used on the welcome page as a video surface. Raven does not have a playback backend yet, so
  * this element keeps the WinRT control ABI while rendering as an empty image-like visual. */
@@ -1305,6 +1305,9 @@ struct grid {
 	struct raven_event_list splitview_pane_opened;
 	IInspectable *splitview_content;
 	IInspectable *splitview_pane;
+	/* NavigationView is represented by the SplitView surface in this renderer. Its WinUI default
+	 * style supplies the ControlTemplate which builds the visible dashboard hierarchy. */
+	IInspectable *template_value;
 	IInspectable *border_child;
 	BOOL splitview_is_pane_open;
 	LONG refs;
@@ -2589,6 +2592,8 @@ static ULONG grid_release(struct grid *self)
 			IInspectable_Release(self->splitview_content);
 		if (self->splitview_pane)
 			IInspectable_Release(self->splitview_pane);
+		if (self->template_value)
+			IInspectable_Release(self->template_value);
 		if (self->border_child)
 			IInspectable_Release(self->border_child);
 		if (self->listview_footer)
@@ -2758,6 +2763,7 @@ static const __x_ABI_CWindows_CUI_CXaml_CControls_CIPanelVtbl panel_table = {
 
 static const WCHAR border_class[] = L"Windows.UI.Xaml.Controls.Border";
 static const WCHAR stackpanel_class[] = L"Windows.UI.Xaml.Controls.StackPanel";
+static const WCHAR panel_class[] = L"Windows.UI.Xaml.Controls.Panel";
 static const WCHAR image_class[] = L"Windows.UI.Xaml.Controls.Image";
 static const WCHAR rectangle_class[] = L"Windows.UI.Xaml.Shapes.Rectangle";
 static const WCHAR ellipse_class[] = L"Windows.UI.Xaml.Shapes.Ellipse";
@@ -2768,6 +2774,7 @@ static struct grid *create_grid_shape(enum grid_shape shape)
 		[grid_shape_grid] = NULL, /* the grid keeps its own class constant */
 		[grid_shape_splitview] = splitview_class,
 		[grid_shape_border] = border_class,
+		[grid_shape_panel] = panel_class,
 		[grid_shape_stackpanel] = stackpanel_class,
 		[grid_shape_image] = image_class,
 		[grid_shape_media_player] = media_player_element_class,
@@ -6429,6 +6436,9 @@ static const WCHAR presenter_class[] = L"Windows.UI.Xaml.Controls.ContentPresent
 struct content_presenter {
 	const IInspectableVtbl *lpVtbl;
 	LONG refs;
+	/* VisualStateManager.VisualStateGroups is attached to all UIElements, including a presenter that is not
+	 * backed by the grid-shaped controls. */
+	struct children_vector *groups;
 	/* Non-owning; see the constraint comment above. */
 	IInspectable *templated_parent;
 	/* The ContentPresenter.ContentTemplate the loader stores (an owned reference; stable property 525). Applied at the
@@ -6461,6 +6471,8 @@ static ULONG WINAPI presenter_release(IInspectable *iface)
 	struct content_presenter *self = (struct content_presenter *)iface;
 	const LONG refs = InterlockedDecrement(&self->refs);
 	if (!refs) {
+		if (self->groups)
+			vector_release(self->groups);
 		if (self->content_template)
 			self->content_template->lpVtbl->Release(self->content_template);
 		FREE(self);
@@ -6505,6 +6517,11 @@ static struct content_presenter *create_content_presenter(void)
 		return NULL;
 	presenter->lpVtbl = &presenter_table;
 	presenter->refs = 1;
+	presenter->groups = create_children(&IID___FIVector_1_UIElement, vector_class_name, FALSE);
+	if (!presenter->groups) {
+		FREE(presenter);
+		return NULL;
+	}
 	InterlockedIncrement(&raven_xaml_objects);
 	return presenter;
 }
@@ -6592,16 +6609,13 @@ __declspec(dllexport) HRESULT raven_xaml_element_put_content_template(IInspectab
 	return presenter_store_content_template(object, value);
 }
 
-/* The template-root walk that binds and unbinds the presenters inside an applied template. Grids contribute their
- * children (the vector the panel serves, read directly — the walk runs on the element side where the struct is visible);
- * a presenter marks itself and contributes nothing (the engine presenter carries no tree of its own). Anything the walk
- * does not recognise stops it: other container kinds inside a template have no child readback this engine stores. The
- * depth cap mirrors the style chain's guard against a cycle. */
+/* The template-root walk binds presenters through the same Grid, Panel, Frame and Button children the renderer follows.
+ * A presenter marks itself and contributes nothing; its content is resolved lazily by the template-child hook. The depth
+ * cap mirrors the style chain's guard against a cycle. */
 #define TEMPLATE_WALK_DEPTH 32
 
 static void presenter_bind_walk(IInspectable *element, IInspectable *owner, int clear, int depth)
 {
-	grid1 *grid = NULL;
 	if (!element || depth >= TEMPLATE_WALK_DEPTH)
 		return;
 	struct content_presenter *presenter = presenter_from_object(element);
@@ -6621,19 +6635,35 @@ static void presenter_bind_walk(IInspectable *element, IInspectable *owner, int 
 		}
 		return;
 	}
-	if (FAILED(element->lpVtbl->QueryInterface(element, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIGrid,
-		(void **)&grid)) || !grid)
+	enum element_render_kind kind = element_render_none;
+	COLORREF color = 0;
+	BYTE alpha = 0;
+	float width = 0, height = 0;
+	UINT32 child_count = 0;
+	if (FAILED(raven_xaml_element_render_info(element, &kind, &color, &alpha, &width, &height, &child_count)))
 		return;
-	if (grid->lpVtbl != &grid1_table) {
-		grid->lpVtbl->Release(grid);
+	if (kind == element_render_button) {
+		IInspectable *child = NULL;
+		if (raven_xaml_element_template_child(element, &child) == S_OK && child) {
+			presenter_bind_walk(child, owner, clear, depth + 1);
+			child->lpVtbl->Release(child);
+		}
 		return;
 	}
-	struct grid *self = ((struct grid1_part *)grid)->owner;
-	grid->lpVtbl->Release(grid);
-	if (!self->children)
-		return;
-	for (UINT32 index = 0; index < self->children->count; ++index)
-		presenter_bind_walk((IInspectable *)self->children->items[index], owner, clear, depth + 1);
+	for (UINT32 index = 0; index < child_count; ++index) {
+		IInspectable *child = NULL;
+		HRESULT result = E_NOINTERFACE;
+		if (kind == element_render_grid)
+			result = raven_xaml_grid_render_child(element, index, &child);
+		else if (kind == element_render_panel)
+			result = raven_xaml_panel_render_child(element, index, &child);
+		else if (kind == element_render_frame || kind == element_render_page)
+			result = raven_xaml_frame_render_child(element, &child);
+		if (SUCCEEDED(result) && child) {
+			presenter_bind_walk(child, owner, clear, depth + 1);
+			child->lpVtbl->Release(child);
+		}
+	}
 }
 
 /* The visual-state tree the compiled control templates carry (ThemedImage.xbf's VisualStateManager.VisualStateGroups):
@@ -6809,6 +6839,14 @@ HRESULT __declspec(dllexport) raven_xaml_elements_named_collection(IInspectable 
 		}
 	}
 	if (same_text(name, length, L"VisualStateGroups")) {
+		struct content_presenter *presenter = presenter_from_object(object);
+		if (presenter) {
+			if (!presenter->groups)
+				return S_FALSE;
+			InterlockedIncrement(&presenter->groups->refs);
+			*out = (IInspectable *)presenter->groups;
+			return S_OK;
+		}
 		grid1 *grid = NULL;
 		if (FAILED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIGrid, (void **)&grid)))
 			return S_FALSE;
@@ -7646,6 +7684,23 @@ static int style_brush_color(IInspectable *value, COLORREF *color, BYTE *alpha)
 static HRESULT grid_apply_setter(void *state, const WCHAR *name, UINT32 length, IInspectable *value, int check_only)
 {
 	struct grid *self = state;
+	if (same_text(name, length, L"Template") && self->shape == grid_shape_splitview) {
+		IInspectable *root = NULL;
+		HRESULT template_result = value ? raven_xaml_control_template_root(value, &root) : E_INVALIDARG;
+		if (GetEnvironmentVariableA("RAVEN_TRACE_NAVIGATION_VIEW_STYLE", NULL, 0)) {
+			char note[192];
+			wsprintfA(note, "raven-xaml: SplitView style Template value=%p root=%p hr=0x%08lx check=%d\n",
+				value, root, (unsigned long)template_result, check_only);
+			raven_trace_note(note);
+		}
+		if (!value || template_result != S_OK)
+			{ raven_trace_note("raven-xaml: E_INVALIDARG at xaml_elements.c:Template\n"); { RAVEN_XAML_INVALIDARG(); return E_INVALIDARG; } }
+		if (root)
+			IInspectable_Release(root);
+		if (!check_only)
+			element_store_template((IInspectable *)&self->first, &self->template_value, value);
+		return S_OK;
+	}
 	if (same_text(name, length, L"Background")) {
 		COLORREF color = 0;
 		BYTE alpha = 0;
@@ -7909,6 +7964,7 @@ static HRESULT style_apply_dispatch(void *context, const WCHAR *name, UINT32 len
 static int element_style_target(IInspectable *object, struct style_target *target)
 {
 	grid1 *grid = NULL;
+	struct splitview_part *splitview = NULL;
 	textblock1 *textblock = NULL;
 	button1 *button = NULL;
 	if (!object || !target)
@@ -7916,6 +7972,20 @@ static int element_style_target(IInspectable *object, struct style_target *targe
 	target->slot = NULL;
 	target->state = NULL;
 	target->apply = NULL;
+	/* SplitView shares the grid storage and setter handler, but exposes its own interface vtable rather
+	 * than IGrid. Its implicit NavigationView style must still be able to set the ControlTemplate. */
+	if (SUCCEEDED(object->lpVtbl->QueryInterface(object,
+		&IID___x_ABI_CWindows_CUI_CXaml_CControls_CISplitView, (void **)&splitview)) && splitview) {
+		if (splitview->lpVtbl == &splitview_table && splitview->owner->shape == grid_shape_splitview) {
+			struct grid *self = splitview->owner;
+			target->slot = &self->style;
+			target->state = self;
+			target->apply = grid_apply_setter;
+			IInspectable_Release((IInspectable *)splitview);
+			return 1;
+		}
+		IInspectable_Release((IInspectable *)splitview);
+	}
 	if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIGrid, (void **)&grid)) && grid) {
 		if (grid->lpVtbl != &grid1_table) {
 			grid->lpVtbl->Release(grid);
@@ -8142,12 +8212,22 @@ __declspec(dllexport) HRESULT raven_xaml_element_get_template(IInspectable *obje
 HRESULT __declspec(dllexport) raven_xaml_element_template_child(IInspectable *object, IInspectable **out)
 {
 	button1 *button = NULL;
+	struct splitview_part *splitview = NULL;
 	IInspectable *root = NULL;
 	if (!out)
 		return E_POINTER;
 	*out = NULL;
 	if (!object)
 		return S_FALSE;
+	if (SUCCEEDED(object->lpVtbl->QueryInterface(object,
+		&IID___x_ABI_CWindows_CUI_CXaml_CControls_CISplitView, (void **)&splitview)) && splitview) {
+		if (splitview->lpVtbl == &splitview_table && splitview->owner->shape == grid_shape_splitview &&
+			splitview->owner->template_value &&
+			raven_xaml_control_template_root(splitview->owner->template_value, &root) == S_OK && root)
+			*out = root;
+		IInspectable_Release((IInspectable *)splitview);
+		return S_OK;
+	}
 	{
 		struct content_presenter *presenter = presenter_from_object(object);
 		if (presenter) {
@@ -8225,7 +8305,8 @@ HRESULT raven_xaml_element_render_info(IInspectable *object, enum element_render
 			*alpha = self->alpha;
 			*width = self->width > 0 ? self->width : (float)self->image_pixel_width;
 			*height = self->height > 0 ? self->height : (float)self->image_pixel_height;
-			*child_count = self->shape == grid_shape_splitview ? (self->splitview_content ? 1 : 0) :
+			*child_count = self->shape == grid_shape_splitview ?
+				(self->template_value || self->splitview_content ? 1 : 0) :
 				self->shape == grid_shape_border ? (self->border_child ? 1 : 0) :
 				(self->children ? self->children->count : 0);
 			/* A stored style contributed at put time: its setters landed in the fields above, so the pass reads the
@@ -8243,7 +8324,7 @@ HRESULT raven_xaml_element_render_info(IInspectable *object, enum element_render
 			*alpha = self->alpha;
 			*width = self->width > 0 ? self->width : (float)self->image_pixel_width;
 			*height = self->height > 0 ? self->height : (float)self->image_pixel_height;
-			*child_count = self->shape == grid_shape_splitview ? (self->splitview_content ? 1 : 0) :
+			*child_count = self->shape == grid_shape_splitview ? (self->template_value || self->splitview_content ? 1 : 0) :
 				self->shape == grid_shape_border ? (self->border_child ? 1 : 0) :
 				(self->children ? self->children->count : 0);
 		}
@@ -8469,6 +8550,13 @@ HRESULT raven_xaml_grid_render_child(IInspectable *object, UINT32 index, IInspec
 	}
 	struct grid *self = ((struct grid1_part *)grid)->owner;
 	if (self->shape == grid_shape_splitview) {
+		if (index == 0 && self->template_value) {
+			const HRESULT templated = raven_xaml_element_template_child(object, out);
+			if (templated == S_OK && *out) {
+				grid->lpVtbl->Release(grid);
+				return S_OK;
+			}
+		}
 		if (index == 0 && self->splitview_content) {
 			*out = self->splitview_content;
 			(*out)->lpVtbl->AddRef(*out);
@@ -8498,10 +8586,15 @@ HRESULT raven_xaml_splitview_render_child(IInspectable *object, IInspectable **o
 	if (!object || FAILED(object->lpVtbl->QueryInterface(object,
 		&IID___x_ABI_CWindows_CUI_CXaml_CControls_CISplitView, (void **)&splitview)) || !splitview)
 		return S_FALSE;
-	if (splitview->lpVtbl == &splitview_table && splitview->owner->shape == grid_shape_splitview &&
-		splitview->owner->splitview_content) {
-		*out = splitview->owner->splitview_content;
-		(*out)->lpVtbl->AddRef(*out);
+	if (splitview->lpVtbl == &splitview_table && splitview->owner->shape == grid_shape_splitview) {
+		if (splitview->owner->template_value &&
+			raven_xaml_element_template_child(object, out) == S_OK && *out) {
+			/* The NavigationView ControlTemplate is its visual tree; its ContentPresenter supplies
+			 * the content through the templated-parent hook. */
+		} else if (splitview->owner->splitview_content) {
+			*out = splitview->owner->splitview_content;
+			(*out)->lpVtbl->AddRef(*out);
+		}
 	}
 	if (GetEnvironmentVariableA("RAVEN_TRACE_FRAME_CONTENT", NULL, 0)) {
 		raven_trace_frame_content_pair("splitview object/content ", object, *out);
@@ -8705,7 +8798,7 @@ HRESULT raven_xaml_element_render_slot(IInspectable *object, UINT32 *row, UINT32
 
 /* Factories */
 
-enum element_kind { element_grid, element_splitview, element_textblock, element_fonticon, element_flyout, element_menu_flyout, element_menu_flyout_separator, element_menu_flyout_subitem, element_items_repeater, element_menu_flyout_item, element_toggle_menu_flyout_item, element_autosuggestbox, element_listview, element_gridview, element_button, element_run, element_hyperlink, element_combobox, element_row_definition, element_column_definition,
+enum element_kind { element_grid, element_splitview, element_textblock, element_fonticon, element_flyout, element_menu_flyout, element_menu_flyout_separator, element_menu_flyout_subitem, element_items_repeater, element_menu_flyout_item, element_toggle_menu_flyout_item, element_autosuggestbox, element_listview, element_gridview, element_button, element_run, element_hyperlink, element_combobox, element_row_definition, element_column_definition, element_panel,
 	element_presenter, element_border, element_stackpanel, element_image, element_media_player, element_rectangle, element_ellipse };
 
 struct element_factory {
@@ -8820,6 +8913,7 @@ static HRESULT WINAPI element_factory_name(IActivationFactory *iface, HSTRING *n
 		self->kind == element_row_definition ? row_definition_class :
 		self->kind == element_presenter ? presenter_class :
 		self->kind == element_border ? border_class :
+		self->kind == element_panel ? panel_class :
 		self->kind == element_stackpanel ? stackpanel_class :
 		self->kind == element_image ? image_class :
 		self->kind == element_media_player ? media_player_element_class :
@@ -8839,6 +8933,8 @@ static HRESULT WINAPI element_factory_trust(IActivationFactory *iface, TrustLeve
 static HRESULT WINAPI element_factory_activate(IActivationFactory *iface, IInspectable **out)
 {
 	struct element_factory *self = (struct element_factory *)iface;
+	if (self->kind == element_panel)
+		raven_trace_note("raven-xaml: Panel factory ActivateInstance entered\n");
 	if (!out)
 		return E_POINTER;
 	*out = NULL;
@@ -8951,19 +9047,24 @@ static HRESULT WINAPI element_factory_activate(IActivationFactory *iface, IInspe
 		struct grid *element = create_grid_shape(grid_shape_media_player);
 		if (!element) return E_OUTOFMEMORY;
 		*out = (IInspectable *)&element->media_player;
-	} else if (self->kind == element_border || self->kind == element_stackpanel || self->kind == element_image ||
+	} else if (self->kind == element_border || self->kind == element_panel || self->kind == element_stackpanel || self->kind == element_image ||
 		self->kind == element_rectangle || self->kind == element_ellipse) {
 		/* The shape elements the compiled control XBFs declare build over the grid's machinery (children, the
 		 * scalar sizes, the attached slots); they answer the Panel/UIElement faces and name themselves their
 		 * own class — only the IGrid face stays the grid's, which the Rectangle answers too so the attached
 		 * row it is given stores and the layout pass reads it back. */
 		struct grid *shape = create_grid_shape(self->kind == element_border ? grid_shape_border :
+			self->kind == element_panel ? grid_shape_panel :
 			self->kind == element_stackpanel ? grid_shape_stackpanel :
 			self->kind == element_image ? grid_shape_image :
 			self->kind == element_ellipse ? grid_shape_ellipse : grid_shape_rectangle);
 		if (!shape)
 			return E_OUTOFMEMORY;
-		*out = (IInspectable *)&shape->first;
+		/* Panel's projected default interface is IPanel. Returning the shared IGrid face here makes
+		 * .NET Native reject Shapr's Panel-derived IndentPanel constructor with an invalid cast. */
+		*out = self->kind == element_panel ? (IInspectable *)&shape->panel : (IInspectable *)&shape->first;
+		if (self->kind == element_panel)
+			raven_trace_note("raven-xaml: Panel factory returned IPanel face\n");
 		if (self->kind == element_rectangle)
 			raven_trace_note("raven-xaml: Rectangle activated\n");
 	} else {
@@ -9090,6 +9191,7 @@ static const button_factory_create_vtbl button_create_vtbl = {
 static struct button_factory_create_part button_create_part = {&button_create_vtbl, 1};
 static struct element_factory row_definition_factory = {&element_factory_table, 1, element_row_definition};
 static struct element_factory column_definition_factory = {&element_factory_table, 1, element_column_definition};
+static struct element_factory panel_factory = {&element_factory_table, 1, element_panel};
 static struct element_factory presenter_factory = {&element_factory_table, 1, element_presenter};
 static struct element_factory border_factory = {&element_factory_table, 1, element_border};
 static struct element_factory stackpanel_factory = {&element_factory_table, 1, element_stackpanel};
@@ -9772,6 +9874,8 @@ HRESULT raven_xaml_elements_factory(HSTRING name, IActivationFactory **out)
 		factory = &border_factory;
 	else if (same_text(text, length, stackpanel_class))
 		factory = &stackpanel_factory;
+	else if (same_text(text, length, panel_class))
+		factory = &panel_factory;
 	else if (same_text(text, length, image_class))
 		factory = &image_factory;
 	else if (same_text(text, length, media_player_element_class))

@@ -334,7 +334,7 @@ static int key_is_string(IInspectable *key, HSTRING *text);
 
 static BOOL trace_dashboard_key(const WCHAR *text)
 {
-	static const WCHAR *prefixes[] = {L"Dashboard", L"ProjectsGridView", L"ContentSection", L"WrapGrid"};
+	static const WCHAR *prefixes[] = {L"Dashboard", L"ProjectsGridView", L"ContentSection", L"WrapGrid", L"NavigationView"};
 	if (!text) return FALSE;
 	for (UINT32 i = 0; i < ARRAYSIZE(prefixes); ++i) {
 		const WCHAR *left = text, *right = prefixes[i];

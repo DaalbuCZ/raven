@@ -228,6 +228,26 @@ void register_thread_api(ApiRegistry &registry, KernelContext &context)
 				call.set_last_error(6);
 				return wait_failed;
 			}
+		if (milliseconds == 0 && std::getenv("RAVEN_TRACE_ZERO_WAITS")) {
+			static std::mutex trace_mutex;
+			static std::map<std::pair<uint32_t, uint64_t>, uint64_t> trace_counts;
+			for (const auto handle : resolved) {
+				uint64_t sample;
+				{
+					const std::lock_guard lock(trace_mutex);
+					sample = ++trace_counts[{id, handle}];
+				}
+				if (sample <= 3 || sample % 10000 == 0) {
+					const auto object = objects.object(handle);
+					const auto name = object ? object->type_name() : std::u16string_view(u"Invalid");
+					std::string type;
+					for (const char16_t c : name) type.push_back(c < 128 ? char(c) : '?');
+					std::fprintf(stderr, "raven: zero-wait sample=%llu handle=%llx thread=%u type=%s state=%d\n",
+						static_cast<unsigned long long>(sample), static_cast<unsigned long long>(handle), id,
+						type.empty() ? "(unnamed)" : type.c_str(), objects.signaled(handle, id));
+				}
+			}
+		}
 		if (std::getenv("RAVEN_TRACE_WAITS") && milliseconds == UINT32_MAX) {
 			static std::mutex trace_mutex;
 			static std::set<uint64_t> traced_handles;

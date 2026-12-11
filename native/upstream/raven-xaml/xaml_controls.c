@@ -2267,6 +2267,23 @@ static HRESULT frame_query_any(struct frame *self, REFIID iid, void **out)
 		wsprintfA(line, "raven-xaml: frame has no interface %08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x\n",
 			(unsigned long)iid->Data1, iid->Data2, iid->Data3, iid->Data4[0], iid->Data4[1], iid->Data4[2],
 			iid->Data4[3], iid->Data4[4], iid->Data4[5], iid->Data4[6], iid->Data4[7]);
+		if (GetEnvironmentVariableA("RAVEN_TRACE_FRAME_CREATE", NULL, 0)) {
+			static LONG unknown_iid_sequence;
+			const LONG sequence = InterlockedIncrement(&unknown_iid_sequence);
+			if (sequence <= 4 || !(sequence & (sequence - 1))) {
+				void *frames[8] = {0};
+				const WORD count = RtlCaptureStackBackTrace(0, ARRAYSIZE(frames), frames, NULL);
+				char trace[512];
+				int used = wsprintfA(trace, "raven-xaml: frame QI miss n=%08lx iid=%08lx caller=%08lx%08lx stack=",
+					(unsigned long)sequence, (unsigned long)iid->Data1,
+					(unsigned long)((uintptr_t)frames[0] >> 32), (unsigned long)(uintptr_t)frames[0]);
+				for (WORD index = 0; index < count && used < (int)sizeof(trace) - 48; ++index)
+					used += wsprintfA(trace + used, "%s%08lx%08lx", index ? "," : "",
+						(unsigned long)((uintptr_t)frames[index] >> 32), (unsigned long)(uintptr_t)frames[index]);
+				lstrcatA(trace, "\n");
+				OutputDebugStringA(trace);
+			}
+		}
 		OutputDebugStringA(line);
 				return E_NOINTERFACE;
 	}
@@ -3167,8 +3184,14 @@ static void frame_navigated_deliver(struct frame *self)
 	IUnknown **handlers = NULL;
 	ULONG count = 0;
 	IInspectable *args = NULL;
+	BOOL trace = GetEnvironmentVariableA("RAVEN_TRACE_FRAME_CREATE", NULL, 0) != 0;
 	typedef HRESULT (STDMETHODCALLTYPE *typed_handler_invoke)(IUnknown *, IInspectable *, IInspectable *);
 	HRESULT result = raven_event_snapshot(&self->navigated, &handlers, &count);
+	if (trace) {
+		char note[128];
+		wsprintfA(note, "raven-frame: Navigated snapshot hr=%08lx handlers=%lu\n", (unsigned long)result, (unsigned long)count);
+		raven_trace_note(note);
+	}
 	if (FAILED(result))
 		return;
 	if (count)
@@ -3176,7 +3199,18 @@ static void frame_navigated_deliver(struct frame *self)
 	for (ULONG index = 0; index < count; ++index) {
 		if (args) {
 			typed_handler_invoke invoke = (typed_handler_invoke)(*(void ***)handlers[index])[3];
+			if (trace) {
+				char note[128];
+				wsprintfA(note, "raven-frame: Navigated handler %lu begin ptr=%08lx%08lx\n", (unsigned long)index,
+					(unsigned long)((uintptr_t)handlers[index] >> 32), (unsigned long)(uintptr_t)handlers[index]);
+				raven_trace_note(note);
+			}
 			const HRESULT called = invoke(handlers[index], (IInspectable *)&self->first, args);
+			if (trace) {
+				char note[96];
+				wsprintfA(note, "raven-frame: Navigated handler %lu end hr=%08lx\n", (unsigned long)index, (unsigned long)called);
+				raven_trace_note(note);
+			}
 			if (FAILED(called)) {
 				char note[96];
 				wsprintfA(note, "raven-frame: Navigated handler failed 0x%08x\n", (unsigned)called);
@@ -3192,9 +3226,29 @@ static void frame_navigated_deliver(struct frame *self)
 			(void **)&overrides);
 		char note[96];
 		if (SUCCEEDED(result) && overrides) {
-			result = overrides->lpVtbl->OnNavigatedTo(overrides, (uint64_t)(uintptr_t)args);
+			UINT32 source_length = 0;
+			const WCHAR *source = WindowsGetStringRawBuffer(self->source_type, &source_length);
+			BOOL skip_dashboard_callback = FALSE;
+			char skip_dashboard[2];
+			if (source && GetEnvironmentVariableA("RAVEN_SKIP_DASHBOARD_ONNAVIGATEDTO", skip_dashboard, sizeof skip_dashboard) &&
+				skip_dashboard[0] && skip_dashboard[0] != '0') {
+				static const WCHAR dashboard_page[] = L"Shapr3D.Dashboard.DashboardPage";
+				for (UINT32 i = 0; i + ARRAYSIZE(dashboard_page) - 1 <= source_length; ++i) {
+					if (!memcmp(source + i, dashboard_page, sizeof dashboard_page - sizeof(WCHAR))) {
+						skip_dashboard_callback = TRUE;
+						break;
+					}
+				}
+			}
+			if (skip_dashboard_callback) {
+				result = S_OK;
+				if (trace) raven_trace_note("raven-frame: Dashboard OnNavigatedTo skipped by diagnostic override\n");
+			} else {
+				if (trace) raven_trace_note("raven-frame: page OnNavigatedTo begin\n");
+				result = overrides->lpVtbl->OnNavigatedTo(overrides, (uint64_t)(uintptr_t)args);
+			}
 			overrides->lpVtbl->Release(overrides);
-			wsprintfA(note, "raven-frame: page OnNavigatedTo 0x%08x\n", (unsigned)result);
+			wsprintfA(note, "raven-frame: page OnNavigatedTo end 0x%08x\n", (unsigned)result);
 		} else {
 			wsprintfA(note, "raven-frame: page overrides refused 0x%08x\n", (unsigned)result);
 		}
@@ -3322,6 +3376,8 @@ static HRESULT frame_navigate(struct frame *self, uint64_t type_address, uint64_
 		}
 	}
 	frame_set_source(self, text, length);
+	if (GetEnvironmentVariableA("RAVEN_TRACE_FRAME_CREATE", NULL, 0))
+		raven_trace_note("raven-xaml: frame Navigate source assigned\n");
 	/* Hold the caller's parameter the way Windows does: it reaches the Navigated handlers and the page's
 	 * OnNavigatedTo as NavigationEventArgs.Parameter and survives until the next Navigate replaces it. */
 	if (self->navigation_parameter)
@@ -3333,13 +3389,19 @@ static HRESULT frame_navigate(struct frame *self, uint64_t type_address, uint64_
 		IInspectable_Release(self->page);
 	self->page = page_object;
 	raven_xaml_render_page_changed(page_object);
+	if (GetEnvironmentVariableA("RAVEN_TRACE_FRAME_CREATE", NULL, 0))
+		raven_trace_note("raven-xaml: frame Navigate page changed\n");
 	if (GetEnvironmentVariableA("RAVEN_TRACE_FRAME_CONTENT", NULL, 0)) {
 		raven_trace_frame_content_pair("navigate frame/page ", self, page_object);
 	}
 	raven_xaml_page_set_frame(page_object, (IInspectable *)&self->first);
+	if (GetEnvironmentVariableA("RAVEN_TRACE_FRAME_CREATE", NULL, 0))
+		raven_trace_note("raven-xaml: frame Navigate page frame assigned\n");
 	if (navigated)
 		*navigated = TRUE;
 	frame_navigated_deliver(self);
+	if (GetEnvironmentVariableA("RAVEN_TRACE_FRAME_CREATE", NULL, 0))
+		raven_trace_note("raven-xaml: frame Navigate navigated delivered\n");
 	frame_loaded_deliver(self);
 	if (self->page) {
 		page_content_control *content_iface = NULL;
@@ -5039,11 +5101,43 @@ HRESULT raven_xaml_element_set_text(IInspectable *object, const WCHAR *name, UIN
 	return result;
 }
 
+static void trace_object_property_assignment(IInspectable *object, const WCHAR *name, UINT32 length)
+{
+	static LONG sequence;
+	char property[64] = {0}, class_name[128] = "?", line[256];
+	HSTRING runtime_name = NULL;
+	UINT32 runtime_length = 0;
+	const WCHAR *runtime_wide;
+	LONG current;
+	if (!GetEnvironmentVariableA("RAVEN_TRACE_FRAME_CONTENT", NULL, 0) || !name)
+		return;
+	if (!same_text(name, length, L"Content") && !same_text(name, length, L"Child") &&
+		!same_text(name, length, L"Children") && !same_text(name, length, L"Pane"))
+		return;
+	current = InterlockedIncrement(&sequence);
+	if (current > 500)
+		return;
+	WideCharToMultiByte(CP_UTF8, 0, name, (int)(length < sizeof(property) - 1 ? length : sizeof(property) - 1),
+		property, sizeof(property) - 1, NULL, NULL);
+	if (object && SUCCEEDED(object->lpVtbl->GetRuntimeClassName(object, &runtime_name)) && runtime_name) {
+		runtime_wide = WindowsGetStringRawBuffer(runtime_name, &runtime_length);
+		if (runtime_wide)
+			WideCharToMultiByte(CP_UTF8, 0, runtime_wide,
+				(int)(runtime_length < sizeof(class_name) - 1 ? runtime_length : sizeof(class_name) - 1),
+				class_name, sizeof(class_name) - 1, NULL, NULL);
+		WindowsDeleteString(runtime_name);
+	}
+	wsprintfA(line, "set-object property=%s target=%s object=%p sequence=%lu\n",
+		property, class_name, object, (unsigned long)current);
+	raven_trace_frame_content(line);
+}
+
 HRESULT raven_xaml_element_set_object(IInspectable *object, const WCHAR *name, UINT32 length, IInspectable *value)
 {
 	__x_ABI_CWindows_CUI_CXaml_CIWindow *window = NULL;
 	if (!object)
 		return E_POINTER;
+	trace_object_property_assignment(object, name, length);
 	if (same_text(name, length, L"Children") || same_text(name, length, L"Child"))
 		return raven_xaml_elements_set_object(object, name, length, value);
 	/* The "Template" object property (the loader's deferred template application) routes to the elements dispatch like
@@ -5088,16 +5182,15 @@ HRESULT raven_xaml_frame_render_child(IInspectable *object, IInspectable **out)
 	if (!out)
 		return E_POINTER;
 	*out = NULL;
-	/* SplitView.Content is the control's actual main visual child. Its default template is not modeled as a
-	 * ContentPresenter, so consulting the generic template slot first can return an empty template root and
-	 * hide the dashboard content. */
-	const HRESULT splitview_result = raven_xaml_splitview_render_child(object, out);
-	if (splitview_result == S_OK && *out)
-		return S_OK;
 	if (raven_xaml_element_template_child(object, &templated) == S_OK && templated) {
 		*out = templated;
 		return S_OK;
 	}
+	/* NavigationView's default ControlTemplate is its visual root; when a control has no usable template,
+	 * SplitView.Content remains the fallback visual child. */
+	const HRESULT splitview_result = raven_xaml_splitview_render_child(object, out);
+	if (splitview_result == S_OK && *out)
+		return S_OK;
 	const HRESULT queried = object->lpVtbl->QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIFrame, (void **)&frame);
 	if (FAILED(queried) || !frame) {
 		if (InterlockedIncrement(&trace_count) <= 32) {

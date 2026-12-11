@@ -1925,6 +1925,24 @@ void register_platform_api(ApiRegistry &registry, KernelContext &context)
 	registry.add("RoInitialize", 1, [initialize](ApiCall &call) { initialize(call, call.u32(0) == 1 ? 6 : 4); });
 	registry.add("RoUninitialize", 0, uninitialize);
 	registry.add("RoGetActivationFactory", 3, [&context](ApiCall &call) {
+		if (std::getenv("RAVEN_TRACE_SHAPR_RO_FACTORY")) {
+			static uint64_t count = 0;
+			const uint64_t sample = ++count;
+			if (sample <= 100 || sample % 1000 == 0) {
+				std::string name;
+				try {
+					const auto length = std::min<uint32_t>(call.load<uint32_t>(call[0] + 4), 200);
+					const auto text = call.read(call.load_pointer(call[0] + 16), length * 2);
+					for (size_t i = 0; i < length; ++i) name.push_back(text[i * 2 + 1] ? '?' : char(text[i * 2]));
+				} catch (...) {}
+				const auto registers = call.process.context().registers;
+				uint64_t caller = 0;
+				try { caller = call.load<uint64_t>(registers.rsp); } catch (...) {}
+				std::fprintf(stderr, "shapr-ro-factory sample=%llu thread=%u class=%s rip=%llx caller=%llx\n",
+					static_cast<unsigned long long>(sample), call.environment.thread_id(), name.c_str(),
+					static_cast<unsigned long long>(registers.rip), static_cast<unsigned long long>(caller));
+			}
+		}
 		// The runtime's XAML component owns these WinRT factories. In particular, WinUI asks for
 		// Windows.Foundation.PropertyValue and XAML types through this API while its own DLL is initializing.
 		if (call[0] && call[2]) {

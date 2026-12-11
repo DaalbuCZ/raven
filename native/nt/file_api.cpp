@@ -375,6 +375,16 @@ void register_file_api(ApiRegistry &registry, KernelContext &context)
 		}
 		call.write(call[1], std::span<const uint8_t>(buffer.data(), size_t(count)));
 		if (std::getenv("RAVEN_TRACE_IO")) std::fprintf(stderr, "read %llx asked %x got %zd\n", static_cast<unsigned long long>(call[0]), call.u32(2), count);
+		if (std::getenv("RAVEN_TRACE_SHAPR_TELEMETRY_READS") && file->dos_path.find(u"telemetry.db-shm") != std::u16string::npos) {
+			static unsigned detail_count = 0;
+			if (detail_count++ < 16) {
+				const auto offset = call[4] ? call.load<uint64_t>(call[4] + 2 * call.pointer_width()) : UINT64_MAX;
+				std::fprintf(stderr, "shapr-telemetry-read handle=%llx path=%s offset=%llu asked=%u got=%zd file_size=%lld\n",
+					static_cast<unsigned long long>(call[0]), to_utf8(file->dos_path).c_str(),
+					static_cast<unsigned long long>(offset), call.u32(2), count,
+					static_cast<long long>(::lseek(file->descriptor, 0, SEEK_END)));
+			}
+		}
 		if (call[3]) call.store<uint32_t>(call[3], uint32_t(count));
 		if (call[4] && (file->flags & 0x40000000U)) {
 			complete_file_io(context, *file, call[4], call.pointer_width(), 0, uint64_t(count));

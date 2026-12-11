@@ -280,6 +280,7 @@ void NativeRegistry::register_runtime_classes()
 		{u"Windows.UI.Xaml.Controls.ColumnDefinition", u"raven-xaml.dll"},
 		{u"Windows.UI.Xaml.Controls.Border", u"raven-xaml.dll"},
 		{u"Windows.UI.Xaml.Controls.StackPanel", u"raven-xaml.dll"},
+		{u"Windows.UI.Xaml.Controls.Panel", u"raven-xaml.dll"},
 		{u"Windows.UI.Xaml.Controls.Image", u"raven-xaml.dll"},
 		{u"Windows.UI.Xaml.Shapes.Rectangle", u"raven-xaml.dll"},
 		{u"Windows.UI.Xaml.Setter", u"raven-xaml.dll"},

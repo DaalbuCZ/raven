@@ -1618,6 +1618,22 @@ void register_system_api(ApiRegistry &registry, KernelContext &context)
 	});
 
 	registry.add("GetModuleFileNameW", 3, [&](ApiCall &call) {
+		if (std::getenv("RAVEN_TRACE_SHAPR_MODULE_NAME")) {
+			static uint64_t count = 0;
+			const uint64_t sample = ++count;
+			if (sample <= 40 || sample % 1000 == 0) {
+				const auto context = call.process.context();
+				uint64_t caller = 0;
+				try {
+					caller = call.load<uint64_t>(context.registers.rsp);
+				} catch (...) {}
+				std::fprintf(stderr, "shapr-module-name sample=%llu thread=%u rip=%llx rsp=%llx caller=%llx module=%llx capacity=%u\n",
+					static_cast<unsigned long long>(sample), call.environment.thread_id(),
+					static_cast<unsigned long long>(context.registers.rip),
+					static_cast<unsigned long long>(context.registers.rsp),
+					static_cast<unsigned long long>(caller), static_cast<unsigned long long>(call[0]), call.u32(2));
+			}
+		}
 		std::u16string text;
 		const auto base = call[0];
 		if (!base || base == context.entry.loaded.base()) {

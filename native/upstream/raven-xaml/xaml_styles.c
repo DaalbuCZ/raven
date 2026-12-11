@@ -2392,12 +2392,36 @@ __declspec(dllexport) HRESULT raven_xaml_setter_create(IInspectable **out)
  * synchronously with the value reference borrowed; it does not outlive the call. */
 #define RAVEN_STYLE_CHAIN_MAX 32
 
+static BOOL style_trace_contains(const WCHAR *text, const WCHAR *part)
+{
+	if (!text || !part || !*part)
+		return FALSE;
+	for (; *text; ++text) {
+		const WCHAR *left = text, *right = part;
+		while (*left && *right && *left == *right) { ++left; ++right; }
+		if (!*right)
+			return TRUE;
+	}
+	return FALSE;
+}
+
 static HRESULT style_apply_walk(struct style_object *self, UINT32 depth,
 	HRESULT (*apply)(void *context, const WCHAR *name, UINT32 length, IInspectable *value, int check_only),
 	void *context, int check_only)
 {
 	if (!self || depth >= RAVEN_STYLE_CHAIN_MAX)
 		return S_OK;
+	UINT32 target_length = 0;
+	const WCHAR *target = WindowsGetStringRawBuffer(self->target_type, &target_length);
+	const BOOL trace_target = GetEnvironmentVariableA("RAVEN_TRACE_NAVIGATION_VIEW_STYLE", NULL, 0) && target &&
+		(style_trace_contains(target, L"NavigationView") || style_trace_contains(target, L"SplitView"));
+	if (trace_target) {
+		char note[256];
+		wsprintfA(note, "raven-xaml: style walk depth=%u target=<%.*S> setters=%u basedOn=%p check=%d\n",
+			depth, target_length < 100 ? (int)target_length : 100, target,
+			self->setters ? self->setters->count : 0, (void *)self->based_on, check_only);
+		raven_trace_note(note);
+	}
 	struct style_object *base = style_of(self->based_on);
 	if (base) {
 		HRESULT result = style_apply_walk(base, depth + 1, apply, context, check_only);
@@ -2410,6 +2434,13 @@ static HRESULT style_apply_walk(struct style_object *self, UINT32 depth,
 			continue;
 		UINT32 length = 0;
 		const WCHAR *name = WindowsGetStringRawBuffer(setter->property, &length);
+		if (trace_target && name) {
+			char note[256];
+			wsprintfA(note, "raven-xaml: style setter target=<%.*S> property=<%.*S> value=%p check=%d\n",
+				target_length < 100 ? (int)target_length : 100, target, length < 100 ? (int)length : 100, name,
+				(void *)setter->value, check_only);
+			raven_trace_note(note);
+		}
 		HRESULT result = apply(context, name, length, setter->value, check_only);
 		if (FAILED(result))
 			return result;

@@ -694,12 +694,35 @@ static HRESULT settings_walk(struct settings_object *self, UINT32 *count)
 
 static HRESULT WINAPI settings_map_lookup(__FIMap_2_HSTRING_IInspectable *iface, HSTRING key, IInspectable **value)
 {
-	HRESULT result = settings_lookup(SETTINGS_OWNER(iface, map), key, value);
+	struct settings_object *self = SETTINGS_OWNER(iface, map);
+	HRESULT result = settings_lookup(self, key, value);
 	static volatile LONG trace_count;
 	static const WCHAR trace_key[] = L"com.shapr3d.shapr.userDefaults.remoteConfiguration.expirationTimes";
+	static const WCHAR onboarding_key[] = L"onboarding.hasSeenGetStartedPage";
 	UINT32 length = 0;
 	const WCHAR *text = WindowsGetStringRawBuffer(key, &length);
 	BOOL trace = length == ARRAYSIZE(trace_key) - 1 && text && !memcmp(text, trace_key, sizeof(trace_key) - sizeof(WCHAR));
+	if (length == ARRAYSIZE(onboarding_key) - 1 && text && !memcmp(text, onboarding_key, sizeof(onboarding_key) - sizeof(WCHAR))) {
+		static volatile LONG onboarding_trace_count;
+		LONG count = InterlockedIncrement(&onboarding_trace_count);
+		if (count <= 3 || !(count & (count - 1))) {
+			ULONG_PTR caller = (ULONG_PTR)__builtin_return_address(0);
+			PVOID frames[64] = {0};
+			WORD frame_count = RtlCaptureStackBackTrace(0, ARRAYSIZE(frames), frames, NULL);
+			char note[2048];
+			int used = wsprintfA(note, "raven-storage: onboarding Lookup n=%08lx caller=%08lx%08lx thread=%08lx stack=%u [",
+				(unsigned long)count, (unsigned long)(caller >> 32), (unsigned long)caller,
+				(unsigned long)GetCurrentThreadId(), (unsigned)frame_count);
+			for (WORD index = 0; index < frame_count && used < (int)sizeof(note) - 64; ++index) {
+				ULONG_PTR frame = (ULONG_PTR)frames[index];
+				used += wsprintfA(note + used, "%s%08lx%08lx", index ? "," : "",
+					(unsigned long)(frame >> 32), (unsigned long)frame);
+			}
+			wsprintfA(note + used, "] container=%08lx%08lx hr=%08lx\n",
+				(unsigned long)(self->id >> 32), (unsigned long)self->id, (unsigned long)result);
+			raven_trace_note(note);
+		}
+	}
 	/* ApplicationDataContainerSettings projects absent values as null, unlike a general PropertySet. */
 	if (result == E_BOUNDS)
 		result = S_OK;

@@ -32,6 +32,7 @@
 #include "windows_ui_xaml_style.h"
 #include "windows_ui_xaml_controls.h"
 #include "windows_ui_xaml_elements.h"
+#include "xaml_styles.h"
 #include <stdint.h>
 #include <winstring.h>
 #include <roapi.h>
@@ -510,6 +511,36 @@ static HRESULT create_reference(const struct metadata *m, uint16_t reference, II
 				made = factory->lpVtbl->ActivateInstance(factory, out);
 				factory->lpVtbl->Release(factory);
 			}
+			/* NavigationView's implicit WinUI style owns the template that creates its visible content
+			 * hierarchy. The headless control is implemented by the SplitView surface, so give it that
+			 * style at construction just as the platform applies the framework default style. */
+			if (stable == 728 && SUCCEEDED(made) && *out) {
+				static const WCHAR navigation_view_short_key[] = L"NavigationView";
+				static const WCHAR navigation_view_key[] = L"Microsoft.UI.Xaml.Controls.NavigationView";
+				IInspectable *style = NULL;
+				/* XBF's resolved TargetType is retained by Style as the authored short type name. The
+				 * implicit dictionary key therefore uses NavigationView, not its metadata namespace. */
+				HRESULT style_result = raven_xaml_dictionary_lookup_framework(navigation_view_short_key,
+					ARRAYSIZE(navigation_view_short_key) - 1, &style);
+				if (style_result != S_OK || !style) {
+					if (style) {
+						IInspectable_Release(style);
+						style = NULL;
+					}
+					style_result = raven_xaml_dictionary_lookup_framework(navigation_view_key,
+						ARRAYSIZE(navigation_view_key) - 1, &style);
+				}
+				if (SUCCEEDED(style_result) && style) {
+					style_result = raven_xaml_element_put_style(*out, style);
+					IInspectable_Release(style);
+				}
+				if (GetEnvironmentVariableA("RAVEN_TRACE_NAVIGATION_VIEW_STYLE", NULL, 0)) {
+					char note[128];
+					wsprintfA(note, "raven-xaml: NavigationView default style lookup hr=0x%08lx\n",
+						(unsigned long)style_result);
+					raven_trace_note(note);
+				}
+			}
 			return made;
 		}
 		const HRESULT made = raven_xaml_create_stable(stable, out);
@@ -534,6 +565,7 @@ static HRESULT create_reference(const struct metadata *m, uint16_t reference, II
 		{ raven_trace_note("raven-xaml: E_INVALIDARG at xaml_loader.c:375\n"); { RAVEN_XAML_INVALIDARG(); return E_INVALIDARG; } }
 	if (CompareStringOrdinal(buffer, (int)length, L"Shapr3D.UILibrary.RotatingIcon", -1, FALSE) == CSTR_EQUAL ||
 		CompareStringOrdinal(buffer, (int)length, L"Shapr3D.Dashboard.OpenDownCommandBar", -1, FALSE) == CSTR_EQUAL ||
+		CompareStringOrdinal(buffer, (int)length, L"Shapr3D.Dashboard.IndentPanel", -1, FALSE) == CSTR_EQUAL ||
 		CompareStringOrdinal(buffer, (int)length, L"Microsoft.UI.Xaml.Controls.AnimatedIcon", -1, FALSE) == CSTR_EQUAL ||
 		CompareStringOrdinal(buffer, (int)length, L"Shapr3D.Editor.NonModals.NonModalPanel", -1, FALSE) == CSTR_EQUAL) {
 		static const WCHAR placeholder_name[] = L"Windows.UI.Xaml.Controls.Grid";
@@ -1768,6 +1800,156 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 	const WCHAR *effective_theme, UINT32 effective_theme_length, size_t map_start, size_t map_limit,
 	struct deferred_frame *entry_frame);
 
+/* A Style_v2 runtime table is the compact setter list for a compiled Style. Its offset values point into the
+ * companion substream named by the SetCustomRuntimeData node. Materialize those values into the engine Style before
+ * the dictionary publishes it, so implicit control styles retain their template and resource setters. */
+static HRESULT materialize_style_v2(const struct metadata *m, size_t runtime_data, size_t runtime_limit,
+	uint32_t stream_index, IInspectable *style, const struct scope *stack, size_t depth,
+	const struct load_context *context, int deferral_depth, const WCHAR *theme, UINT32 theme_length)
+{
+	struct style_v2_entry { uint16_t property; uint32_t flags, offset; struct value constant; };
+	struct reader r = {m->data, runtime_data, runtime_limit, 0};
+	const uint32_t type = (uint32_t)next_vint(&r);
+	const uint32_t count = (uint32_t)next_vint(&r);
+	struct style_v2_entry *entries = NULL;
+	size_t stream_begin = 0, stream_end = 0;
+	HRESULT result = S_OK;
+	if (r.invalid || type != 8 || count > 0x10000)
+		return E_INVALIDARG;
+	if (count) {
+		entries = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (SIZE_T)count * sizeof *entries);
+		if (!entries)
+			return E_OUTOFMEMORY;
+	}
+	for (uint32_t i = 0; i < count; ++i) {
+		struct style_v2_entry *entry = &entries[i];
+		uint32_t value_flags;
+		entry->flags = (uint32_t)next_vint(&r);
+		entry->property = next_u16(&r);
+		if (!(entry->flags & 0x10))
+			next_u16(&r); /* the property's declaring type */
+		value_flags = entry->flags & 0x6f;
+		if (value_flags == 0x20) {
+			result = read_constant(&r, m, &entry->constant);
+		} else if (value_flags == 0x04) {
+			const uint16_t string_reference = next_u16(&r);
+			if (string_reference & 0x8000)
+				result = E_NOTIMPL;
+			else {
+				entry->constant.kind = value_string;
+				result = metadata_string(m, string_reference, &entry->constant.text, &entry->constant.length);
+			}
+		} else if (value_flags) {
+			entry->offset = (uint32_t)next_vint(&r);
+		}
+		if (FAILED(result) || r.invalid) {
+			result = FAILED(result) ? result : E_INVALIDARG;
+			goto done;
+		}
+	}
+	if (!substream_range(context, stream_index, &stream_begin, &stream_end) || stream_begin >= stream_end) {
+		result = E_INVALIDARG;
+		goto done;
+	}
+	for (uint32_t i = 0; i < count; ++i) {
+		struct style_v2_entry *entry = &entries[i];
+		const uint32_t value_flags = entry->flags & 0x6f;
+		const WCHAR *property = NULL;
+		UINT32 property_length = 0;
+		IInspectable *value = NULL;
+		if (FAILED(property_reference(m, entry->property, &property, &property_length)))
+			continue;
+		if (value_flags == 0x20) {
+			switch (entry->constant.kind) {
+			case value_bool:
+				/* Boolean constants are uncommon in the framework's default styles; leave them to the normal
+				 * node path until the engine exposes a boxed Boolean helper. */
+				break;
+			case value_float:
+				result = raven_double_value_create(entry->constant.real, &value);
+				break;
+			case value_integer:
+				result = raven_double_value_create((double)entry->constant.integer, &value);
+				break;
+			case value_string:
+				value = raven_xaml_boxed_string(entry->constant.text, entry->constant.length);
+				result = value ? S_OK : E_OUTOFMEMORY;
+				break;
+			case value_color: {
+				__x_ABI_CWindows_CUI_CColor color;
+				color.A = (BYTE)((entry->constant.integer >> 24) & 0xff);
+				color.R = (BYTE)((entry->constant.integer >> 16) & 0xff);
+				color.G = (BYTE)((entry->constant.integer >> 8) & 0xff);
+				color.B = (BYTE)(entry->constant.integer & 0xff);
+				result = raven_color_value_create(&color, &value);
+				break;
+			}
+			case value_enum: {
+				const WCHAR *enum_name = raven_xaml_class_by_stable(entry->constant.enum_type);
+				result = enum_name ? raven_enum_value_create(enum_name, (UINT32)lstrlenW(enum_name),
+					(INT32)entry->constant.integer, &value) : CLASS_E_CLASSNOTAVAILABLE;
+				break;
+			}
+			default:
+				break;
+			}
+		} else if (value_flags == 0x04) {
+			value = raven_xaml_boxed_string(entry->constant.text, entry->constant.length);
+			result = value ? S_OK : E_OUTOFMEMORY;
+		} else if (entry->offset) {
+			const size_t value_begin = stream_begin + entry->offset;
+			size_t value_end = stream_end;
+			if (value_begin >= stream_end) {
+				result = E_INVALIDARG;
+				goto done;
+			}
+			for (uint32_t next = i + 1; next < count; ++next) {
+				if (entries[next].offset > entry->offset) {
+					value_end = stream_begin + entries[next].offset;
+					break;
+				}
+			}
+			struct reader item = {m->data, value_begin, value_end, 0};
+			const uint8_t node = next_byte(&item);
+			if (node == 30 || node == 36) {
+				const uint16_t ignored_property = next_u16(&item);
+				struct value key = {value_none, NULL, 0, 0, 0};
+				(void)ignored_property;
+				result = read_constant(&item, m, &key);
+				if (SUCCEEDED(result) && key.kind == value_string && key.text)
+					result = resolve_resource(stack, depth, node == 36, key.text, key.length, &value, 0, theme, theme_length);
+				else if (SUCCEEDED(result))
+					result = E_INVALIDARG;
+			} else {
+				BOOL used = FALSE;
+				result = load_nodes(m, value_begin, value_end, &value, NULL, &used, context,
+					deferral_depth + 1, theme, theme_length, 0, 0, NULL);
+			}
+		}
+		if (SUCCEEDED(result) && value)
+			result = raven_style_add_setter(style, property, property_length, value);
+		if (value)
+			IInspectable_Release(value);
+		/* A missing theme resource does not invalidate its Style. The element will retain its built-in default for
+		 * that setter while the template and all other available resources still apply. */
+		if (result == E_BOUNDS || result == S_FALSE)
+			result = S_OK;
+		if (FAILED(result)) {
+			if (GetEnvironmentVariableA("RAVEN_TRACE_NAVIGATION_VIEW_STYLE", NULL, 0)) {
+				char note[192];
+				wsprintfA(note, "raven-xaml: Style_v2 setter skipped property=<%.*S> hr=0x%08lx\n",
+					property_length < 80 ? (int)property_length : 80, property, (unsigned long)result);
+				raven_trace_note(note);
+			}
+			result = S_OK;
+		}
+	}
+done:
+	if (entries)
+		HeapFree(GetProcessHeap(), 0, entries);
+	return result;
+}
+
 static BOOL trace_dashboard_resource(const WCHAR *text)
 {
 	static const WCHAR *prefixes[] = {L"Dashboard", L"ProjectsGridView", L"ContentSection", L"WrapGrid"};
@@ -2644,7 +2826,23 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 						break;
 					}
 					status = element_collection_property(stack[depth - 1].object, name, length, &collection);
-					if (FAILED(status)) goto done;
+					if (FAILED(status)) {
+						if (GetEnvironmentVariableA("RAVEN_TRACE_XAML_COLLECTIONS", (char[2]){0}, 2)) {
+							char property_note[224], property_ascii[96] = {0}, owner_ascii[96] = "?";
+							WideCharToMultiByte(CP_UTF8, 0, name, (int)length, property_ascii, sizeof property_ascii - 1, NULL, NULL);
+							HSTRING owner_name = NULL;
+							if (SUCCEEDED(IInspectable_GetRuntimeClassName(stack[depth - 1].object, &owner_name)) && owner_name) {
+								UINT32 owner_length = 0;
+								const WCHAR *owner_text = WindowsGetStringRawBuffer(owner_name, &owner_length);
+								WideCharToMultiByte(CP_UTF8, 0, owner_text, (int)owner_length, owner_ascii, sizeof owner_ascii - 1, NULL, NULL);
+								WindowsDeleteString(owner_name);
+							}
+							wsprintfA(property_note, "raven-xaml: collection property '%s' owner=%s failed hr=0x%08lx\n",
+								property_ascii, owner_ascii, (unsigned long)status);
+							raven_trace_note(property_note);
+						}
+						goto done;
+					}
 					memset(&stack[depth], 0, sizeof stack[depth]);
 					stack[depth].object = collection; stack[depth].kind = 3; ++depth;
 				} else {
@@ -3010,6 +3208,22 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 			status = read_custom_runtime_data(&r, m, &runtime_type);
 			if (FAILED(status))
 				goto done;
+			if (runtime_type == 8) {
+				/* Style_v2 carries the setter values in its companion stream, indexed by property and node offset. */
+				if (depth && stack[depth - 1].object) {
+					status = materialize_style_v2(m, runtime_data, r.end, stream_index,
+						stack[depth - 1].object, stack, depth, context, deferral_depth,
+						effective_theme, effective_theme_length);
+					if (FAILED(status) && GetEnvironmentVariableA("RAVEN_TRACE_NAVIGATION_VIEW_STYLE", NULL, 0)) {
+						char note[128];
+						wsprintfA(note, "raven-xaml: Style_v2 materialization skipped hr=0x%08lx stream=%u\n",
+							(unsigned long)status, stream_index);
+						raven_trace_note(note);
+					}
+					status = S_OK;
+				}
+				break;
+			}
 			/* A dictionary's deferred content is the substream itself. When the current object is the dictionary the
 			 * content belongs to — the compiled App.xaml keeps filling its application dictionary after the theme
 			 * dictionaries — the substream loads with that dictionary as its target, so the entries join what the
@@ -3109,7 +3323,7 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 			 * object is the engine's ControlTemplate, and the substream builds its root the same way a
 			 * deferred ElementContent substream builds its element; the template owns it for the attach that
 			 * instantiates it later. */
-			if (target && !context->tolerant) {
+			if (!context->tolerant) {
 				size_t deferred_begin = 0, deferred_end = 0;
 				IInspectable *root = NULL;
 				BOOL used = FALSE;
