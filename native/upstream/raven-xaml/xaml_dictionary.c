@@ -877,6 +877,14 @@ static HRESULT dictionary_lookup_theme_depth(struct dictionary *self, const WCHA
 {
 	static const WCHAR fallback[] = L"Default";
 	IInspectable *selected = NULL;
+	if (trace_framework_resources() && trace_dashboard_key(text)) {
+		char note[256];
+		wsprintfA(note, "lookup key=<%.*S> owner=%08lx%08lx depth=%d entries=%u themes=%u merged=%u\r\n",
+			length < 100 ? (int)length : 100, text,
+			(unsigned long)((uintptr_t)self >> 32), (unsigned long)(uintptr_t)self, depth,
+			self->store.count, self->themes.count, self->merged ? self->merged->count : 0);
+		raven_trace_resource_note(note);
+	}
 	HRESULT result = store_lookup(self, &self->store, text, length, out);
 	if (SUCCEEDED(result) || depth >= LOOKUP_DEPTH) return result;
 	if (theme && theme_length)
@@ -890,11 +898,86 @@ static HRESULT dictionary_lookup_theme_depth(struct dictionary *self, const WCHA
 		if (result != E_BOUNDS) return result;
 	}
 	for (UINT32 index = self->merged->count; index; ) {
-		struct dictionary *child = dictionary_of((IInspectable *)self->merged->items[--index]);
+		IInspectable *item = (IInspectable *)self->merged->items[--index];
+		struct dictionary *child = dictionary_of(item);
+		if (trace_framework_resources() && trace_dashboard_key(text)) {
+			char note[192];
+			wsprintfA(note, "lookup merge owner=%08lx%08lx child=%08lx%08lx index=%u valid=%u\r\n",
+				(unsigned long)((uintptr_t)self >> 32), (unsigned long)(uintptr_t)self,
+				(unsigned long)((uintptr_t)child >> 32), (unsigned long)(uintptr_t)child,
+				index, child != NULL);
+			raven_trace_resource_note(note);
+		}
 		if (!child) continue;
 		result = dictionary_lookup_theme_depth(child, text, length, theme, theme_length, out, depth + 1);
 		if (result != E_BOUNDS) return result;
 	}
+	return E_BOUNDS;
+}
+
+/* A projected Page can hand FrameworkElement.Resources to the loader as a managed ResourceDictionary wrapper. Its IMap
+ * answers direct entries, while its merged dictionaries are exposed only through IResourceDictionary.MergedDictionaries.
+ * Walk those children newest-first, then let each native dictionary apply its own theme and merged-resource rules. */
+static HRESULT dictionary_lookup_object_theme(IInspectable *object, const WCHAR *text, UINT32 length,
+	const WCHAR *theme, UINT32 theme_length, IInspectable **out, int depth)
+{
+	struct dictionary *native;
+	__FIMap_2_IInspectable_IInspectable *map = NULL;
+	resource1 *resource = NULL;
+	__FIVector_1_Windows__CUI__CXaml__CResourceDictionary *merged = NULL;
+	IInspectable *key = NULL;
+	HRESULT result;
+	UINT32 size = 0;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!object || !text) return E_POINTER;
+	if (depth >= LOOKUP_DEPTH) return E_BOUNDS;
+	native = dictionary_of(object);
+	if (native)
+		return dictionary_lookup_theme_depth(native, text, length, theme, theme_length, out, 0);
+	result = IInspectable_QueryInterface(object, &IID___FIMap_2_IInspectable_IInspectable, (void **)&map);
+	if (FAILED(result) || !map) return E_BOUNDS;
+	key = raven_xaml_boxed_string(text, length);
+	if (!key) {
+		map->lpVtbl->Release(map);
+		return E_OUTOFMEMORY;
+	}
+	result = map->lpVtbl->Lookup(map, key, out);
+	key->lpVtbl->Release(key);
+	if (result == S_OK && *out) {
+		map->lpVtbl->Release(map);
+		return S_OK;
+	}
+	if (*out) { IInspectable_Release(*out); *out = NULL; }
+	if (result != E_BOUNDS && FAILED(result)) {
+		map->lpVtbl->Release(map);
+		return result;
+	}
+	map->lpVtbl->Release(map);
+	if (FAILED(IInspectable_QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CIResourceDictionary,
+		(void **)&resource)) || !resource)
+		return E_BOUNDS;
+	result = resource->lpVtbl->get_MergedDictionaries(resource, (void **)&merged);
+	resource->lpVtbl->Release(resource);
+	if (FAILED(result) || !merged) return E_BOUNDS;
+	result = merged->lpVtbl->get_Size(merged, &size);
+	if (FAILED(result)) {
+		merged->lpVtbl->Release(merged);
+		return E_BOUNDS;
+	}
+	for (UINT32 index = size; index; ) {
+		__x_ABI_CWindows_CUI_CXaml_CIResourceDictionary *child = NULL;
+		result = merged->lpVtbl->GetAt(merged, --index, &child);
+		if (FAILED(result) || !child) continue;
+		result = dictionary_lookup_object_theme((IInspectable *)child, text, length, theme, theme_length,
+			out, depth + 1);
+		child->lpVtbl->Release(child);
+		if (result != E_BOUNDS) {
+			merged->lpVtbl->Release(merged);
+			return result;
+		}
+	}
+	merged->lpVtbl->Release(merged);
 	return E_BOUNDS;
 }
 
@@ -905,7 +988,8 @@ HRESULT raven_xaml_dictionary_lookup_theme(IInspectable *object, const WCHAR *te
 	if (!out) return E_POINTER;
 	*out = NULL;
 	self = dictionary_of(object);
-	if (!self) return E_NOINTERFACE;
+	if (!self)
+		return dictionary_lookup_object_theme(object, text, length, theme, theme_length, out, 0);
 	return dictionary_lookup_theme_depth(self, text, length, theme, theme_length, out, 0);
 }
 

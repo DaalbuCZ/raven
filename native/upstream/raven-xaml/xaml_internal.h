@@ -108,7 +108,7 @@ HRESULT raven_xaml_element_set_text(IInspectable *object, const WCHAR *name, UIN
 HRESULT raven_xaml_element_set_type(IInspectable *object, const WCHAR *name, UINT32 length, const WCHAR *type_name,
 	UINT32 type_length);
 HRESULT raven_xaml_element_apply_value(IInspectable *object, const WCHAR *name, UINT32 length, IInspectable *value);
-IInspectable *raven_xaml_element_resources_existing(IInspectable *object);
+HRESULT raven_xaml_element_resources_existing(IInspectable *object, IInspectable **out);
 HRESULT raven_xaml_element_get_resources(IInspectable *object, IInspectable **out);
 HRESULT raven_xaml_dictionary_lookup(IInspectable *dictionary, const WCHAR *text, UINT32 length, IInspectable **out);
 HRESULT raven_xaml_dictionary_lookup_theme(IInspectable *dictionary, const WCHAR *text, UINT32 length,

@@ -1098,8 +1098,44 @@ DesktopPresentation WaylandPresentation::callbacks()
 	[this](std::chrono::milliseconds budget) {
 		std::vector<DesktopEvent> events;
 		if (!state->display) { if (budget.count()>0) ::poll(nullptr,0,int(budget.count())); return events; }
-		state->events(budget);
+		/* Check for a queued click before waiting on Wayland: on a quiet surface the compositor may not send another
+		 * event for a while, so consuming this file after events(budget) can strand the command indefinitely. */
+		uint64_t click_handle=0, click_area=0;
+		int32_t click_x=0, click_y=0;
+		bool file_click=false;
+		if (const char *path=std::getenv("RAVEN_WAYLAND_CLICK_FILE"); path && *path) {
+			const int fd=::open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+			if (fd>=0) {
+				char command[96]{};
+				const ssize_t length=::read(fd,command,sizeof(command)-1);
+				::close(fd);
+				::unlink(path);
+				char extra=0;
+				if (length>0 && std::sscanf(command,"%d %d %c",&click_x,&click_y,&extra)==2) {
+					for (const auto &[handle,surface] : state->surfaces) {
+						if (surface->is_popup || !surface->configured) continue;
+						const uint64_t area=uint64_t(surface->width)*surface->height;
+						if (area>click_area) { click_area=area; click_handle=handle; }
+					}
+					file_click=click_area && click_x>=0 && click_y>=0;
+				}
+			}
+		}
+		state->events(file_click ? std::chrono::milliseconds(0) : budget);
 		events.swap(state->pending);
+		if (file_click) {
+			const auto target=state->surfaces.find(click_handle);
+			if (target!=state->surfaces.end() && uint32_t(click_x)<target->second->width &&
+				uint32_t(click_y)<target->second->height) {
+				events.push_back({click_handle,0,0,0,DesktopEventKind::pointer_motion,click_x,click_y});
+				events.push_back({click_handle,0x110,1,0,DesktopEventKind::pointer_button,click_x,click_y});
+				events.push_back({click_handle,0x110,0,0,DesktopEventKind::pointer_button,click_x,click_y});
+				std::fprintf(stderr,"raven: file-request Wayland click injected at %d,%d into window %llu (%ux%u)\n",
+					click_x,click_y,(unsigned long long)click_handle,target->second->width,target->second->height);
+			} else {
+				std::fprintf(stderr,"raven: file-request Wayland click skipped; no window or coordinates outside it\n");
+			}
+		}
 		if (!state->automation_click_sent && !state->automation_click_target && std::getenv("RAVEN_WAYLAND_CLICK_ONCE")) {
 			for (const auto &[handle,surface] : state->surfaces) {
 				if (surface->is_popup || !surface->configured) continue;

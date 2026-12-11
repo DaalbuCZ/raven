@@ -2391,6 +2391,19 @@ __x_ABI_CWindows_CUI_CXaml_CIUIElement *raven_frame_routed_ui(
 	struct frame *self = (struct frame *)ui->owner;
 	if (&self->ui != ui)
 		return NULL;
+	/* The managed Frame composition can release or overwrite its secondary routed face during navigation. Only route
+	 * through that face while its identity and vtable still match the primary face; otherwise let the caller use the
+	 * public interface and its normal content fallback instead of calling through a corrupted vtable. */
+	if (self->routed_ui.owner != self || self->routed_ui.owner_query != frame_router_ui_query ||
+		self->routed_ui.lpVtbl != self->ui.lpVtbl) {
+		if (GetEnvironmentVariableA("RAVEN_TRACE_FRAME_RENDER", NULL, 0)) {
+			char note[192];
+			wsprintfA(note, "raven-render: routed frame face rejected frame=%p ui-vtbl=%p routed-vtbl=%p routed-owner=%p\n",
+				self, self->ui.lpVtbl, self->routed_ui.lpVtbl, self->routed_ui.owner);
+			OutputDebugStringA(note);
+		}
+		return NULL;
+	}
 	return (__x_ABI_CWindows_CUI_CXaml_CIUIElement *)&self->routed_ui;
 }
 

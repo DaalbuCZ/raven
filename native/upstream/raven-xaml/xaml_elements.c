@@ -7432,9 +7432,8 @@ HRESULT raven_xaml_elements_set_text(IInspectable *object, const WCHAR *name, UI
  * the export's own dispatch — the skip convention every property the engine does not store follows. */
 HRESULT raven_xaml_element_put_template(IInspectable *object, IInspectable *template_object);
 
-/* The Resources slot of the element classes that carry one, looked up the way the Style slots are: the grid, the text block
- * and the button. The QI reference is released once the slot address is known, which the caller's own reference keeps
- * valid. A class outside the three answers null, which the caller reads as the skip convention. */
+/* Native storage for the element classes whose layout structs are owned here. Other FrameworkElements (notably Page and
+ * the composed frame) expose Resources through their IFrameworkElement face below. */
 static IInspectable **element_resources_slot(IInspectable *object)
 {
 	IInspectable **slot = NULL;
@@ -7459,6 +7458,124 @@ static IInspectable **element_resources_slot(IInspectable *object)
 	return slot;
 }
 
+/* Managed Page subclasses arrive as projected inspectables and do not always expose the concrete framework face our
+ * native controls use. The XAML loader still assigns FrameworkElement.Resources on them; retain that property here when
+ * neither native element storage nor the projected IFrameworkElement setter accepts it. Keeping an owner reference makes
+ * the pointer key stable for later resource-scope walks, and keeping the value reference matches the WinRT property. */
+struct projected_resources_entry {
+	IUnknown *identity;
+	IInspectable *dictionary;
+	struct projected_resources_entry *next;
+};
+
+static SRWLOCK projected_resources_lock = SRWLOCK_INIT;
+static struct projected_resources_entry *projected_resources;
+
+static HRESULT projected_resources_identity(IInspectable *owner, IUnknown **identity)
+{
+	if (!owner || !identity)
+		return E_POINTER;
+	*identity = NULL;
+	return owner->lpVtbl->QueryInterface(owner, &IID_IUnknown, (void **)identity);
+}
+
+static HRESULT projected_resources_put(IInspectable *owner, IInspectable *dictionary)
+{
+	struct projected_resources_entry *entry;
+	IUnknown *identity = NULL;
+	HRESULT result;
+	if (!owner)
+		return E_POINTER;
+	result = projected_resources_identity(owner, &identity);
+	if (FAILED(result) || !identity)
+		return FAILED(result) ? result : E_NOINTERFACE;
+	AcquireSRWLockExclusive(&projected_resources_lock);
+	for (entry = projected_resources; entry; entry = entry->next)
+		if (entry->identity == identity)
+			break;
+	if (!entry) {
+		entry = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *entry);
+		if (!entry) {
+			ReleaseSRWLockExclusive(&projected_resources_lock);
+			identity->lpVtbl->Release(identity);
+			return E_OUTOFMEMORY;
+		}
+		entry->identity = identity;
+		identity = NULL;
+		entry->next = projected_resources;
+		projected_resources = entry;
+	}
+	if (dictionary)
+		IInspectable_AddRef(dictionary);
+	if (entry->dictionary)
+		IInspectable_Release(entry->dictionary);
+	entry->dictionary = dictionary;
+	ReleaseSRWLockExclusive(&projected_resources_lock);
+	if (identity)
+		identity->lpVtbl->Release(identity);
+	return S_OK;
+}
+
+static HRESULT projected_resources_get(IInspectable *owner, IInspectable **out)
+{
+	struct projected_resources_entry *entry;
+	IUnknown *identity = NULL;
+	HRESULT result;
+	if (!out)
+		return E_POINTER;
+	*out = NULL;
+	if (!owner)
+		return E_POINTER;
+	result = projected_resources_identity(owner, &identity);
+	if (FAILED(result) || !identity)
+		return FAILED(result) ? result : E_NOINTERFACE;
+	AcquireSRWLockShared(&projected_resources_lock);
+	for (entry = projected_resources; entry; entry = entry->next)
+		if (entry->identity == identity)
+			break;
+	if (entry && entry->dictionary) {
+		IInspectable_AddRef(entry->dictionary);
+		*out = entry->dictionary;
+	}
+	ReleaseSRWLockShared(&projected_resources_lock);
+	identity->lpVtbl->Release(identity);
+	return *out ? S_OK : S_FALSE;
+}
+
+static HRESULT framework_resources_put(IInspectable *object, IInspectable *dictionary)
+{
+	IInspectable *framework = NULL;
+	void **vtable;
+	HRESULT (WINAPI *put_resources)(IInspectable *, uint64_t);
+	HRESULT result = object->lpVtbl->QueryInterface(object, &IID_frame_framework, (void **)&framework);
+	if (FAILED(result) || !framework)
+		return S_FALSE;
+	vtable = *(void ***)framework;
+	put_resources = (HRESULT (WINAPI *)(IInspectable *, uint64_t))vtable[8];
+	result = put_resources(framework, (uint64_t)(uintptr_t)dictionary);
+	framework->lpVtbl->Release(framework);
+	return result == E_NOTIMPL || result == E_NOINTERFACE ? S_FALSE : result;
+}
+
+static HRESULT framework_resources_get(IInspectable *object, IInspectable **out)
+{
+	IInspectable *framework = NULL;
+	void **vtable;
+	HRESULT (WINAPI *get_resources)(IInspectable *, uint64_t);
+	HRESULT result = object->lpVtbl->QueryInterface(object, &IID_frame_framework, (void **)&framework);
+	if (FAILED(result) || !framework)
+		return S_FALSE;
+	vtable = *(void ***)framework;
+	get_resources = (HRESULT (WINAPI *)(IInspectable *, uint64_t))vtable[7];
+	result = get_resources(framework, (uint64_t)(uintptr_t)out);
+	framework->lpVtbl->Release(framework);
+	if (result == E_NOTIMPL || result == E_NOINTERFACE) {
+		*out = NULL;
+		return S_FALSE;
+	}
+	return result;
+}
+
 /* FrameworkElement.Resources: the dictionary a compiled page fills with SetValue before adding its keys, and reads back
  * through the property. The element keeps an owned reference; a second assignment replaces the first. Resource lookup does
  * not consult the dictionary yet, so nothing consumes the stored reference. */
@@ -7468,8 +7585,16 @@ HRESULT __declspec(dllexport) raven_xaml_element_put_resources(IInspectable *obj
 	if (!object)
 		return E_POINTER;
 	slot = element_resources_slot(object);
-	if (!slot)
-		return S_FALSE;
+	if (!slot) {
+		/* A projected Page may accept the native FrameworkElement setter while exposing no matching getter. Store the
+		 * assignment by COM identity as well, so resource-scope lookup can retrieve the exact dictionary the XBF assigned. */
+		const HRESULT stored = projected_resources_put(object, dictionary);
+		HRESULT result;
+		if (FAILED(stored))
+			return stored;
+		result = framework_resources_put(object, dictionary);
+		return FAILED(result) && result != E_NOTIMPL && result != E_NOINTERFACE ? result : S_OK;
+	}
 	if (dictionary)
 		IInspectable_AddRef(dictionary);
 	if (*slot)
@@ -7480,13 +7605,27 @@ HRESULT __declspec(dllexport) raven_xaml_element_put_resources(IInspectable *obj
 
 /* The dictionary the element holds, borrowed and not created: resource lookup walks the scope stack and must not turn
  * every element it passes into one that owns an empty dictionary. */
-IInspectable *raven_xaml_element_resources_existing(IInspectable *object)
+HRESULT raven_xaml_element_resources_existing(IInspectable *object, IInspectable **out)
 {
 	IInspectable **slot;
+	HRESULT result;
+	if (!out)
+		return E_POINTER;
+	*out = NULL;
 	if (!object)
-		return NULL;
+		return S_FALSE;
 	slot = element_resources_slot(object);
-	return slot ? *slot : NULL;
+	if (slot && *slot) {
+		IInspectable_AddRef(*slot);
+		*out = *slot;
+		return S_OK;
+	}
+	result = projected_resources_get(object, out);
+	if (result == S_OK)
+		return S_OK;
+	/* The FrameworkElement getter creates its Resources dictionary on first access, as it does on Windows. The owned
+	 * result lets lookup release it after probing without retaining every scope object. */
+	return framework_resources_get(object, out);
 }
 
 HRESULT __declspec(dllexport) raven_xaml_element_get_resources(IInspectable *object, IInspectable **out)
@@ -7496,8 +7635,10 @@ HRESULT __declspec(dllexport) raven_xaml_element_get_resources(IInspectable *obj
 		return E_POINTER;
 	*out = NULL;
 	slot = element_resources_slot(object);
-	if (!slot)
-		return S_FALSE;
+	if (!slot) {
+		HRESULT existing = projected_resources_get(object, out);
+		return existing == S_OK ? S_OK : framework_resources_get(object, out);
+	}
 	if (!*slot) {
 		/* Created on first read, so an element that never uses Resources carries no dictionary. */
 		IInspectable *created = NULL;

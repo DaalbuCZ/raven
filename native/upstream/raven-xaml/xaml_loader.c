@@ -1076,6 +1076,7 @@ static void requested_theme_name(const WCHAR **name, UINT32 *length)
  * resource, the theme stage. An entry may itself be a resource reference from ProvideStaticResourceValue/
  * ProvideThemeResourceValue; the reference is followed through the same lookup, bounded so a cycle ends the search. */
 #define RESOURCE_HOPS 16
+static BOOL trace_dashboard_resource(const WCHAR *text);
 
 static BOOL is_map_object(IInspectable *object);
 static HRESULT materialize_resource(IInspectable *dictionary, const WCHAR *key, UINT32 length);
@@ -1083,9 +1084,28 @@ static HRESULT lookup_resource(IInspectable *dictionary, const WCHAR *key, UINT3
 	const WCHAR *theme, UINT32 theme_length, IInspectable **out)
 {
 	HRESULT result = materialize_resource(dictionary, key, length);
+	if (result == E_NOINTERFACE) {
+		if (GetEnvironmentVariableA("RAVEN_TRACE_FRAMEWORK_RESOURCES", NULL, 0) && trace_dashboard_resource(key)) {
+			char note[192];
+			wsprintfA(note, "resource materialization unsupported key=<%.*S> dictionary=%p\r\n",
+				length < 100 ? (int)length : 100, key, dictionary);
+			raven_trace_resource_note(note);
+		}
+		return E_BOUNDS;
+	}
 	if (FAILED(result) && result != E_BOUNDS) return result;
 	/* StaticResource shares initial theme selection; ThemeResource can also reevaluate after a theme change. */
-	return raven_xaml_dictionary_lookup_theme(dictionary, key, length, theme, theme_length, out);
+	result = raven_xaml_dictionary_lookup_theme(dictionary, key, length, theme, theme_length, out);
+	if (result == E_NOINTERFACE) {
+		if (GetEnvironmentVariableA("RAVEN_TRACE_FRAMEWORK_RESOURCES", NULL, 0) && trace_dashboard_resource(key)) {
+			char note[192];
+			wsprintfA(note, "resource lookup unsupported key=<%.*S> dictionary=%p\r\n",
+				length < 100 ? (int)length : 100, key, dictionary);
+			raven_trace_resource_note(note);
+		}
+		return E_BOUNDS;
+	}
+	return result;
 }
 
 static HRESULT resolve_resource(const struct scope *stack, size_t depth, int theme_resource, const WCHAR *key,
@@ -1118,11 +1138,34 @@ static HRESULT resolve_resource(const struct scope *stack, size_t depth, int the
 	else requested_theme_name(&theme, &theme_length);
 	for (size_t index = depth; index; ) {
 		IInspectable *scope_object = stack[--index].object;
-		dictionary = raven_xaml_element_resources_existing(scope_object);
-		if (!dictionary && scope_object && is_map_object(scope_object)) dictionary = scope_object;
+		BOOL dictionary_owned = TRUE;
+		result = raven_xaml_element_resources_existing(scope_object, &dictionary);
+		if (trace_dashboard_resource(key)) {
+			char note[320];
+			wsprintfA(note, "resource scope key=<%.*S> index=%u scope=%08lx%08lx getter=0x%08lx dictionary=%08lx%08lx\r\n",
+				length < 100 ? (int)length : 100, key, (unsigned)index,
+				(unsigned long)((uintptr_t)scope_object >> 32), (unsigned long)(uintptr_t)scope_object,
+				(unsigned long)result,
+				(unsigned long)((uintptr_t)dictionary >> 32), (unsigned long)(uintptr_t)dictionary);
+			raven_trace_note(note);
+		}
+		if (FAILED(result) && result != E_BOUNDS) return result;
+		if (!dictionary && scope_object && is_map_object(scope_object)) { dictionary = scope_object; dictionary_owned = FALSE; }
 		if (!dictionary)
 			continue;
 		result = lookup_resource(dictionary, key, length, theme, theme_length, out);
+		if (GetEnvironmentVariableA("RAVEN_TRACE_FRAMEWORK_RESOURCES", NULL, 0) && trace_dashboard_resource(key)) {
+			char note[384];
+			wsprintfA(note, "probe key=<%.*S> scope=%08lx%08lx dictionary=%08lx%08lx result=0x%08lx value=%08lx%08lx\r\n",
+				length < 100 ? (int)length : 100, key,
+				(unsigned long)((uintptr_t)scope_object >> 32), (unsigned long)(uintptr_t)scope_object,
+				(unsigned long)((uintptr_t)dictionary >> 32), (unsigned long)(uintptr_t)dictionary,
+				(unsigned long)result,
+				(unsigned long)((uintptr_t)(*out) >> 32), (unsigned long)(uintptr_t)(*out));
+			raven_trace_resource_note(note);
+		}
+		if (dictionary_owned) IInspectable_Release(dictionary);
+		dictionary = NULL;
 		if (FAILED(result) && result != E_BOUNDS) return result;
 		if (result == S_OK && *out)
 			return resolve_follow(stack, depth, *out, out, hops, effective_theme, effective_theme_length);
@@ -1130,10 +1173,24 @@ static HRESULT resolve_resource(const struct scope *stack, size_t depth, int the
 	for (struct ambient_frame *frame = TlsGetValue(ambient_tls); frame; frame = frame->previous) {
 		for (size_t index = frame->depth; index; ) {
 			IInspectable *scope_object = frame->stack[--index].object;
-			dictionary = raven_xaml_element_resources_existing(scope_object);
-			if (!dictionary && scope_object && is_map_object(scope_object)) dictionary = scope_object;
+			BOOL dictionary_owned = TRUE;
+			result = raven_xaml_element_resources_existing(scope_object, &dictionary);
+			if (FAILED(result) && result != E_BOUNDS) return result;
+			if (!dictionary && scope_object && is_map_object(scope_object)) { dictionary = scope_object; dictionary_owned = FALSE; }
 			if (!dictionary) continue;
 			result = lookup_resource(dictionary, key, length, theme, theme_length, out);
+			if (GetEnvironmentVariableA("RAVEN_TRACE_FRAMEWORK_RESOURCES", NULL, 0) && trace_dashboard_resource(key)) {
+				char note[384];
+				wsprintfA(note, "ambient probe key=<%.*S> scope=%08lx%08lx dictionary=%08lx%08lx result=0x%08lx value=%08lx%08lx\r\n",
+					length < 100 ? (int)length : 100, key,
+					(unsigned long)((uintptr_t)scope_object >> 32), (unsigned long)(uintptr_t)scope_object,
+					(unsigned long)((uintptr_t)dictionary >> 32), (unsigned long)(uintptr_t)dictionary,
+					(unsigned long)result,
+					(unsigned long)((uintptr_t)(*out) >> 32), (unsigned long)(uintptr_t)(*out));
+				raven_trace_resource_note(note);
+			}
+			if (dictionary_owned) IInspectable_Release(dictionary);
+			dictionary = NULL;
 			if (FAILED(result) && result != E_BOUNDS) return result;
 			if (result == S_OK && *out)
 				return resolve_follow(stack, depth, *out, out, hops, effective_theme, effective_theme_length);
