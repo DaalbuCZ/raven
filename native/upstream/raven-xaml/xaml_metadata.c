@@ -152,11 +152,20 @@ static int same_text(const WCHAR *text, UINT32 length, const WCHAR *name)
 	return text && CompareStringOrdinal(text, (int)length, name, -1, FALSE) == CSTR_EQUAL;
 }
 
-static int trace_welcome_page_name(const WCHAR *text, UINT32 length)
+static int trace_app_page_name(const WCHAR *text, UINT32 length)
 {
-	static const WCHAR prefix[] = L"Shapr3D.App.WelcomePage";
-	return text && length >= ARRAYSIZE(prefix) - 1 &&
-		CompareStringOrdinal(text, ARRAYSIZE(prefix) - 1, prefix, ARRAYSIZE(prefix) - 1, FALSE) == CSTR_EQUAL;
+	static const WCHAR *prefixes[] = {
+		L"Shapr3D.App.WelcomePage",
+		L"Shapr3D.Dashboard.DashboardPage",
+	};
+	if (!text) return FALSE;
+	for (UINT32 i = 0; i < ARRAYSIZE(prefixes); ++i) {
+		const UINT32 prefix_length = (UINT32)lstrlenW(prefixes[i]);
+		if (length >= prefix_length && CompareStringOrdinal(text, (int)prefix_length,
+			prefixes[i], (int)prefix_length, FALSE) == CSTR_EQUAL)
+			return TRUE;
+	}
+	return FALSE;
 }
 
 static void trace_provider_type(__x_ABI_CWindows_CUI_CXaml_CMarkup_CIXamlType *type,
@@ -166,7 +175,7 @@ static void trace_provider_type(__x_ABI_CWindows_CUI_CXaml_CMarkup_CIXamlType *t
 	boolean constructible = FALSE;
 	HRESULT name_result, constructible_result;
 	char wanted[144] = "?", actual[144] = "?", note[384];
-	if (!type || !trace_welcome_page_name(requested, requested_length))
+	if (!type || !trace_app_page_name(requested, requested_length))
 		return;
 	if (requested && requested_length)
 		WideCharToMultiByte(CP_UTF8, 0, requested, (int)(requested_length < 120 ? requested_length : 120),
@@ -230,7 +239,7 @@ static HRESULT provider_type_by_name(__x_ABI_CWindows_CUI_CXaml_CMarkup_CIXamlMe
 			trace_provider_type(*out, name, length, "TypeName");
 			return S_OK;
 		}
-		if (trace_welcome_page_name(name, length)) {
+		if (trace_app_page_name(name, length)) {
 			char note[128];
 			wsprintfA(note, "raven-xaml: metadata lookup overload=TypeName hr=0x%08lx type=%p\n",
 				(unsigned long)result, *out);
@@ -246,7 +255,7 @@ static HRESULT provider_type_by_name(__x_ABI_CWindows_CUI_CXaml_CMarkup_CIXamlMe
 		trace_provider_type(*out, name, length, "String-full");
 		return S_OK;
 	}
-	if (trace_welcome_page_name(name, length)) {
+	if (trace_app_page_name(name, length)) {
 		char note[128];
 		wsprintfA(note, "raven-xaml: metadata lookup overload=String-full hr=0x%08lx type=%p\n",
 			(unsigned long)result, *out);
@@ -267,7 +276,7 @@ static HRESULT provider_type_by_name(__x_ABI_CWindows_CUI_CXaml_CMarkup_CIXamlMe
 	WindowsDeleteString(full_name);
 	if (SUCCEEDED(result) && *out)
 		trace_provider_type(*out, name, length, "String-plain");
-	else if (trace_welcome_page_name(name, length)) {
+	else if (trace_app_page_name(name, length)) {
 		char note[128];
 		wsprintfA(note, "raven-xaml: metadata lookup overload=String-plain hr=0x%08lx type=%p\n",
 			(unsigned long)result, *out);
@@ -283,10 +292,14 @@ static HRESULT provider_activate(__x_ABI_CWindows_CUI_CXaml_CMarkup_CIXamlType *
 	const WCHAR *name, UINT32 length, IInspectable **out)
 {
 	HRESULT result = type->lpVtbl->ActivateInstance(type, (uint64_t)(uintptr_t)out);
-	if (trace_welcome_page_name(name, length)) {
+	if (trace_app_page_name(name, length)) {
 		char note[192];
-		wsprintfA(note, "raven-xaml: metadata activate WelcomePage hr=0x%08lx object=%p\n",
-			(unsigned long)result, *out);
+		char ascii[120] = "?";
+		if (name && length)
+			WideCharToMultiByte(CP_UTF8, 0, name, (int)(length < sizeof(ascii) - 1 ? length : sizeof(ascii) - 1),
+				ascii, sizeof(ascii) - 1, NULL, NULL);
+		wsprintfA(note, "raven-xaml: metadata activate page=%s hr=0x%08lx object=%p\n",
+			ascii, (unsigned long)result, *out);
 		raven_trace_note(note);
 	}
 	if (FAILED(result)) {
@@ -384,6 +397,23 @@ HRESULT raven_xaml_create_named(const WCHAR *name, UINT32 length, IInspectable *
 	*out = NULL;
 	if (!name)
 		{ raven_trace_note("raven-xaml: E_INVALIDARG at xaml_metadata.c:177\n"); { RAVEN_XAML_INVALIDARG(); return E_INVALIDARG; } }
+	/* Shapr's dashboard XBF names these two WinUI shell classes through the app-local metadata
+	 * provider, which does not include them. Route them through Raven's activation factories before
+	 * consulting that provider so the engine's NavigationView and separator surrogates can load. */
+	if (same_text(name, length, L"Microsoft.UI.Xaml.Controls.NavigationView") ||
+		same_text(name, length, L"Microsoft.UI.Xaml.Controls.NavigationViewItemSeparator")) {
+		IActivationFactory *factory = NULL;
+		result = WindowsCreateString(name, length, &key);
+		if (FAILED(result))
+			return result;
+		result = raven_xaml_elements_factory(key, &factory);
+		WindowsDeleteString(key);
+		if (SUCCEEDED(result) && factory)
+			result = factory->lpVtbl->ActivateInstance(factory, out);
+		if (factory)
+			factory->lpVtbl->Release(factory);
+		return result;
+	}
 	for (size_t index = 0; index < ARRAYSIZE(entries); ++index) {
 		if (!same_text(name, length, entries[index].class_name) && !same_text(name, length, entries[index].name))
 			continue;

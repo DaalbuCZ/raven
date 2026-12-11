@@ -270,6 +270,7 @@ void NativeRegistry::register_runtime_classes()
 		{u"Windows.UI.Xaml.Controls.Grid", u"raven-xaml.dll"},
 		{u"Windows.UI.Xaml.Controls.TextBlock", u"raven-xaml.dll"},
 		{u"Windows.UI.Xaml.Controls.Button", u"raven-xaml.dll"},
+		{u"Windows.UI.Xaml.Controls.ContentControl", u"raven-xaml.dll"},
 		{u"Windows.UI.Xaml.Controls.SwapChainPanel", u"raven-xaml.dll"},
 		{u"Windows.UI.Xaml.Controls.ContentDialog", u"raven-xaml.dll"},
 		{u"Windows.UI.Xaml.Controls.ContentPresenter", u"raven-xaml.dll"},

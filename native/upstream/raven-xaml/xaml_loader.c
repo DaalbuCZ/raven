@@ -563,6 +563,17 @@ static HRESULT create_reference(const struct metadata *m, uint16_t reference, II
 	}
 	if (FAILED(metadata_type_name(m, reference, buffer, MAX_NAME, &length)))
 		{ raven_trace_note("raven-xaml: E_INVALIDARG at xaml_loader.c:375\n"); { RAVEN_XAML_INVALIDARG(); return E_INVALIDARG; } }
+	/* Dashboard XBF names these WinUI controls through its local metadata provider. Route the repeater through
+	 * the engine factory (the provider's projected ActivateInstance returns E_NOINTERFACE here), and use a plain
+	 * panel for the implementation-only scroll host so its subtree can still be loaded and rendered. */
+	if (CompareStringOrdinal(buffer, (int)length, L"Microsoft.UI.Xaml.Controls.ItemsRepeater", -1, FALSE) == CSTR_EQUAL) {
+		static const WCHAR repeater_name[] = L"Microsoft.UI.Xaml.Controls.ItemsRepeater";
+		return create_known(repeater_name, ARRAYSIZE(repeater_name) - 1, out);
+	}
+	if (CompareStringOrdinal(buffer, (int)length, L"Microsoft.UI.Xaml.Controls.ItemsRepeaterScrollHost", -1, FALSE) == CSTR_EQUAL) {
+		static const WCHAR grid_name[] = L"Windows.UI.Xaml.Controls.Grid";
+		return create_known(grid_name, ARRAYSIZE(grid_name) - 1, out);
+	}
 	if (CompareStringOrdinal(buffer, (int)length, L"Shapr3D.UILibrary.RotatingIcon", -1, FALSE) == CSTR_EQUAL ||
 		CompareStringOrdinal(buffer, (int)length, L"Shapr3D.Dashboard.OpenDownCommandBar", -1, FALSE) == CSTR_EQUAL ||
 		CompareStringOrdinal(buffer, (int)length, L"Shapr3D.Dashboard.IndentPanel", -1, FALSE) == CSTR_EQUAL ||
@@ -1211,10 +1222,14 @@ static HRESULT element_collection_property(IInspectable *object, const WCHAR *na
 		(length == 6 && !memcmp(name, L"States", 6 * sizeof(WCHAR))) ||
 		(length == 7 && !memcmp(name, L"Setters", 7 * sizeof(WCHAR)))) {
 		HRESULT result = raven_xaml_elements_named_collection(object, name, length, out);
-		if (result != S_FALSE)
+		const BOOL visual_states = length == 17 && !memcmp(name, L"VisualStateGroups", 17 * sizeof(WCHAR));
+		if (result != S_FALSE && !(visual_states && result == E_NOINTERFACE))
 			return result;
 		*out = NULL;
-		if (length == 5 && !memcmp(name, L"Items", 5 * sizeof(WCHAR)))
+		/* VisualStateManager groups are declarative state wiring. The renderer starts from the authored base state,
+		 * so a control without a native visual-state collection can safely skip this scope instead of failing its XBF. */
+		if ((length == 5 && !memcmp(name, L"Items", 5 * sizeof(WCHAR))) ||
+			visual_states)
 			return S_FALSE;
 	}
 	if (length == 7 && !memcmp(name, L"Inlines", 7 * sizeof(WCHAR))) {
@@ -3325,37 +3340,43 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 			 * object is the engine's ControlTemplate, and the substream builds its root the same way a
 			 * deferred ElementContent substream builds its element; the template owns it for the attach that
 			 * instantiates it later. */
-			if (!context->tolerant) {
-				size_t deferred_begin = 0, deferred_end = 0;
-				IInspectable *root = NULL;
-				BOOL used = FALSE;
-				HRESULT loaded;
-				if (!depth || !stack[depth - 1].object ||
-					(!raven_xaml_object_is_control_template(stack[depth - 1].object) &&
-					 !raven_xaml_object_is_data_template(stack[depth - 1].object))) {
-					status = E_NOTIMPL;
-					goto done;
-				}
-				if (!substream_range(context, substream, &deferred_begin, &deferred_end) || deferred_begin >= deferred_end) {
-					RAVEN_XAML_INVALIDARG(); status = E_INVALIDARG;
-					goto done;
-				}
-				/* Control templates carry their own generated connector and are not page bindings. */
-				loaded = load_nodes(m, deferred_begin, deferred_end, &root, NULL, &used, context,
-					deferral_depth + 1, effective_theme, effective_theme_length, 0, r.end, NULL);
-				if (FAILED(loaded)) {
+			size_t deferred_begin = 0, deferred_end = 0;
+			IInspectable *root = NULL;
+			BOOL used = FALSE;
+			HRESULT loaded;
+			if (!depth || !stack[depth - 1].object ||
+				(!raven_xaml_object_is_control_template(stack[depth - 1].object) &&
+				 !raven_xaml_object_is_data_template(stack[depth - 1].object))) {
+				status = E_NOTIMPL;
+				goto done;
+			}
+			if (!substream_range(context, substream, &deferred_begin, &deferred_end) || deferred_begin >= deferred_end) {
+				RAVEN_XAML_INVALIDARG(); status = E_INVALIDARG;
+				goto done;
+			}
+			/* Template content is part of the template object even when it comes from a tolerant theme or resource
+			 * dictionary. Keep the current tolerant policy while walking it so unsupported descendants remain skippable,
+			 * but do not leave a valid ControlTemplate without its root: controls such as NavigationView need that tree to
+			 * render their content. Control templates carry their own generated connector and are not page bindings. */
+			loaded = load_nodes(m, deferred_begin, deferred_end, &root, NULL, &used, context,
+				deferral_depth + 1, effective_theme, effective_theme_length, 0, r.end, NULL);
+			if (FAILED(loaded)) {
+				if (!context->tolerant) {
 					/* the nested load recorded its own node; the outer record must not overwrite it */
 					nested_failed = TRUE;
 					status = loaded;
 					goto done;
 				}
-				if (root) {
-					if (raven_xaml_object_is_data_template(stack[depth - 1].object))
-						raven_xaml_data_template_put_root(stack[depth - 1].object, root);
-					else
-						raven_xaml_control_template_put_root(stack[depth - 1].object, root);
-					IInspectable_Release(root);
-				}
+				/* A tolerant resource dictionary may contain template descendants the runtime cannot build. Keep
+				 * the usable root, if one was created, without failing the containing theme dictionary. */
+				status = S_OK;
+			}
+			if (root) {
+				if (raven_xaml_object_is_data_template(stack[depth - 1].object))
+					raven_xaml_data_template_put_root(stack[depth - 1].object, root);
+				else
+					raven_xaml_control_template_put_root(stack[depth - 1].object, root);
+				IInspectable_Release(root);
 			}
 			break;
 		}

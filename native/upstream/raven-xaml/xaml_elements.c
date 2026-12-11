@@ -78,6 +78,14 @@ DEFINE_GUID(IID___x_ABI_CWindows_CUI_CXaml_CControls_CISplitView3, 0x0ea12d8d, 0
 
 static const WCHAR grid_class[] = L"Windows.UI.Xaml.Controls.Grid";
 static const WCHAR splitview_class[] = L"Windows.UI.Xaml.Controls.SplitView";
+static const WCHAR navigation_view_class[] = L"Microsoft.UI.Xaml.Controls.NavigationView";
+static const WCHAR navigation_view_item_separator_class[] = L"Microsoft.UI.Xaml.Controls.NavigationViewItemSeparator";
+/* Microsoft.UI.Xaml.winmd: INavigationView, the default interface on NavigationView. */
+DEFINE_GUID(iid_navigation_view, 0xb00eb54c, 0x9174, 0x5d84, 0x96, 0x78, 0x56, 0xc9, 0x80, 0x16, 0xe6, 0x89);
+/* WinUI's NavigationViewItemSeparator and its item-base faces. */
+DEFINE_GUID(iid_navigation_view_item_separator, 0xe3c35630, 0x1d5f, 0x5689, 0xa0, 0xcb, 0x87, 0x94, 0x48, 0x5c, 0xaa, 0xcf);
+DEFINE_GUID(iid_navigation_view_item_base, 0x33586494, 0xaf48, 0x513f, 0xbe, 0x4d, 0xf6, 0x45, 0xe8, 0xc8, 0x90, 0x05);
+DEFINE_GUID(iid_navigation_view_item_base2, 0xd94ee683, 0xd437, 0x5523, 0x9c, 0x5c, 0x11, 0xd4, 0x80, 0x4e, 0x47, 0x1e);
 static const WCHAR textblock_class[] = L"Windows.UI.Xaml.Controls.TextBlock";
 static const WCHAR fonticon_class[] = L"Windows.UI.Xaml.Controls.FontIcon";
 static const WCHAR flyout_class[] = L"Windows.UI.Xaml.Controls.Flyout";
@@ -122,6 +130,7 @@ static const WCHAR run_class[] = L"Windows.UI.Xaml.Documents.Run";
 static const WCHAR hyperlink_class[] = L"Windows.UI.Xaml.Documents.Hyperlink";
 static const WCHAR combobox_class[] = L"Windows.UI.Xaml.Controls.ComboBox";
 static const WCHAR button_class[] = L"Windows.UI.Xaml.Controls.Button";
+static const WCHAR content_control_class[] = L"Windows.UI.Xaml.Controls.ContentControl";
 static const WCHAR media_player_element_class[] = L"Windows.UI.Xaml.Controls.MediaPlayerElement";
 static const WCHAR media_source_class[] = L"Windows.Media.Core.MediaSource";
 static const WCHAR row_definition_class[] = L"Windows.UI.Xaml.Controls.RowDefinition";
@@ -152,6 +161,21 @@ struct __x_ABI_CWindows_CUI_CXaml_CControls_CIButtonFactoryVtbl {
 interface __x_ABI_CWindows_CUI_CXaml_CControls_CIButtonFactory { CONST_VTBL button_factory_create_vtbl *lpVtbl; };
 DEFINE_GUID(IID___x_ABI_CWindows_CUI_CXaml_CControls_CIButtonFactory, 0x80a13c19, 0x843a, 0x451c, 0x8c, 0xf5, 0x44, 0xc7,
 	0x01, 0xb0, 0xe2, 0x16);
+/* Windows.UI.Xaml.Controls.IContentControlFactory, the composable constructor face used by `new ContentControl()`. */
+typedef struct content_control_factory_create_i content_control_factory_create_i;
+typedef struct content_control_factory_create_vtbl {
+	BEGIN_INTERFACE
+	HRESULT (STDMETHODCALLTYPE *QueryInterface)(content_control_factory_create_i *This, REFIID riid, void **object);
+	ULONG (STDMETHODCALLTYPE *AddRef)(content_control_factory_create_i *This);
+	ULONG (STDMETHODCALLTYPE *Release)(content_control_factory_create_i *This);
+	HRESULT (STDMETHODCALLTYPE *GetIids)(content_control_factory_create_i *This, ULONG *count, IID **iids);
+	HRESULT (STDMETHODCALLTYPE *GetRuntimeClassName)(content_control_factory_create_i *This, HSTRING *name);
+	HRESULT (STDMETHODCALLTYPE *GetTrustLevel)(content_control_factory_create_i *This, TrustLevel *level);
+	HRESULT (STDMETHODCALLTYPE *CreateInstance)(content_control_factory_create_i *This, uint64_t outer, uint64_t inner, uint64_t instance);
+	END_INTERFACE
+} content_control_factory_create_vtbl;
+struct content_control_factory_create_i { CONST_VTBL content_control_factory_create_vtbl *lpVtbl; };
+DEFINE_GUID(IID_IContentControlFactory, 0xab017b19, 0x196e, 0x4ed5, 0xa2, 0x7f, 0x55, 0xc5, 0x8f, 0xb1, 0x67, 0x3f);
 
 static HRESULT inspectable_iids(ULONG *count, IID **iids)
 {
@@ -2133,6 +2157,13 @@ static const struct item_container_generator_vtbl item_container_generator_table
 
 static HRESULT grid_query_any(struct grid *self, REFIID iid, void **out)
 {
+	if (self && self->shape == grid_shape_splitview && self->class_name == navigation_view_class && iid) {
+		char note[192];
+		wsprintfA(note, "raven-xaml: NavigationView QI %08lx-%04x-%04x-%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x\n",
+			(unsigned long)iid->Data1, iid->Data2, iid->Data3, iid->Data4[0], iid->Data4[1], iid->Data4[2], iid->Data4[3],
+			iid->Data4[4], iid->Data4[5], iid->Data4[6], iid->Data4[7]);
+		raven_trace_note(note);
+	}
 	if (self && (self->shape == grid_shape_listview || self->shape == grid_shape_gridview)) {
 		static int query_trace_gate = -1;
 		if (query_trace_gate < 0) {
@@ -2187,6 +2218,27 @@ static HRESULT grid_query_any(struct grid *self, REFIID iid, void **out)
 	else if (self->shape == grid_shape_splitview &&
 		equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CControls_CISplitView3))
 		*out = &self->splitview3;
+	else if (self->shape == grid_shape_splitview && self->class_name == navigation_view_class &&
+		equal_iid(iid, &iid_navigation_view))
+		/* NavigationView's projection performs an interface check before using the pane/content surface.
+		 * The shell surrogate shares the SplitView IInspectable face, whose common inspectable slots
+		 * and runtime class name are compatible with that identity check. */
+		*out = &self->first;
+	else if (self->shape == grid_shape_splitview && self->class_name == navigation_view_class &&
+		equal_iid(iid, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIContentControl))
+		/* NavigationView derives from ContentControl. SplitView's first two property slots have the same
+		 * Content getter/setter ABI; the XAML shell uses those inherited slots for its content presenter. */
+		*out = &self->splitview;
+	else if (self->class_name == navigation_view_item_separator_class &&
+		(equal_iid(iid, &iid_navigation_view_item_separator) || equal_iid(iid, &iid_navigation_view_item_base) ||
+		 equal_iid(iid, &iid_navigation_view_item_base2)))
+		*out = &self->first;
+	else if (self->class_name == navigation_view_item_separator_class &&
+		equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CControls_CIControl))
+		*out = &self->splitview_control;
+	else if (self->class_name == navigation_view_item_separator_class &&
+		equal_iid(iid, &IID__x_ABI_CWindows_CUI_CXaml_CControls_CIContentControl))
+		*out = &self->splitview;
 	else if (self->shape == grid_shape_splitview &&
 		equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CControls_CIControl))
 		*out = &self->splitview_control;
@@ -7681,6 +7733,23 @@ static int style_brush_color(IInspectable *value, COLORREF *color, BYTE *alpha)
 /* The application of one setter value to the grid's own storage. check_only validates the value kind without mutating:
  * put_Style runs the whole chain through it before it stores anything, so a wrong-kind value fails the application with
  * E_INVALIDARG and leaves the element exactly as it was. */
+static volatile LONG splitview_trace_lock;
+
+static void trace_splitview_file(const char *path, const char *line)
+{
+	DWORD written;
+	HANDLE file;
+	while (InterlockedCompareExchange(&splitview_trace_lock, 1, 0) != 0)
+		Sleep(0);
+	file = CreateFileA(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+		OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+	if (file != INVALID_HANDLE_VALUE) {
+		WriteFile(file, line, (DWORD)lstrlenA(line), &written, NULL);
+		CloseHandle(file);
+	}
+	InterlockedExchange(&splitview_trace_lock, 0);
+}
+
 static HRESULT grid_apply_setter(void *state, const WCHAR *name, UINT32 length, IInspectable *value, int check_only)
 {
 	struct grid *self = state;
@@ -7688,10 +7757,11 @@ static HRESULT grid_apply_setter(void *state, const WCHAR *name, UINT32 length, 
 		IInspectable *root = NULL;
 		HRESULT template_result = value ? raven_xaml_control_template_root(value, &root) : E_INVALIDARG;
 		if (GetEnvironmentVariableA("RAVEN_TRACE_NAVIGATION_VIEW_STYLE", NULL, 0)) {
-			char note[192];
-			wsprintfA(note, "raven-xaml: SplitView style Template value=%p root=%p hr=0x%08lx check=%d\n",
-				value, root, (unsigned long)template_result, check_only);
+			char note[160];
+			wsprintfA(note, "SplitView style Template value=%d root=%d hr=0x%08lx check=%d\n",
+				value != NULL, root != NULL, (unsigned long)template_result, check_only);
 			raven_trace_note(note);
+			trace_splitview_file("C:\\Windows\\Temp\\RavenSplitViewStyle.txt", note);
 		}
 		if (!value || template_result != S_OK)
 			{ raven_trace_note("raven-xaml: E_INVALIDARG at xaml_elements.c:Template\n"); { RAVEN_XAML_INVALIDARG(); return E_INVALIDARG; } }
@@ -8236,8 +8306,26 @@ HRESULT __declspec(dllexport) raven_xaml_element_template_child(IInspectable *ob
 			if (!presenter->templated_parent)
 				return S_OK;
 			__x_ABI_CWindows_CUI_CXaml_CControls_CIContentControl *content = NULL;
-			if (FAILED(presenter->templated_parent->lpVtbl->QueryInterface(presenter->templated_parent,
-				&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIContentControl, (void **)&content)) || !content)
+			IInspectable *content_value = NULL;
+			if (SUCCEEDED(presenter->templated_parent->lpVtbl->QueryInterface(presenter->templated_parent,
+				&IID__x_ABI_CWindows_CUI_CXaml_CControls_CIContentControl, (void **)&content)) && content) {
+				content->lpVtbl->get_Content(content, (uint64_t)(uintptr_t)&content_value);
+				content->lpVtbl->Release(content);
+			} else {
+				/* WinUI's NavigationView template places a ContentPresenter under SplitView. SplitView exposes
+				 * Content through ISplitView rather than IContentControl, so resolve that surface as well. */
+				struct splitview_part *splitview = NULL;
+				if (SUCCEEDED(presenter->templated_parent->lpVtbl->QueryInterface(presenter->templated_parent,
+					&IID___x_ABI_CWindows_CUI_CXaml_CControls_CISplitView, (void **)&splitview)) && splitview) {
+					if (splitview->lpVtbl == &splitview_table && splitview->owner->shape == grid_shape_splitview) {
+						content_value = splitview->owner->splitview_content;
+						if (content_value)
+							IInspectable_AddRef(content_value);
+					}
+					IInspectable_Release((IInspectable *)splitview);
+				}
+			}
+			if (!content_value)
 				return S_OK;
 			if (presenter->content_template) {
 				/* The content template: the Content must resolve to flow through the template — no content renders
@@ -8245,11 +8333,7 @@ HRESULT __declspec(dllexport) raven_xaml_element_template_child(IInspectable *ob
 				 * the content the inner presenters resolve: an element that is no ContentControl (a TextBlock, a
 				 * Grid) or a non-element value (a string) leaves the inner presenters unbound — the walk stops at
 				 * it — and they answer nothing rather than something invented. */
-				IInspectable *content_value = NULL, *template_root = NULL;
-				content->lpVtbl->get_Content(content, (uint64_t)(uintptr_t)&content_value);
-				content->lpVtbl->Release(content);
-				if (!content_value)
-					return S_OK;
+				IInspectable *template_root = NULL;
 				if (raven_xaml_control_template_root(presenter->content_template, &template_root) == S_OK &&
 					template_root) {
 					presenter_bind_walk(template_root, content_value, 0, 0);
@@ -8258,9 +8342,8 @@ HRESULT __declspec(dllexport) raven_xaml_element_template_child(IInspectable *ob
 				content_value->lpVtbl->Release(content_value);
 				return S_OK;
 			}
-			/* The plain presenter: the get_Content AddRef is the answer's own reference. */
-			content->lpVtbl->get_Content(content, (uint64_t)(uintptr_t)out);
-			content->lpVtbl->Release(content);
+			/* The content getter's AddRef is the answer's own reference. */
+			*out = content_value;
 			return S_OK;
 		}
 	}
@@ -8580,6 +8663,10 @@ HRESULT raven_xaml_grid_render_child(IInspectable *object, UINT32 index, IInspec
 HRESULT raven_xaml_splitview_render_child(IInspectable *object, IInspectable **out)
 {
 	struct splitview_part *splitview = NULL;
+	HRESULT template_result = S_FALSE;
+	HRESULT root_result = S_FALSE;
+	IInspectable *template_root = NULL;
+	BOOL template_root_present = FALSE;
 	if (!out)
 		return E_POINTER;
 	*out = NULL;
@@ -8587,8 +8674,14 @@ HRESULT raven_xaml_splitview_render_child(IInspectable *object, IInspectable **o
 		&IID___x_ABI_CWindows_CUI_CXaml_CControls_CISplitView, (void **)&splitview)) || !splitview)
 		return S_FALSE;
 	if (splitview->lpVtbl == &splitview_table && splitview->owner->shape == grid_shape_splitview) {
-		if (splitview->owner->template_value &&
-			raven_xaml_element_template_child(object, out) == S_OK && *out) {
+		if (splitview->owner->template_value) {
+			root_result = raven_xaml_control_template_root(splitview->owner->template_value, &template_root);
+			template_root_present = template_root != NULL;
+			if (template_root)
+				IInspectable_Release(template_root);
+			template_result = raven_xaml_element_template_child(object, out);
+		}
+		if (template_result == S_OK && *out) {
 			/* The NavigationView ControlTemplate is its visual tree; its ContentPresenter supplies
 			 * the content through the templated-parent hook. */
 		} else if (splitview->owner->splitview_content) {
@@ -8597,7 +8690,12 @@ HRESULT raven_xaml_splitview_render_child(IInspectable *object, IInspectable **o
 		}
 	}
 	if (GetEnvironmentVariableA("RAVEN_TRACE_FRAME_CONTENT", NULL, 0)) {
-		raven_trace_frame_content_pair("splitview object/content ", object, *out);
+		char note[192];
+		wsprintfA(note, "SplitView render template=%d root=%d rootHr=0x%08lx content=%d child=%d childHr=0x%08lx\n",
+			splitview->owner->template_value != NULL, template_root_present,
+			(unsigned long)root_result, splitview->owner->splitview_content != NULL,
+			*out != NULL, (unsigned long)template_result);
+		trace_splitview_file("C:\\Windows\\Temp\\RavenSplitViewRender.txt", note);
 	}
 	IInspectable_Release((IInspectable *)splitview);
 	return S_OK;
@@ -8798,8 +8896,8 @@ HRESULT raven_xaml_element_render_slot(IInspectable *object, UINT32 *row, UINT32
 
 /* Factories */
 
-enum element_kind { element_grid, element_splitview, element_textblock, element_fonticon, element_flyout, element_menu_flyout, element_menu_flyout_separator, element_menu_flyout_subitem, element_items_repeater, element_menu_flyout_item, element_toggle_menu_flyout_item, element_autosuggestbox, element_listview, element_gridview, element_button, element_run, element_hyperlink, element_combobox, element_row_definition, element_column_definition, element_panel,
-	element_presenter, element_border, element_stackpanel, element_image, element_media_player, element_rectangle, element_ellipse };
+enum element_kind { element_grid, element_splitview, element_textblock, element_fonticon, element_flyout, element_menu_flyout, element_menu_flyout_separator, element_menu_flyout_subitem, element_items_repeater, element_menu_flyout_item, element_toggle_menu_flyout_item, element_autosuggestbox, element_listview, element_gridview, element_button, element_contentcontrol, element_run, element_hyperlink, element_combobox, element_row_definition, element_column_definition, element_panel,
+	element_presenter, element_border, element_stackpanel, element_image, element_media_player, element_rectangle, element_ellipse, element_navigationview, element_navigationview_item_separator };
 
 struct element_factory {
 	const IActivationFactoryVtbl *lpVtbl;
@@ -8817,6 +8915,8 @@ struct menu_flyout_separator_factory_part;
 static struct menu_flyout_separator_factory_part menu_flyout_separator_create_part;
 struct toggle_menu_flyout_item_factory_part;
 static struct toggle_menu_flyout_item_factory_part toggle_menu_flyout_item_create_part;
+struct content_control_factory_create_part;
+static struct content_control_factory_create_part content_control_create_part;
 
 /* Windows.UI.Xaml.Controls.IMenuFlyoutItemFactory, from the Windows Runtime metadata. */
 DEFINE_GUID(IID_menu_flyout_item_factory, 0xc5aa39e2, 0x44f3, 0x455e, 0x9c, 0x5b, 0x62, 0xbb, 0x6a, 0xfc, 0xe3, 0xad);
@@ -8844,6 +8944,11 @@ static HRESULT WINAPI element_factory_query(IActivationFactory *iface, REFIID ii
 		if (self->kind == element_button && equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CControls_CIButtonFactory)) {
 			InterlockedIncrement(&self->refs);
 			*out = &button_create_part;
+			return S_OK;
+		}
+		if (self->kind == element_contentcontrol && equal_iid(iid, &IID_IContentControlFactory)) {
+			InterlockedIncrement(&self->refs);
+			*out = &content_control_create_part;
 			return S_OK;
 		}
 		if (self->kind == element_menu_flyout_item && equal_iid(iid, &IID_menu_flyout_item_factory)) {
@@ -8894,6 +8999,8 @@ static HRESULT WINAPI element_factory_name(IActivationFactory *iface, HSTRING *n
 	struct element_factory *self = (struct element_factory *)iface;
 	const WCHAR *text = self->kind == element_grid ? grid_class :
 		self->kind == element_splitview ? splitview_class :
+		self->kind == element_navigationview ? navigation_view_class :
+		self->kind == element_navigationview_item_separator ? navigation_view_item_separator_class :
 		self->kind == element_textblock ? textblock_class :
 		self->kind == element_fonticon ? fonticon_class :
 		self->kind == element_flyout ? flyout_class :
@@ -8907,6 +9014,7 @@ static HRESULT WINAPI element_factory_name(IActivationFactory *iface, HSTRING *n
 		self->kind == element_listview ? listview_class :
 		self->kind == element_gridview ? gridview_class :
 		self->kind == element_button ? button_class :
+		self->kind == element_contentcontrol ? content_control_class :
 		self->kind == element_run ? run_class :
 		self->kind == element_hyperlink ? hyperlink_class :
 		self->kind == element_combobox ? combobox_class :
@@ -8957,10 +9065,21 @@ static HRESULT WINAPI element_factory_activate(IActivationFactory *iface, IInspe
 		if (!grid)
 			return E_OUTOFMEMORY;
 		*out = (IInspectable *)&grid->first;
-	} else if (self->kind == element_splitview) {
+	} else if (self->kind == element_splitview || self->kind == element_navigationview) {
 		struct grid *splitview = create_grid_shape(grid_shape_splitview);
 		if (!splitview) return E_OUTOFMEMORY;
+		if (self->kind == element_navigationview) {
+			raven_trace_note("raven-xaml: NavigationView.ActivateInstance\n");
+			splitview->class_name = navigation_view_class;
+			splitview->ui.class_name = navigation_view_class;
+		}
 		*out = (IInspectable *)&splitview->first;
+	} else if (self->kind == element_navigationview_item_separator) {
+		struct grid *separator = create_grid_shape(grid_shape_border);
+		if (!separator) return E_OUTOFMEMORY;
+		separator->class_name = navigation_view_item_separator_class;
+		separator->ui.class_name = navigation_view_item_separator_class;
+		*out = (IInspectable *)&separator->first;
 	} else if (self->kind == element_textblock) {
 		struct textblock *textblock = create_textblock();
 		if (!textblock)
@@ -9033,6 +9152,14 @@ static HRESULT WINAPI element_factory_activate(IActivationFactory *iface, IInspe
 		*out = (IInspectable *)&button->first;
 		if (raven_style_default_attach(*out) != S_OK)
 			return E_OUTOFMEMORY;
+	} else if (self->kind == element_contentcontrol) {
+		struct button *control = create_button();
+		if (!control)
+			return E_OUTOFMEMORY;
+		control->ui.class_name = content_control_class;
+		*out = (IInspectable *)&control->first;
+		if (raven_style_default_attach(*out) != S_OK)
+			return E_OUTOFMEMORY;
 	} else if (self->kind == element_row_definition) {
 		struct row_definition *definition = create_row_definition();
 		if (!definition)
@@ -9088,6 +9215,8 @@ static const IActivationFactoryVtbl element_factory_table = {
 
 static struct element_factory grid_factory = {&element_factory_table, 1, element_grid};
 static struct element_factory splitview_factory = {&element_factory_table, 1, element_splitview};
+static struct element_factory navigationview_factory = {&element_factory_table, 1, element_navigationview};
+static struct element_factory navigationview_item_separator_factory = {&element_factory_table, 1, element_navigationview_item_separator};
 static struct element_factory textblock_factory = {&element_factory_table, 1, element_textblock};
 static struct element_factory fonticon_factory = {&element_factory_table, 1, element_fonticon};
 static struct element_factory flyout_factory = {&element_factory_table, 1, element_flyout};
@@ -9101,6 +9230,7 @@ static struct element_factory autosuggestbox_factory = {&element_factory_table, 
 static struct element_factory listview_factory = {&element_factory_table, 1, element_listview};
 static struct element_factory gridview_factory = {&element_factory_table, 1, element_gridview};
 static struct element_factory button_factory = {&element_factory_table, 1, element_button};
+static struct element_factory content_control_factory = {&element_factory_table, 1, element_contentcontrol};
 static struct element_factory run_factory = {&element_factory_table, 1, element_run};
 static struct element_factory hyperlink_factory = {&element_factory_table, 1, element_hyperlink};
 static struct element_factory combobox_factory = {&element_factory_table, 1, element_combobox};
@@ -9189,6 +9319,62 @@ static const button_factory_create_vtbl button_create_vtbl = {
 };
 
 static struct button_factory_create_part button_create_part = {&button_create_vtbl, 1};
+
+/* ContentControl shares the engine's content-control storage with Button but has its own composable factory IID and
+ * runtime class name, as required by the .NET Native `new ContentControl()` path. */
+struct content_control_factory_create_part {
+	const content_control_factory_create_vtbl *lpVtbl;
+	LONG refs;
+};
+
+static HRESULT WINAPI content_control_create_query(content_control_factory_create_i *This, REFIID iid, void **out)
+{
+	struct content_control_factory_create_part *self = (struct content_control_factory_create_part *)This;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!equal_iid(iid, &IID_IContentControlFactory) && !equal_iid(iid, &IID_IUnknown) && !equal_iid(iid, &IID_IInspectable))
+		return E_NOINTERFACE;
+	InterlockedIncrement(&self->refs);
+	*out = This;
+	return S_OK;
+}
+static ULONG WINAPI content_control_create_addref(content_control_factory_create_i *This)
+{ return (ULONG)InterlockedIncrement(&((struct content_control_factory_create_part *)This)->refs); }
+static ULONG WINAPI content_control_create_release(content_control_factory_create_i *This)
+{ return (ULONG)InterlockedDecrement(&((struct content_control_factory_create_part *)This)->refs); }
+static HRESULT WINAPI content_control_create_iids(content_control_factory_create_i *This, ULONG *count, IID **iids)
+{ (void)This; return inspectable_iids(count, iids); }
+static HRESULT WINAPI content_control_create_name(content_control_factory_create_i *This, HSTRING *name)
+{ (void)This; return name ? WindowsCreateString(content_control_class, ARRAYSIZE(content_control_class) - 1, name) : E_POINTER; }
+static HRESULT WINAPI content_control_create_trust(content_control_factory_create_i *This, TrustLevel *level)
+{ (void)This; return inspectable_trust(level); }
+static HRESULT WINAPI content_control_create_instance(content_control_factory_create_i *This, uint64_t outer, uint64_t inner,
+	uint64_t instance)
+{
+	struct button *control;
+	(void)This;
+	if (!instance || (outer && !inner)) return E_POINTER;
+	*(void **)(uintptr_t)instance = NULL;
+	if (inner) *(void **)(uintptr_t)inner = NULL;
+	if (outer) return E_NOINTERFACE;
+	if (!(control = create_button())) return E_OUTOFMEMORY;
+	control->ui.class_name = content_control_class;
+	*(void **)(uintptr_t)instance = &control->content;
+	if (raven_style_default_attach((IInspectable *)&control->first) != S_OK)
+		return E_OUTOFMEMORY;
+	return S_OK;
+}
+static const content_control_factory_create_vtbl content_control_create_vtbl = {
+	.QueryInterface = content_control_create_query,
+	.AddRef = content_control_create_addref,
+	.Release = content_control_create_release,
+	.GetIids = content_control_create_iids,
+	.GetRuntimeClassName = content_control_create_name,
+	.GetTrustLevel = content_control_create_trust,
+	.CreateInstance = content_control_create_instance,
+};
+static struct content_control_factory_create_part content_control_create_part = {&content_control_create_vtbl, 1};
+
 static struct element_factory row_definition_factory = {&element_factory_table, 1, element_row_definition};
 static struct element_factory column_definition_factory = {&element_factory_table, 1, element_column_definition};
 static struct element_factory panel_factory = {&element_factory_table, 1, element_panel};
@@ -9820,6 +10006,25 @@ HRESULT raven_xaml_elements_factory(HSTRING name, IActivationFactory **out)
 	}
 	if (same_text(text, length, media_source_class)) {
 		*out = (IActivationFactory *)&media_source_factory.activation;
+		return S_OK;
+	}
+	/* ContentControl is a concrete base control used by Shapr's managed dashboard code. The engine's Button
+	 * implementation already supplies the full IContentControl surface and content storage, so use that object
+	 * for activation until a distinct base-control element is needed. */
+	if (same_text(text, length, content_control_class)) {
+		*out = (IActivationFactory *)&content_control_factory;
+		return S_OK;
+	}
+	/* Shapr's dashboard XBF uses WinUI's NavigationView as its shell control. The local renderer
+	 * models the same pane/content layout with SplitView, while preserving the WinUI runtime class
+	 * identity expected by the compiled page. */
+	if (same_text(text, length, L"Microsoft.UI.Xaml.Controls.NavigationView")) {
+		raven_trace_note("raven-xaml: NavigationView activation factory selected\n");
+		*out = (IActivationFactory *)&navigationview_factory;
+		return S_OK;
+	}
+	if (same_text(text, length, navigation_view_item_separator_class)) {
+		*out = (IActivationFactory *)&navigationview_item_separator_factory;
 		return S_OK;
 	}
 	if (same_text(text, length, L"Windows.UI.Xaml.UIElement")) { *out = &ui_activation; return S_OK; }

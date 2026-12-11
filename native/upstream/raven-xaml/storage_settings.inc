@@ -11,7 +11,7 @@ typedef __x_ABI_CWindows_CFoundation_CIPropertyValueStatics property_statics_i;
 typedef __x_ABI_CWindows_CFoundation_CPropertyType property_type;
 extern HRESULT raven_property_value_statics(property_statics_i **out);
 
-#define SETTINGS_LIMIT 32768U
+#define SETTINGS_LIMIT 65536U
 #define SETTINGS_MAGIC 0x31535652U
 struct settings_record {
 	UINT32 magic, key_length, type, length;

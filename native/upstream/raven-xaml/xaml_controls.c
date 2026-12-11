@@ -3047,7 +3047,13 @@ struct navigation_parameter_probe {
 	const IInspectableVtbl *lpVtbl;
 	LONG refs;
 	IInspectable *target;
+	struct raven_tracker_part tracker;
 };
+static HRESULT WINAPI navigation_parameter_probe_query(IInspectable *iface, REFIID iid, void **out);
+static HRESULT WINAPI navigation_parameter_probe_owner_query(void *owner, REFIID iid, void **out)
+{
+	return navigation_parameter_probe_query((IInspectable *)owner, iid, out);
+}
 static HRESULT WINAPI navigation_parameter_probe_query(IInspectable *iface, REFIID iid, void **out)
 {
 	struct navigation_parameter_probe *self = (struct navigation_parameter_probe *)iface;
@@ -3056,6 +3062,11 @@ static HRESULT WINAPI navigation_parameter_probe_query(IInspectable *iface, REFI
 	*out = NULL;
 	if (equal_iid(iid, &IID_IUnknown) || equal_iid(iid, &IID_IInspectable)) {
 		*out = self;
+		InterlockedIncrement(&self->refs);
+		return S_OK;
+	}
+	if (equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CHosting_CIReferenceTracker)) {
+		*out = &self->tracker;
 		InterlockedIncrement(&self->refs);
 		return S_OK;
 	}
@@ -3082,7 +3093,38 @@ static ULONG WINAPI navigation_parameter_probe_release(IInspectable *iface)
 	return (ULONG)refs;
 }
 static HRESULT WINAPI navigation_parameter_probe_iids(IInspectable *iface, ULONG *count, IID **iids)
-{ return IInspectable_GetIids(((struct navigation_parameter_probe *)iface)->target, count, iids); }
+{
+	static const IID *const extra[] = {&IID___x_ABI_CWindows_CUI_CXaml_CHosting_CIReferenceTracker};
+	struct navigation_parameter_probe *self = (struct navigation_parameter_probe *)iface;
+	IID *original = NULL, *expanded;
+	ULONG original_count = 0;
+	HRESULT result;
+	if (!count || !iids)
+		return E_POINTER;
+	*count = 0;
+	*iids = NULL;
+	result = IInspectable_GetIids(self->target, &original_count, &original);
+	if (FAILED(result))
+		return result;
+	for (ULONG index = 0; index < original_count; ++index)
+		if (equal_iid(&original[index], extra[0])) {
+			*count = original_count;
+			*iids = original;
+			return S_OK;
+		}
+	expanded = CoTaskMemAlloc((SIZE_T)(original_count + 1) * sizeof *expanded);
+	if (!expanded) {
+		if (original) CoTaskMemFree(original);
+		return E_OUTOFMEMORY;
+	}
+	if (original_count)
+		memcpy(expanded, original, original_count * sizeof *expanded);
+	expanded[original_count] = *extra[0];
+	if (original) CoTaskMemFree(original);
+	*count = original_count + 1;
+	*iids = expanded;
+	return S_OK;
+}
 static HRESULT WINAPI navigation_parameter_probe_name(IInspectable *iface, HSTRING *name)
 { return IInspectable_GetRuntimeClassName(((struct navigation_parameter_probe *)iface)->target, name); }
 static HRESULT WINAPI navigation_parameter_probe_trust(IInspectable *iface, TrustLevel *level)
@@ -3098,6 +3140,7 @@ static IInspectable *navigation_parameter_probe_create(IInspectable *target)
 	probe->lpVtbl = &navigation_parameter_probe_vtbl;
 	probe->refs = 1;
 	probe->target = target;
+	raven_tracker_part_init(&probe->tracker, probe, &probe->refs, navigation_parameter_probe_owner_query);
 	IInspectable_AddRef(target);
 	return (IInspectable *)probe;
 }
@@ -3106,6 +3149,11 @@ static HRESULT WINAPI navigation_args_parameter(navigation_args1 *iface, uint64_
 	struct navigation_event_args *self = navigation_args_of(iface);
 	navigation_args_trace_object("Parameter", self->parameter);
 	if (!out) return E_POINTER;
+	if (GetEnvironmentVariableA("RAVEN_IGNORE_NAVIGATION_PARAMETER", (char[2]){0}, 2)) {
+		*(void **)(uintptr_t)out = NULL;
+		raven_trace_note("raven-page-navargs: Parameter suppressed by diagnostic override\n");
+		return S_OK;
+	}
 	if (self->parameter && GetEnvironmentVariableA("RAVEN_TRACE_PARAMETER_QI", NULL, 0)) {
 		IInspectable *probe = navigation_parameter_probe_create(self->parameter);
 		if (!probe) return E_OUTOFMEMORY;
