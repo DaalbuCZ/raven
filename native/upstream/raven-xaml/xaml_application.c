@@ -256,9 +256,20 @@ static HRESULT load_component(IInspectable *component, IInspectable *locator)
 	if (SUCCEEDED(result)) {
 		result = raven_xaml_load_into(blob, bytes, component);
 		if (FAILED(result)) {
-			char note[96]; /* TEMPORARY */
-			wsprintfA(note, "raven-xaml: load_component: load_into 0x%08x\n", (unsigned)result); /* TEMPORARY */
-			OutputDebugStringA(note); /* TEMPORARY */
+			char note[640], uri_text[512] = {0}, trace_flag[2];
+			/* A node offset alone cannot identify which compiled document failed. Keep this opt-in and
+			 * report only the local XAML URI accepted above; app-protocol query values never reach here. */
+			if (GetEnvironmentVariableA("RAVEN_TRACE_XBF_LOAD", trace_flag, sizeof trace_flag)) {
+				int written = WideCharToMultiByte(CP_UTF8, 0, text, (int)length, uri_text, sizeof uri_text - 1, NULL, NULL);
+				if (written < 0 || written >= sizeof uri_text) written = sizeof uri_text - 1;
+				uri_text[written] = 0;
+				wsprintfA(note, "raven-xaml: LoadComponent failed hr=0x%08x bytes=%u uri=<%s>\n",
+					(unsigned)result, bytes, uri_text);
+				OutputDebugStringA(note);
+			} else {
+				wsprintfA(note, "raven-xaml: load_component: load_into 0x%08x\n", (unsigned)result);
+				OutputDebugStringA(note);
+			}
 		}
 	}
 done:

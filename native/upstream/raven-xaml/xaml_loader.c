@@ -1684,8 +1684,13 @@ static int skip_visual_state_group_collection(struct reader *r, const struct met
 		struct value ignored = {value_none, NULL, 0, 0, 0};
 		next_u16(r); /* the state's name, a shared string reference */
 		next_vint(r); /* the deferred storyboard token */
-		if (FAILED(read_constant(r, m, &ignored))) /* hasStoryboard, a CValue */
+		if (FAILED(read_constant(r, m, &ignored))) { /* hasStoryboard, a CValue */
+			char note[128];
+			wsprintfA(note, "raven-xaml: visual state constant invalid state=%u at=%u type=%u\n",
+				i, (unsigned)r->at, type);
+			raven_trace_note(note);
 			return 0;
+		}
 		if (type != 420) {
 			uint32_t tokens = (uint32_t)next_vint(r);
 			for (inner = 0; inner < tokens; ++inner) next_vint(r);
@@ -1706,8 +1711,13 @@ static int skip_visual_state_group_collection(struct reader *r, const struct met
 				}
 			}
 		}
-		if (r->invalid)
+		if (r->invalid) {
+			char note[128];
+			wsprintfA(note, "raven-xaml: visual state runtime data invalid state=%u at=%u type=%u\n",
+				i, (unsigned)r->at, type);
+			raven_trace_note(note);
 			return 0;
+		}
 	}
 	/* the groups: a name, a bool, a token */
 	count = (uint32_t)next_vint(r);
@@ -1780,6 +1790,7 @@ static int skip_deferred_element(struct reader *r, const struct metadata *m, uin
  * deferred element's payload is not decoded here, and the node refuses rather than guess its length. */
 static HRESULT read_custom_runtime_data(struct reader *r, const struct metadata *m, uint32_t *type_index)
 {
+	const size_t payload_start = r->at;
 	const uint32_t type = (uint32_t)next_vint(r);
 	int complete = 0;
 	switch (type) {
@@ -1824,8 +1835,14 @@ static HRESULT read_custom_runtime_data(struct reader *r, const struct metadata 
 	}
 	if (complete && (type == 10 || type == 12))
 		complete = skip_predicates(r);
-	if (!complete || r->invalid)
-		{ raven_trace_note("raven-xaml: E_INVALIDARG at xaml_loader.c:1233\n"); { RAVEN_XAML_INVALIDARG(); return E_INVALIDARG; } }
+	if (!complete || r->invalid) {
+		char note[160];
+		wsprintfA(note, "raven-xaml: custom runtime data incomplete type=%u start=%u at=%u end=%u invalid=%u\n",
+			type, (unsigned)payload_start, (unsigned)r->at, (unsigned)r->end, (unsigned)r->invalid);
+		raven_trace_note(note);
+		RAVEN_XAML_INVALIDARG();
+		return E_INVALIDARG;
+	}
 	*type_index = type;
 	return S_OK;
 }
@@ -2314,6 +2331,7 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 	 * the caller wants — the deepest failure is the one that propagates. */
 	size_t node_at = begin;
 	uint8_t failed_kind = 0;
+	uint16_t failed_type_reference = 0xffff;
 	if (!entry_frame) {
 		status = resource_map_init(resource_map, m, map_start, map_limit, end - begin);
 		if (FAILED(status)) { if (status == E_INVALIDARG) RAVEN_XAML_INVALIDARG(); raven_render_defer_end(); return status; }
@@ -2519,6 +2537,7 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 		}
 		case 20: case 21: case 22: {
 			const uint16_t reference = next_u16(&r);
+			failed_type_reference = reference;
 			if (depth < LOADER_DEPTH) scope_type_references[depth] = reference;
 			IInspectable *object = NULL;
 			struct value value = {value_none, NULL, 0, 0, 0};
@@ -3562,9 +3581,10 @@ done:
 	}
 	if (SUCCEEDED(status) && target && (pending_name || last_object || pending_theme_dictionary)) { RAVEN_XAML_INVALIDARG(); status = E_INVALIDARG; }
 	if (FAILED(status) && !nested_failed) {
-		char detail[128];
-		wsprintfA(detail, "raven-xaml: failed node kind=%u depth=%u scope=%u offset=%u\n",
-			(unsigned)failed_kind, (unsigned)depth, depth ? (unsigned)stack[depth - 1].kind : 0u, (unsigned)node_at);
+		char detail[256];
+		wsprintfA(detail, "raven-xaml: failed node kind=%u depth=%u scope=%u offset=%u bytes=%u stream_end=%u metadata=%u type_ref=0x%04x\n",
+			(unsigned)failed_kind, (unsigned)depth, depth ? (unsigned)stack[depth - 1].kind : 0u, (unsigned)node_at,
+			(unsigned)(context ? context->size : 0), (unsigned)r.end, (unsigned)m->size, (unsigned)failed_type_reference);
 		raven_trace_note(detail);
 		char message[] = "raven-xaml: XBF failure at 00000000, status 00000000\n";
 		static const char hex[] = "0123456789abcdef";
@@ -3646,6 +3666,12 @@ static HRESULT load_document(const void *data, uint32_t size, IInspectable **roo
 		const size_t begin = substreams + node_offset, end = substreams + line_offset;
 		status = load_nodes(&metadata, begin, end, root, target, &target_used, &context, 0, g_pending_effective_theme, g_pending_effective_theme_length, 0, 0, NULL);
 		if (FAILED(status)) {
+			char trace_flag[2], note[192];
+			if (GetEnvironmentVariableA("RAVEN_TRACE_XBF_LOAD", trace_flag, sizeof trace_flag)) {
+				wsprintfA(note, "raven-xaml: XBF document failed hr=0x%08lx bytes=%u metadata=%u nodes=%u target=%p\n",
+					(unsigned long)status, size, metadata_size, node_size, target);
+				OutputDebugStringA(note);
+			}
 			if (*root) {
 				IInspectable_Release(*root);
 				*root = NULL;
