@@ -117,6 +117,17 @@ HRESULT raven_render_hosted(__x_ABI_CWindows_CUI_CCore_CICoreWindow *window, IIn
 {
 	if (!window)
 		return E_POINTER;
+	if (GetEnvironmentVariableA("RAVEN_TRACE_FRAME_CONTENT", NULL, 0)) {
+		HWND surface = NULL;
+		float scale = 1.0f;
+		const HRESULT surface_result = raven_window_composition_surface(window, &surface, &scale);
+		char line[192];
+		raven_trace_frame_content_pair("hosted window/root ", window, element);
+		wsprintfA(line, "hosted surface hr=%08lx hwnd=%08lx%08lx scale=%ld\r\n",
+			(unsigned long)surface_result, (unsigned long)((uint64_t)(uintptr_t)surface >> 32),
+			(unsigned long)(uint64_t)(uintptr_t)surface, (LONG)(scale * 100.0f));
+		raven_trace_frame_content(line);
+	}
 	/* A hosted tree may contain only controls this renderer does not know yet, so trace the root before
 	 * render_element has a chance to reject it. */
 	{
