@@ -117,8 +117,10 @@ std::shared_ptr<GuestThread> NativeThreads::find(uint32_t id) const
 
 std::shared_ptr<GuestThread> NativeThreads::create(uint64_t start, uint64_t parameter, uint64_t stack_size, bool suspended)
 {
-	if (process.parallel())
-		reap();
+	// Completed coroutine threads have no more guest state to execute in either mode. Reap
+	// them before allocating another stack so serial workloads do not retain every finished
+	// thread's guest stack and host coroutine stack until process shutdown.
+	reap();
 	if (live() >= 256)
 		throw std::runtime_error("native guest thread limit reached");
 	auto thread = std::make_shared<GuestThread>();
