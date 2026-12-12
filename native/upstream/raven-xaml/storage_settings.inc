@@ -65,6 +65,7 @@ static struct settings_object settings = {
 	.iterable = {(void *)&settings_iterable_vtbl}, .lock = SRWLOCK_INIT,
 };
 static LONG settings_sequence;
+static volatile LONG settings_validation_epoch = 1;
 static const WCHAR hex_digits[] = L"0123456789abcdef";
 
 /* Container identifiers are flat: even a 32-level hierarchy cannot exhaust MAX_PATH merely by nesting. Each
@@ -75,6 +76,28 @@ struct container_record {
 	UINT64 parent, generation_time, generation_id, parent_generation_time, parent_generation_id;
 	WCHAR name[256];
 };
+
+/* Container manifests are immutable between container creates and deletes. Dashboard initialization repeatedly
+ * walks the same parent chains, so cache validated records by id and invalidate the cache around structural changes. */
+#define SETTINGS_CONTAINER_CACHE_SIZE 512
+struct settings_container_cache_entry {
+	UINT64 id;
+	LONG epoch;
+	BOOL valid;
+	struct container_record record;
+};
+static SRWLOCK settings_container_cache_lock = SRWLOCK_INIT;
+static struct settings_container_cache_entry settings_container_cache[SETTINGS_CONTAINER_CACHE_SIZE];
+
+static LONG settings_validation_epoch_read(void)
+{
+	return InterlockedCompareExchange(&settings_validation_epoch, 0, 0);
+}
+
+static void settings_validation_invalidate(void)
+{
+	InterlockedIncrement(&settings_validation_epoch);
+}
 
 static HRESULT settings_root_path(WCHAR *path, BOOL create)
 {
@@ -214,6 +237,19 @@ static HRESULT settings_read_container(UINT64 id, struct container_record *recor
 	WCHAR path[MAX_PATH];
 	DWORD got = 0;
 	LARGE_INTEGER size;
+	LONG epoch = settings_validation_epoch_read();
+	SIZE_T slot = (SIZE_T)((id ^ (id >> 32)) & (SETTINGS_CONTAINER_CACHE_SIZE - 1));
+	struct settings_container_cache_entry *entry = &settings_container_cache[slot];
+	AcquireSRWLockShared(&settings_container_cache_lock);
+	if (entry->valid && entry->id == id && entry->epoch == epoch) {
+		*record = entry->record;
+		if (settings_validation_epoch_read() == epoch) {
+			ReleaseSRWLockShared(&settings_container_cache_lock);
+			return S_OK;
+		}
+	}
+	ReleaseSRWLockShared(&settings_container_cache_lock);
+	epoch = settings_validation_epoch_read();
 	HRESULT result = settings_id_path(id, path, FALSE);
 	if (FAILED(result)) return result;
 	DWORD attributes = GetFileAttributesW(path);
@@ -234,6 +270,14 @@ static HRESULT settings_read_container(UINT64 id, struct container_record *recor
 		record->name_length > 255 || !record->name_length ||
 		settings_child_id(record->parent, record->name, record->name_length) != id)
 		return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+	AcquireSRWLockExclusive(&settings_container_cache_lock);
+	if (settings_validation_epoch_read() == epoch) {
+		entry->id = id;
+		entry->record = *record;
+		entry->epoch = epoch;
+		entry->valid = TRUE;
+	}
+	ReleaseSRWLockExclusive(&settings_container_cache_lock);
 	return S_OK;
 }
 
@@ -1530,6 +1574,7 @@ static HRESULT settings_open_child(struct settings_object *parent, HSTRING name,
 			memcmp(existing.name, text, length * sizeof(WCHAR))) { result = HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS); goto fail; }
 		record = existing;
 	}
+	if (created) settings_validation_invalidate();
 	child->container.lpVtbl = (void *)&settings_container_table;
 	child->set.lpVtbl = (void *)&settings_set_table;
 	child->map.lpVtbl = (void *)&settings_map_vtbl;
@@ -1825,10 +1870,11 @@ static HRESULT settings_delete_tree(UINT64 id, const struct container_record *ma
 	UINT32 ignored = 0;
 	struct settings_object temporary = {0};
 	HSTRING name = NULL;
+	if (!validate_only) settings_validation_invalidate();
 	result = settings_walk_children(id, manifest->depth, manifest->generation_time, manifest->generation_id, TRUE, validate_only, &ignored);
-	if (FAILED(result)) return result;
+	if (FAILED(result)) goto done;
 	result = WindowsCreateString(manifest->name, manifest->name_length, &name);
-	if (FAILED(result)) return result;
+	if (FAILED(result)) goto done;
 	temporary.dynamic = TRUE; temporary.id = id; temporary.parent_id = manifest->parent;
 	temporary.depth = manifest->depth; temporary.name = name;
 	temporary.generation_time = manifest->generation_time; temporary.generation_id = manifest->generation_id;
@@ -1877,6 +1923,7 @@ static HRESULT settings_delete_tree(UINT64 id, const struct container_record *ma
 	}
 done:
 	WindowsDeleteString(name);
+	if (!validate_only) settings_validation_invalidate();
 	return result;
 }
 
