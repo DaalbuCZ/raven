@@ -68,6 +68,39 @@ static LONG settings_sequence;
 static volatile LONG settings_validation_epoch = 1;
 static const WCHAR hex_digits[] = L"0123456789abcdef";
 
+/* These directories are fixed for the process lifetime. Container removal only deletes hashed child directories,
+ * never LocalSettings or LocalSettings\\containers, so validating them once avoids filesystem calls on every read. */
+static SRWLOCK settings_directory_cache_lock = SRWLOCK_INIT;
+static BOOL settings_root_directory_cached;
+static BOOL settings_containers_directory_cached;
+static WCHAR settings_root_directory[MAX_PATH];
+static WCHAR settings_containers_directory[MAX_PATH];
+
+static BOOL settings_cached_directory_path(BOOL containers, WCHAR *path)
+{
+	BOOL cached;
+	AcquireSRWLockShared(&settings_directory_cache_lock);
+	cached = containers ? settings_containers_directory_cached : settings_root_directory_cached;
+	if (cached) lstrcpyW(path, containers ? settings_containers_directory : settings_root_directory);
+	ReleaseSRWLockShared(&settings_directory_cache_lock);
+	return cached;
+}
+
+static void settings_cache_directory_path(BOOL containers, const WCHAR *path)
+{
+	AcquireSRWLockExclusive(&settings_directory_cache_lock);
+	if (containers) {
+		if (!settings_containers_directory_cached) {
+			lstrcpyW(settings_containers_directory, path);
+			settings_containers_directory_cached = TRUE;
+		}
+	} else if (!settings_root_directory_cached) {
+		lstrcpyW(settings_root_directory, path);
+		settings_root_directory_cached = TRUE;
+	}
+	ReleaseSRWLockExclusive(&settings_directory_cache_lock);
+}
+
 /* Container identifiers are flat: even a 32-level hierarchy cannot exhaust MAX_PATH merely by nesting. Each
  * directory has a manifest containing its parent and exact name, so a hash collision never aliases settings. */
 #define CONTAINER_MAGIC 0x31435652U
@@ -102,6 +135,7 @@ static void settings_validation_invalidate(void)
 static HRESULT settings_root_path(WCHAR *path, BOOL create)
 {
 	DWORD attributes;
+	if (settings_cached_directory_path(FALSE, path)) return S_OK;
 	if (!executable_directory(path)) return last_error();
 	if (lstrlenW(path) + 14 >= MAX_PATH) return HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW);
 	lstrcatW(path, L"\\LocalSettings");
@@ -111,7 +145,10 @@ static HRESULT settings_root_path(WCHAR *path, BOOL create)
 		attributes = GetFileAttributesW(path);
 	}
 	if (attributes == INVALID_FILE_ATTRIBUTES) return last_error();
-	return (attributes & FILE_ATTRIBUTE_DIRECTORY) && !(attributes & FILE_ATTRIBUTE_REPARSE_POINT) ? S_OK : HRESULT_FROM_WIN32(ERROR_DIRECTORY);
+	if (!(attributes & FILE_ATTRIBUTE_DIRECTORY) || (attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+		return HRESULT_FROM_WIN32(ERROR_DIRECTORY);
+	settings_cache_directory_path(FALSE, path);
+	return S_OK;
 }
 
 /* The override is private to the package, outside the public LocalSettings map. */
@@ -198,6 +235,7 @@ static HRESULT settings_containers_path(WCHAR *path, BOOL create)
 {
 	HRESULT result = settings_root_path(path, create);
 	DWORD attributes;
+	if (settings_cached_directory_path(TRUE, path)) return S_OK;
 	if (FAILED(result)) return result;
 	if (lstrlenW(path) + 12 + 1 + 16 + 1 + 16 + 4 + 26 >= MAX_PATH) return HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW);
 	lstrcatW(path, L"\\containers");
@@ -207,7 +245,10 @@ static HRESULT settings_containers_path(WCHAR *path, BOOL create)
 		attributes = GetFileAttributesW(path);
 	}
 	if (attributes == INVALID_FILE_ATTRIBUTES) return last_error();
-	return (attributes & FILE_ATTRIBUTE_DIRECTORY) && !(attributes & FILE_ATTRIBUTE_REPARSE_POINT) ? S_OK : HRESULT_FROM_WIN32(ERROR_DIRECTORY);
+	if (!(attributes & FILE_ATTRIBUTE_DIRECTORY) || (attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+		return HRESULT_FROM_WIN32(ERROR_DIRECTORY);
+	settings_cache_directory_path(TRUE, path);
+	return S_OK;
 }
 
 static HRESULT settings_id_path(UINT64 id, WCHAR *path, BOOL create_base)
@@ -353,13 +394,16 @@ static HRESULT settings_read(struct settings_object *self, HSTRING key, struct s
 	const WCHAR *text = WindowsGetStringRawBuffer(key, &key_length);
 	HRESULT result = settings_path(self, key, path, NULL);
 	if (FAILED(result)) return result;
-	DWORD attributes = GetFileAttributesW(path);
-	if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
-		return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
 	HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-		NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+		NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | 0x00200000U, NULL);
 	if (file == INVALID_HANDLE_VALUE) {
 		DWORD error = GetLastError();
+		if (error == 1920) return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+		if (error == ERROR_ACCESS_DENIED) {
+			DWORD attributes = GetFileAttributesW(path);
+			if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
+				return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+		}
 		if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
 			WCHAR message[320] = L"raven-settings: missing value key: ";
 			UINT32 offset = (UINT32)ARRAYSIZE(L"raven-settings: missing value key: ") - 1;

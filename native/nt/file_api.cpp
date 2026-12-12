@@ -86,6 +86,7 @@ uint32_t error_of(int error, bool missing_parent = false)
 	case EBUSY: case ETXTBSY: return 32;
 	case EINVAL: return 87;
 	case EBADF: return 6;
+	case ELOOP: return 1920;
 	default: return 31;
 	}
 }
@@ -275,6 +276,10 @@ void register_file_api(ApiRegistry &registry, KernelContext &context)
 			return;
 		}
 		int mode = want_read && want_write ? O_RDWR : want_write ? O_WRONLY : O_RDONLY;
+		// FILE_FLAG_OPEN_REPARSE_POINT addresses the final path component itself. O_NOFOLLOW lets callers reject links
+		// without a separate, racy path-attribute lookup.
+		if (flags & 0x00200000U)
+			mode |= O_NOFOLLOW;
 		// FILE_APPEND_DATA without a right to write at a position means every write goes to the end of the file.
 		if ((access & 0x4U) && !(access & (0x40000000U | 0x10000000U | 0x2U)))
 			mode |= O_APPEND;
