@@ -7760,9 +7760,24 @@ HRESULT __declspec(dllexport) raven_xaml_element_put_resources(IInspectable *obj
 		 * assignment by COM identity as well, so resource-scope lookup can retrieve the exact dictionary the XBF assigned. */
 		const HRESULT stored = projected_resources_put(object, dictionary);
 		HRESULT result;
+		if (GetEnvironmentVariableA("RAVEN_TRACE_FRAMEWORK_RESOURCES", NULL, 0)) {
+			char note[192];
+			wsprintfA(note, "element put resources object=%08lx%08lx dictionary=%08lx%08lx stored=0x%08lx\r\n",
+				(unsigned long)((uint64_t)(uintptr_t)object >> 32), (unsigned long)(uintptr_t)object,
+				(unsigned long)((uint64_t)(uintptr_t)dictionary >> 32), (unsigned long)(uintptr_t)dictionary,
+				(unsigned long)stored);
+			raven_trace_resource_note(note);
+		}
 		if (FAILED(stored))
 			return stored;
 		result = framework_resources_put(object, dictionary);
+		if (GetEnvironmentVariableA("RAVEN_TRACE_FRAMEWORK_RESOURCES", NULL, 0)) {
+			char note[128];
+			wsprintfA(note, "element framework resources put object=%08lx%08lx hr=0x%08lx\r\n",
+				(unsigned long)((uint64_t)(uintptr_t)object >> 32), (unsigned long)(uintptr_t)object,
+				(unsigned long)result);
+			raven_trace_resource_note(note);
+		}
 		return FAILED(result) && result != E_NOTIMPL && result != E_NOINTERFACE ? result : S_OK;
 	}
 	if (dictionary)
@@ -7791,8 +7806,16 @@ HRESULT raven_xaml_element_resources_existing(IInspectable *object, IInspectable
 		return S_OK;
 	}
 	result = projected_resources_get(object, out);
-	if (result == S_OK)
+	if (result == S_OK) {
+		if (GetEnvironmentVariableA("RAVEN_TRACE_FRAMEWORK_RESOURCES", NULL, 0)) {
+			char note[192];
+			wsprintfA(note, "element get resources projected object=%08lx%08lx dictionary=%08lx%08lx\r\n",
+				(unsigned long)((uint64_t)(uintptr_t)object >> 32), (unsigned long)(uintptr_t)object,
+				(unsigned long)((uint64_t)(uintptr_t)*out >> 32), (unsigned long)(uintptr_t)*out);
+			raven_trace_resource_note(note);
+		}
 		return S_OK;
+	}
 	/* The FrameworkElement getter creates its Resources dictionary on first access, as it does on Windows. The owned
 	 * result lets lookup release it after probing without retaining every scope object. */
 	return framework_resources_get(object, out);

@@ -879,10 +879,11 @@ static HRESULT dictionary_lookup_theme_depth(struct dictionary *self, const WCHA
 	IInspectable *selected = NULL;
 	if (trace_framework_resources() && trace_dashboard_key(text)) {
 		char note[256];
-		wsprintfA(note, "lookup key=<%.*S> owner=%08lx%08lx depth=%d entries=%u themes=%u merged=%u\r\n",
+		wsprintfA(note, "lookup key=<%.*S> owner=%08lx%08lx merged_vector=%08lx%08lx depth=%d entries=%u themes=%u merged=%u\r\n",
 			length < 100 ? (int)length : 100, text,
-			(unsigned long)((uintptr_t)self >> 32), (unsigned long)(uintptr_t)self, depth,
-			self->store.count, self->themes.count, self->merged ? self->merged->count : 0);
+			(unsigned long)((uintptr_t)self >> 32), (unsigned long)(uintptr_t)self,
+			(unsigned long)((uintptr_t)self->merged >> 32), (unsigned long)(uintptr_t)self->merged,
+			depth, self->store.count, self->themes.count, self->merged ? self->merged->count : 0);
 		raven_trace_resource_note(note);
 	}
 	HRESULT result = store_lookup(self, &self->store, text, length, out);
@@ -919,7 +920,7 @@ static HRESULT dictionary_lookup_theme_depth(struct dictionary *self, const WCHA
  * answers direct entries, while its merged dictionaries are exposed only through IResourceDictionary.MergedDictionaries.
  * Walk those children newest-first, then let each native dictionary apply its own theme and merged-resource rules. */
 static HRESULT dictionary_lookup_object_theme(IInspectable *object, const WCHAR *text, UINT32 length,
-	const WCHAR *theme, UINT32 theme_length, IInspectable **out, int depth)
+	const WCHAR *theme, UINT32 theme_length, IInspectable **out, int depth, BOOL force_projected_walk)
 {
 	struct dictionary *native;
 	__FIMap_2_IInspectable_IInspectable *map = NULL;
@@ -933,7 +934,7 @@ static HRESULT dictionary_lookup_object_theme(IInspectable *object, const WCHAR 
 	if (!object || !text) return E_POINTER;
 	if (depth >= LOOKUP_DEPTH) return E_BOUNDS;
 	native = dictionary_of(object);
-	if (native)
+	if (native && !force_projected_walk)
 		return dictionary_lookup_theme_depth(native, text, length, theme, theme_length, out, 0);
 	result = IInspectable_QueryInterface(object, &IID___FIMap_2_IInspectable_IInspectable, (void **)&map);
 	if (FAILED(result) || !map) return E_BOUNDS;
@@ -944,6 +945,15 @@ static HRESULT dictionary_lookup_object_theme(IInspectable *object, const WCHAR 
 	}
 	result = map->lpVtbl->Lookup(map, key, out);
 	key->lpVtbl->Release(key);
+	if (trace_framework_resources() && trace_dashboard_key(text)) {
+		char note[256];
+		wsprintfA(note, "object lookup key=<%.*S> object=%08lx%08lx map=%08lx%08lx hr=0x%08lx value=%08lx%08lx depth=%d\r\n",
+			length < 100 ? (int)length : 100, text,
+			(unsigned long)((uintptr_t)object >> 32), (unsigned long)(uintptr_t)object,
+			(unsigned long)((uintptr_t)map >> 32), (unsigned long)(uintptr_t)map,
+			(unsigned long)result, (unsigned long)((uintptr_t)*out >> 32), (unsigned long)(uintptr_t)*out, depth);
+		raven_trace_resource_note(note);
+	}
 	if (result == S_OK && *out) {
 		map->lpVtbl->Release(map);
 		return S_OK;
@@ -961,6 +971,15 @@ static HRESULT dictionary_lookup_object_theme(IInspectable *object, const WCHAR 
 	resource->lpVtbl->Release(resource);
 	if (FAILED(result) || !merged) return E_BOUNDS;
 	result = merged->lpVtbl->get_Size(merged, &size);
+	if (trace_framework_resources() && trace_dashboard_key(text)) {
+		char note[256];
+		wsprintfA(note, "object merged key=<%.*S> object=%08lx%08lx merged=%08lx%08lx size_hr=0x%08lx size=%u depth=%d\r\n",
+			length < 100 ? (int)length : 100, text,
+			(unsigned long)((uintptr_t)object >> 32), (unsigned long)(uintptr_t)object,
+			(unsigned long)((uintptr_t)merged >> 32), (unsigned long)(uintptr_t)merged,
+			(unsigned long)result, size, depth);
+		raven_trace_resource_note(note);
+	}
 	if (FAILED(result)) {
 		merged->lpVtbl->Release(merged);
 		return E_BOUNDS;
@@ -969,8 +988,16 @@ static HRESULT dictionary_lookup_object_theme(IInspectable *object, const WCHAR 
 		__x_ABI_CWindows_CUI_CXaml_CIResourceDictionary *child = NULL;
 		result = merged->lpVtbl->GetAt(merged, --index, &child);
 		if (FAILED(result) || !child) continue;
+		if (trace_framework_resources() && trace_dashboard_key(text)) {
+			char note[192];
+			wsprintfA(note, "object child key=<%.*S> parent=%08lx%08lx child=%08lx%08lx index=%u depth=%d\r\n",
+				length < 100 ? (int)length : 100, text,
+				(unsigned long)((uintptr_t)object >> 32), (unsigned long)(uintptr_t)object,
+				(unsigned long)((uintptr_t)child >> 32), (unsigned long)(uintptr_t)child, index, depth);
+			raven_trace_resource_note(note);
+		}
 		result = dictionary_lookup_object_theme((IInspectable *)child, text, length, theme, theme_length,
-			out, depth + 1);
+			out, depth + 1, FALSE);
 		child->lpVtbl->Release(child);
 		if (result != E_BOUNDS) {
 			merged->lpVtbl->Release(merged);
@@ -989,8 +1016,29 @@ HRESULT raven_xaml_dictionary_lookup_theme(IInspectable *object, const WCHAR *te
 	*out = NULL;
 	self = dictionary_of(object);
 	if (!self)
-		return dictionary_lookup_object_theme(object, text, length, theme, theme_length, out, 0);
-	return dictionary_lookup_theme_depth(self, text, length, theme, theme_length, out, 0);
+		return dictionary_lookup_object_theme(object, text, length, theme, theme_length, out, 0, FALSE);
+	HRESULT result = dictionary_lookup_theme_depth(self, text, length, theme, theme_length, out, 0);
+	/* Some managed ResourceDictionary wrappers delegate IMap to their app dictionary while exposing the page-local
+	 * merged list through IResourceDictionary. A native miss is not final until that wrapper list is checked. */
+	if (result == E_BOUNDS || result == E_NOINTERFACE) {
+		BOOL native_identity = object == (IInspectable *)&self->resource ||
+			object == (IInspectable *)&self->map || object == (IInspectable *)&self->theme ||
+			object == (IInspectable *)&self->inner;
+		/* Native dictionary misses are common during style loading. Only perform the projected collection walk when
+		 * the original projected object is distinct from the native map owner's interfaces. */
+		if (trace_framework_resources() && trace_dashboard_key(text)) {
+			char note[256];
+			wsprintfA(note, "lookup wrapper key=<%.*S> object=%08lx%08lx native=%08lx%08lx hr=0x%08lx native_identity=%u\r\n",
+				length < 100 ? (int)length : 100, text,
+				(unsigned long)((uintptr_t)object >> 32), (unsigned long)(uintptr_t)object,
+				(unsigned long)((uintptr_t)self >> 32), (unsigned long)(uintptr_t)self,
+				(unsigned long)result, native_identity);
+			raven_trace_resource_note(note);
+		}
+		if (!native_identity)
+			result = dictionary_lookup_object_theme(object, text, length, theme, theme_length, out, 0, TRUE);
+	}
+	return result;
 }
 
 /* A key that answers IReference`1<HSTRING>: its text is what matches a merged dictionary's entries, the way a compiled
@@ -1730,6 +1778,13 @@ static HRESULT WINAPI merged_append(__FIVector_1_Windows__CUI__CXaml__CResourceD
 	self->items[self->count] = value;
 	value->lpVtbl->AddRef(value);
 	++self->count;
+	if (trace_framework_resources()) {
+		char note[192];
+		wsprintfA(note, "merged append vector=%08lx%08lx item=%08lx%08lx count=%u\r\n",
+			(unsigned long)((uintptr_t)self >> 32), (unsigned long)(uintptr_t)self,
+			(unsigned long)((uintptr_t)value >> 32), (unsigned long)(uintptr_t)value, self->count);
+		raven_trace_resource_note(note);
+	}
 	return S_OK;
 }
 
