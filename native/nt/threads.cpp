@@ -626,6 +626,12 @@ void NativeThreads::serve()
 			std::fprintf(stderr, " suspended %d", thread->suspend_count);
 		std::fprintf(stderr, " rip %llx rsp %llx\n", (unsigned long long)thread->snapshot.context.registers.rip, (unsigned long long)thread->snapshot.context.registers.rsp);
 		if (std::getenv("RAVEN_DUMP_THREAD_STACKS") && thread->snapshot.context.registers.rsp) {
+			const auto &r = thread->snapshot.context.registers;
+			std::fprintf(stderr, "raven: thread-regs %u rax=%llx rbx=%llx rcx=%llx rdx=%llx rsi=%llx rdi=%llx rbp=%llx r8=%llx r9=%llx r10=%llx r11=%llx r12=%llx r13=%llx r14=%llx r15=%llx\n",
+				thread->id, (unsigned long long)r.rax, (unsigned long long)r.rbx, (unsigned long long)r.rcx, (unsigned long long)r.rdx,
+				(unsigned long long)r.rsi, (unsigned long long)r.rdi, (unsigned long long)r.rbp, (unsigned long long)r.r8,
+				(unsigned long long)r.r9, (unsigned long long)r.r10, (unsigned long long)r.r11, (unsigned long long)r.r12,
+				(unsigned long long)r.r13, (unsigned long long)r.r14, (unsigned long long)r.r15);
 			try {
 				const char *main_stack = std::getenv("RAVEN_DUMP_MAIN_THREAD_STACK");
 				const size_t stack_words = thread->id == 1 && main_stack && *main_stack && *main_stack != '0' ? 160 : 24;
