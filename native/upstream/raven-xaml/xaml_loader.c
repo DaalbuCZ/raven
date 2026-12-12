@@ -2673,7 +2673,9 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 						(!pending_name || (pending_length == 9 && !memcmp(pending_name, L"Resources", 9 * sizeof(WCHAR)))) &&
 						is_application_dictionary(stack[depth - 1].object, object);
 				if (pending_name && depth && !application_resources) {
-					const HRESULT applied = raven_xaml_element_set_object(stack[depth - 1].object, pending_name, pending_length, object);
+					/* An unsupported outer object leaves an object-less scope; its nested members cannot be attached. */
+					const HRESULT applied = stack[depth - 1].object ?
+						raven_xaml_element_set_object(stack[depth - 1].object, pending_name, pending_length, object) : S_FALSE;
 					/* S_FALSE is the setter contract's "the element has no such property": the compiled documents
 					 * set application-defined members the engine does not model, and the Windows loader stores
 					 * nothing for them — only a wrong-kind rejection (a FAILED status) is a document error. */
