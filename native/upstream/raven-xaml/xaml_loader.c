@@ -1093,7 +1093,9 @@ static HRESULT lookup_resource(IInspectable *dictionary, const WCHAR *key, UINT3
 				length < 100 ? (int)length : 100, key, dictionary);
 			raven_trace_resource_note(note);
 		}
-		return E_BOUNDS;
+		/* The active deferred stream may not own this dictionary or may be unable to realize its deferred entry. That
+		 * does not make the dictionary itself unreadable: still try its materialized map entries and merged children. */
+		result = E_BOUNDS;
 	}
 	if (FAILED(result) && result != E_BOUNDS) return result;
 	/* StaticResource shares initial theme selection; ThemeResource can also reevaluate after a theme change. */
@@ -2316,6 +2318,7 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 	IInspectable *last_object = NULL;
 	BOOL nested_failed = FALSE;
 	IInspectable *completed_value = NULL;
+	IInspectable *pending_resource_property_value = NULL;
 
 	IInspectable *pending_object = NULL;
 	uint32_t pending_token = 0;
@@ -2384,6 +2387,11 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 		if (kind != 4 && kind != 8 && kind != 10)
 			pending_value_valid = FALSE;
 		if (kind != 4 && kind != 10 && kind != 34 && kind != 35) pending_token = 0;
+		/* Page.Resources follows the ResourceDictionary's close and precedes the page's main Grid. */
+		if (pending_resource_property_value && kind != 7 && kind != 32) {
+			IInspectable_Release(pending_resource_property_value);
+			pending_resource_property_value = NULL;
+		}
 		if (kind != 10 && kind != 34 && kind != 35 && pending_object) {
 			IInspectable_Release(pending_object);
 			pending_object = NULL;
@@ -2460,6 +2468,19 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 							IInspectable_Release(scope->object);
 						status = FAILED(applied) ? applied : E_NOTIMPL;
 						goto done;
+					}
+				}
+				/* Compiled Page XBF closes its ResourceDictionary, names FrameworkElement.Resources, then starts the page's
+				 * content Grid. Preserve that closed dictionary so the following SetValue(Resources) does not take the Grid. */
+				if (scope->object && r.at < r.end && (r.data[r.at] == 7 || r.data[r.at] == 32)) {
+					__x_ABI_CWindows_CUI_CXaml_CIResourceDictionary *resource_dictionary = NULL;
+					if (SUCCEEDED(IInspectable_QueryInterface(scope->object,
+						&IID__x_ABI_CWindows_CUI_CXaml_CIResourceDictionary, (void **)&resource_dictionary)) && resource_dictionary) {
+						resource_dictionary->lpVtbl->Release(resource_dictionary);
+						if (pending_resource_property_value)
+							IInspectable_Release(pending_resource_property_value);
+						pending_resource_property_value = scope->object;
+						IInspectable_AddRef(pending_resource_property_value);
 					}
 				}
 				if (scope->object && depth && (stack[depth - 1].kind == 3 ||
@@ -2851,6 +2872,20 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 				WideCharToMultiByte(CP_UTF8, 0, name, (int)length, property_ascii, sizeof property_ascii - 1, NULL, NULL);
 				wsprintfA(property_note, "raven-xaml: collection property '%s' depth=%u\n", property_ascii, (unsigned)depth);
 				raven_trace_note(property_note);
+			}
+			if (kind != 19 && pending_resource_property_value && length == 9 &&
+				!memcmp(name, L"Resources", 9 * sizeof(WCHAR))) {
+				IInspectable *owner = depth ? stack[depth - 1].object : target;
+				const HRESULT applied = owner ?
+					raven_xaml_element_apply_value(owner, name, length, pending_resource_property_value) : S_FALSE;
+				IInspectable_Release(pending_resource_property_value);
+				pending_resource_property_value = NULL;
+				if (target && applied != S_OK && applied != S_FALSE && !context->tolerant) {
+					status = FAILED(applied) ? applied : E_NOTIMPL;
+					goto done;
+				}
+				pending_name = NULL;
+				break;
 			}
 			if (kind == 19) {
 				IInspectable *collection = NULL;
@@ -3602,6 +3637,7 @@ done:
 	}
 	if (last_object) IInspectable_Release(last_object);
 	if (completed_value) IInspectable_Release(completed_value);
+	if (pending_resource_property_value) IInspectable_Release(pending_resource_property_value);
 	if (pending_object) IInspectable_Release(pending_object);
 	if (pending_theme_dictionary) IInspectable_Release(pending_theme_dictionary);
 	if (!entry_frame && resource_map->entries) HeapFree(GetProcessHeap(), 0, resource_map->entries);

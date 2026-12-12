@@ -937,35 +937,53 @@ static HRESULT dictionary_lookup_object_theme(IInspectable *object, const WCHAR 
 	if (native && !force_projected_walk)
 		return dictionary_lookup_theme_depth(native, text, length, theme, theme_length, out, 0);
 	result = IInspectable_QueryInterface(object, &IID___FIMap_2_IInspectable_IInspectable, (void **)&map);
-	if (FAILED(result) || !map) return E_BOUNDS;
-	key = raven_xaml_boxed_string(text, length);
-	if (!key) {
-		map->lpVtbl->Release(map);
-		return E_OUTOFMEMORY;
+	if (trace_framework_resources() && trace_dashboard_key(text)) {
+		HSTRING runtime_name = NULL;
+		UINT32 runtime_length = 0;
+		const WCHAR *runtime_text = NULL;
+		char note[384];
+		if (SUCCEEDED(object->lpVtbl->GetRuntimeClassName(object, &runtime_name)) && runtime_name)
+			runtime_text = WindowsGetStringRawBuffer(runtime_name, &runtime_length);
+		wsprintfA(note, "object map query key=<%.*S> object=%08lx%08lx native=%08lx%08lx class=<%.*S> hr=0x%08lx map=%08lx%08lx\r\n",
+			length < 80 ? (int)length : 80, text,
+			(unsigned long)((uintptr_t)object >> 32), (unsigned long)(uintptr_t)object,
+			(unsigned long)((uintptr_t)native >> 32), (unsigned long)(uintptr_t)native,
+			runtime_text ? (runtime_length < 80 ? (int)runtime_length : 80) : 1, runtime_text ? runtime_text : L"?",
+			(unsigned long)result, (unsigned long)((uintptr_t)map >> 32), (unsigned long)(uintptr_t)map);
+		raven_trace_resource_note(note);
+		if (runtime_name) WindowsDeleteString(runtime_name);
 	}
-	result = map->lpVtbl->Lookup(map, key, out);
-	key->lpVtbl->Release(key);
+	if (SUCCEEDED(result) && map) {
+		key = raven_xaml_boxed_string(text, length);
+		if (!key) {
+			map->lpVtbl->Release(map);
+			return E_OUTOFMEMORY;
+		}
+		result = map->lpVtbl->Lookup(map, key, out);
+		key->lpVtbl->Release(key);
+		if (result == S_OK && *out) {
+			map->lpVtbl->Release(map);
+			return S_OK;
+		}
+		if (*out) { IInspectable_Release(*out); *out = NULL; }
+		map->lpVtbl->Release(map);
+		map = NULL;
+		if (result != E_BOUNDS && FAILED(result))
+			return result;
+	} else if (map) {
+		map->lpVtbl->Release(map);
+		map = NULL;
+	}
+	result = IInspectable_QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CIResourceDictionary, (void **)&resource);
 	if (trace_framework_resources() && trace_dashboard_key(text)) {
 		char note[256];
-		wsprintfA(note, "object lookup key=<%.*S> object=%08lx%08lx map=%08lx%08lx hr=0x%08lx value=%08lx%08lx depth=%d\r\n",
+		wsprintfA(note, "object resource query key=<%.*S> object=%08lx%08lx hr=0x%08lx resource=%08lx%08lx\r\n",
 			length < 100 ? (int)length : 100, text,
 			(unsigned long)((uintptr_t)object >> 32), (unsigned long)(uintptr_t)object,
-			(unsigned long)((uintptr_t)map >> 32), (unsigned long)(uintptr_t)map,
-			(unsigned long)result, (unsigned long)((uintptr_t)*out >> 32), (unsigned long)(uintptr_t)*out, depth);
+			(unsigned long)result, (unsigned long)((uintptr_t)resource >> 32), (unsigned long)(uintptr_t)resource);
 		raven_trace_resource_note(note);
 	}
-	if (result == S_OK && *out) {
-		map->lpVtbl->Release(map);
-		return S_OK;
-	}
-	if (*out) { IInspectable_Release(*out); *out = NULL; }
-	if (result != E_BOUNDS && FAILED(result)) {
-		map->lpVtbl->Release(map);
-		return result;
-	}
-	map->lpVtbl->Release(map);
-	if (FAILED(IInspectable_QueryInterface(object, &IID__x_ABI_CWindows_CUI_CXaml_CIResourceDictionary,
-		(void **)&resource)) || !resource)
+	if (FAILED(result) || !resource)
 		return E_BOUNDS;
 	result = resource->lpVtbl->get_MergedDictionaries(resource, (void **)&merged);
 	resource->lpVtbl->Release(resource);
