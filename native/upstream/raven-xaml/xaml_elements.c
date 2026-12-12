@@ -61,6 +61,8 @@ typedef struct __x_ABI_CWindows_CUI_CXaml_CIUIElement ui_element;
 /* Parameterized collections over runtime classes use the runtime-class signature (rc(...)), not the default interface's
  * cinterface signature. */
 DEFINE_GUID(IID___FIVector_1_UIElement, 0xb4c1e3ac, 0x8768, 0x5b9d, 0xa6, 0x61, 0xf6, 0x33, 0x30, 0xb8, 0x50, 0x7b);
+static const IID iid_ui_element_iterable = {0x42e26ae1, 0xd357, 0x57e8, {0xbb,0x48,0xf7,0x5c,0x9f,0xf6,0x9d,0x91}};
+static const IID iid_ui_element_iterator = {0x1d1f9d60, 0xd53b, 0x57f7, {0xb1,0x44,0x8f,0x7c,0x48,0x78,0x46,0xe8}};
 static const IID iid_ui_element_weak_collection = {0x10341223, 0xe66d, 0x519e, {0xac,0xf8,0x55,0x6b,0xd2,0x44,0xea,0xc3}};
 DEFINE_GUID(IID___FIVector_1_RowDefinition, 0x2a17524a, 0x48ef, 0x579b, 0x9e, 0x63, 0xe1, 0xce, 0x52, 0xad, 0xca, 0xe2);
 DEFINE_GUID(IID___FIVector_1_ColumnDefinition, 0xcaf7c66c, 0x1ccb, 0x5ada, 0xaf, 0xce, 0xfc, 0x62, 0xd2, 0xdb, 0x2c, 0x66);
@@ -929,7 +931,31 @@ struct children_vector {
 	struct textblock *inline_owner;
 	ui_element **items;
 	UINT32 count, capacity;
+	/* UIElementWeakCollection is a runtime class with its own empty default interface plus
+	 * IVector/IIterable faces. Keep the default interface separate from the vector vtable. */
+	struct { const IInspectableVtbl *lpVtbl; struct children_vector *owner; } weak_collection;
+	struct { const void *lpVtbl; struct children_vector *owner; } iterable;
 };
+
+struct children_iterator;
+struct children_iterable_vtbl { IInspectableVtbl inspectable; HRESULT (WINAPI *First)(IInspectable *, IInspectable **); };
+struct children_iterator_vtbl {
+	IInspectableVtbl inspectable;
+	HRESULT (WINAPI *get_Current)(struct children_iterator *, ui_element **);
+	HRESULT (WINAPI *get_HasCurrent)(struct children_iterator *, boolean *);
+	HRESULT (WINAPI *MoveNext)(struct children_iterator *, boolean *);
+	HRESULT (WINAPI *GetMany)(struct children_iterator *, UINT32, ui_element **, UINT32 *);
+};
+struct children_iterator {
+	const struct children_iterator_vtbl *lpVtbl;
+	LONG refs;
+	struct children_vector *owner;
+	UINT32 index;
+};
+static const IInspectableVtbl weak_collection_table;
+static const struct children_iterable_vtbl children_iterable_table;
+static const struct children_iterator_vtbl children_iterator_table;
+static struct children_vector *iterable_owner(IInspectable *iface);
 
 static void inline_vector_changed(struct children_vector *vector, ui_element *value);
 static HRESULT WINAPI vector_query(struct children_vector *self, REFIID iid, void **out);
@@ -947,14 +973,17 @@ static HRESULT WINAPI vector_query(struct children_vector *self, REFIID iid, voi
 	if (!out)
 		return E_POINTER;
 	*out = NULL;
-	if (equal_iid(iid, &IID_IWeakReferenceSource))
+	if (equal_iid(iid, &IID_IUnknown) || equal_iid(iid, &IID_IInspectable) || equal_iid(iid, &IID_IAgileObject))
+		*out = self;
+	else if (equal_iid(iid, &IID_IWeakReferenceSource))
 		*out = &self->weak;
 	else if (equal_iid(iid, &IID___x_ABI_CWindows_CUI_CXaml_CHosting_CIReferenceTracker))
 		*out = &self->tracker;
 	else if (self->class_name == theme_shadow_receivers_class && equal_iid(iid, &iid_ui_element_weak_collection))
-		*out = self;
-	else if (!equal_iid(iid, &IID_IUnknown) && !equal_iid(iid, &IID_IInspectable) &&
-		!equal_iid(iid, &IID_IAgileObject) && !equal_iid(iid, self->iid)) {
+		*out = &self->weak_collection;
+	else if (self->class_name == theme_shadow_receivers_class && equal_iid(iid, &iid_ui_element_iterable))
+		*out = &self->iterable;
+	else if (!equal_iid(iid, self->iid)) {
 		if (self->class_name == theme_shadow_receivers_class) {
 			lstrcatA(message, "E_NOINTERFACE\n");
 			raven_trace_note(message);
@@ -992,7 +1021,7 @@ static ULONG WINAPI vector_release(struct children_vector *self)
 
 static HRESULT WINAPI vector_iids(struct children_vector *self, ULONG *count, IID **iids)
 {
-	const ULONG iid_count = self->class_name == theme_shadow_receivers_class ? 2 : 1;
+	const ULONG iid_count = self->class_name == theme_shadow_receivers_class ? 3 : 1;
 	if (!count || !iids)
 		return E_POINTER;
 	*iids = CoTaskMemAlloc(iid_count * sizeof **iids);
@@ -1000,8 +1029,13 @@ static HRESULT WINAPI vector_iids(struct children_vector *self, ULONG *count, II
 		*count = 0;
 		return E_OUTOFMEMORY;
 	}
-	(*iids)[0] = *self->iid;
-	if (iid_count == 2) (*iids)[1] = iid_ui_element_weak_collection;
+	if (iid_count == 3) {
+		(*iids)[0] = iid_ui_element_weak_collection;
+		(*iids)[1] = *self->iid;
+		(*iids)[2] = iid_ui_element_iterable;
+	} else {
+		(*iids)[0] = *self->iid;
+	}
 	*count = iid_count;
 	return S_OK;
 }
@@ -1169,6 +1203,136 @@ static HRESULT WINAPI vector_replace_all(struct children_vector *self, UINT32 co
 	{ raven_trace_not_implemented(__func__); return E_NOTIMPL; }
 }
 
+static struct children_vector *weak_collection_owner(IInspectable *iface)
+{ return ((typeof(((struct children_vector *)0)->weak_collection) *)iface)->owner; }
+static HRESULT WINAPI weak_collection_query(IInspectable *iface, REFIID iid, void **out)
+{ return vector_query(weak_collection_owner(iface), iid, out); }
+static ULONG WINAPI weak_collection_addref(IInspectable *iface)
+{ return vector_addref(weak_collection_owner(iface)); }
+static ULONG WINAPI weak_collection_release(IInspectable *iface)
+{ return vector_release(weak_collection_owner(iface)); }
+static HRESULT WINAPI weak_collection_iids(IInspectable *iface, ULONG *count, IID **iids)
+{ return vector_iids(weak_collection_owner(iface), count, iids); }
+static HRESULT WINAPI weak_collection_name(IInspectable *iface, HSTRING *name)
+{ return vector_name(weak_collection_owner(iface), name); }
+static HRESULT WINAPI weak_collection_trust(IInspectable *iface, TrustLevel *level)
+{ return vector_trust(weak_collection_owner(iface), level); }
+static HRESULT WINAPI children_iterable_first(IInspectable *iface, IInspectable **out)
+{
+	struct children_iterator *iterator;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	iterator = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *iterator);
+	if (!iterator) return E_OUTOFMEMORY;
+	iterator->lpVtbl = &children_iterator_table;
+	iterator->refs = 1;
+	iterator->owner = iterable_owner(iface);
+	vector_addref(iterator->owner);
+	*out = (IInspectable *)iterator;
+	return S_OK;
+}
+static struct children_vector *iterable_owner(IInspectable *iface)
+{ return ((typeof(((struct children_vector *)0)->iterable) *)iface)->owner; }
+static HRESULT WINAPI children_iterable_query(IInspectable *iface, REFIID iid, void **out)
+{ return vector_query(iterable_owner(iface), iid, out); }
+static ULONG WINAPI children_iterable_addref(IInspectable *iface)
+{ return vector_addref(iterable_owner(iface)); }
+static ULONG WINAPI children_iterable_release(IInspectable *iface)
+{ return vector_release(iterable_owner(iface)); }
+static HRESULT WINAPI children_iterable_iids(IInspectable *iface, ULONG *count, IID **iids)
+{ return vector_iids(iterable_owner(iface), count, iids); }
+static HRESULT WINAPI children_iterable_name(IInspectable *iface, HSTRING *name)
+{ return vector_name(iterable_owner(iface), name); }
+static HRESULT WINAPI children_iterable_trust(IInspectable *iface, TrustLevel *level)
+{ return vector_trust(iterable_owner(iface), level); }
+
+static HRESULT WINAPI children_iterator_query(struct children_iterator *self, REFIID iid, void **out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (equal_iid(iid, &IID_IUnknown) || equal_iid(iid, &IID_IInspectable) ||
+		equal_iid(iid, &IID_IAgileObject) || equal_iid(iid, &iid_ui_element_iterator))
+		*out = self;
+	else
+		return E_NOINTERFACE;
+	InterlockedIncrement(&self->refs);
+	return S_OK;
+}
+static ULONG WINAPI children_iterator_addref(struct children_iterator *self)
+{ return (ULONG)InterlockedIncrement(&self->refs); }
+static ULONG WINAPI children_iterator_release(struct children_iterator *self)
+{
+	const LONG refs = InterlockedDecrement(&self->refs);
+	if (!refs) {
+		vector_release(self->owner);
+		HeapFree(GetProcessHeap(), 0, self);
+	}
+	return (ULONG)refs;
+}
+static HRESULT WINAPI children_iterator_iids(struct children_iterator *self, ULONG *count, IID **iids)
+{
+	(void)self;
+	if (!count || !iids) return E_POINTER;
+	*iids = CoTaskMemAlloc(sizeof **iids);
+	if (!*iids) { *count = 0; return E_OUTOFMEMORY; }
+	**iids = iid_ui_element_iterator;
+	*count = 1;
+	return S_OK;
+}
+static HRESULT WINAPI children_iterator_name(struct children_iterator *self, HSTRING *name)
+{
+	static const WCHAR runtime_class[] = L"Windows.Foundation.Collections.IIterator`1<Windows.UI.Xaml.UIElement>";
+	(void)self;
+	return name ? WindowsCreateString(runtime_class, ARRAYSIZE(runtime_class) - 1, name) : E_POINTER;
+}
+static HRESULT WINAPI children_iterator_trust(struct children_iterator *self, TrustLevel *level)
+{ (void)self; return inspectable_trust(level); }
+static HRESULT WINAPI children_iterator_current(struct children_iterator *self, ui_element **value)
+{ return vector_get_at(self->owner, self->index, value); }
+static HRESULT WINAPI children_iterator_has_current(struct children_iterator *self, boolean *value)
+{
+	if (!value) return E_POINTER;
+	*value = self->index < self->owner->count;
+	return S_OK;
+}
+static HRESULT WINAPI children_iterator_move_next(struct children_iterator *self, boolean *value)
+{
+	if (!value) return E_POINTER;
+	if (self->index < self->owner->count) ++self->index;
+	*value = self->index < self->owner->count;
+	return S_OK;
+}
+static HRESULT WINAPI children_iterator_get_many(struct children_iterator *self, UINT32 capacity,
+	ui_element **items, UINT32 *actual)
+{
+	if (!actual || (capacity && !items)) return E_POINTER;
+	*actual = 0;
+	while (*actual < capacity && self->index < self->owner->count) {
+		ui_element *item = self->owner->items[self->index++];
+		if (item) ((IInspectable *)item)->lpVtbl->AddRef((IInspectable *)item);
+		items[(*actual)++] = item;
+	}
+	return S_OK;
+}
+static const IInspectableVtbl weak_collection_table = {
+	weak_collection_query, weak_collection_addref, weak_collection_release,
+	weak_collection_iids, weak_collection_name, weak_collection_trust
+};
+static const struct children_iterable_vtbl children_iterable_table = {
+	{ children_iterable_query, children_iterable_addref, children_iterable_release,
+	  children_iterable_iids, children_iterable_name, children_iterable_trust },
+	children_iterable_first
+};
+static const struct children_iterator_vtbl children_iterator_table = {
+	{ (HRESULT (WINAPI *)(IInspectable *, REFIID, void **))children_iterator_query,
+	  (ULONG (WINAPI *)(IInspectable *))children_iterator_addref,
+	  (ULONG (WINAPI *)(IInspectable *))children_iterator_release,
+	  (HRESULT (WINAPI *)(IInspectable *, ULONG *, IID **))children_iterator_iids,
+	  (HRESULT (WINAPI *)(IInspectable *, HSTRING *))children_iterator_name,
+	  (HRESULT (WINAPI *)(IInspectable *, TrustLevel *))children_iterator_trust },
+	children_iterator_current, children_iterator_has_current, children_iterator_move_next, children_iterator_get_many
+};
+
 static const struct children_vector_vtbl vector_table = {
 	.QueryInterface = vector_query,
 	.AddRef = vector_addref,
@@ -1200,6 +1364,12 @@ static struct children_vector *create_children(const IID *iid, const WCHAR *clas
 	vector->iid = iid;
 	vector->class_name = class_name;
 	vector->definitions = definitions;
+	if (class_name == theme_shadow_receivers_class) {
+		vector->weak_collection.lpVtbl = &weak_collection_table;
+		vector->weak_collection.owner = vector;
+		vector->iterable.lpVtbl = &children_iterable_table;
+		vector->iterable.owner = vector;
+	}
 	raven_weak_source_init(&vector->weak, vector, &vector->refs, vector_query_owner);
 	raven_tracker_part_init(&vector->tracker, vector, &vector->refs, vector_query_owner);
 	return vector;
