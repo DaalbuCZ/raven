@@ -192,6 +192,8 @@ HRESULT raven_acrylic_brush_set_color(IInspectable *brush, const WCHAR *name, UI
  * activatable, so the loader boxes the four bytes into this object. */
 HRESULT raven_double_value_create(DOUBLE value, IInspectable **out);
 HRESULT raven_color_value_create(const __x_ABI_CWindows_CUI_CColor *color, IInspectable **out);
+HRESULT raven_xaml_thickness_value_create(double left, double top, double right, double bottom, IInspectable **out);
+BOOL raven_xaml_thickness_value_get(IInspectable *value, double *left, double *top, double *right, double *bottom);
 HRESULT raven_color_value_of(IInspectable *object, __x_ABI_CWindows_CUI_CColor *color);
 HRESULT raven_enum_value_create(const WCHAR *type_name, UINT32 type_length, INT32 value, IInspectable **out);
 BOOL raven_enum_value_of(IInspectable *object, INT32 *value);

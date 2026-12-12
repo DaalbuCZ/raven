@@ -1462,6 +1462,67 @@ static struct grid *create_grid_shape(enum grid_shape shape);
 
 struct element_thickness { double left, top, right, bottom; };
 
+/* A Thickness resource is a value type in XBF, not an activatable XAML object. Keep its four fields in an
+ * inspectable marker so the loader can store it in ResourceDictionary and apply it when a resource reference
+ * reaches a property. */
+struct boxed_xaml_thickness { IInspectable iface; LONG refs; struct element_thickness value; };
+static HRESULT WINAPI xaml_thickness_query(IInspectable *iface, REFIID iid, void **out)
+{
+	if (!out) return E_POINTER;
+	*out = NULL;
+	if (!equal_iid(iid, &IID_IUnknown) && !equal_iid(iid, &IID_IInspectable)) return E_NOINTERFACE;
+	*out = iface;
+	InterlockedIncrement(&((struct boxed_xaml_thickness *)iface)->refs);
+	return S_OK;
+}
+static ULONG WINAPI xaml_thickness_addref(IInspectable *iface)
+{ return (ULONG)InterlockedIncrement(&((struct boxed_xaml_thickness *)iface)->refs); }
+static ULONG WINAPI xaml_thickness_release(IInspectable *iface)
+{
+	struct boxed_xaml_thickness *self = (struct boxed_xaml_thickness *)iface;
+	LONG refs = InterlockedDecrement(&self->refs);
+	if (!refs) HeapFree(GetProcessHeap(), 0, self);
+	return (ULONG)refs;
+}
+static HRESULT WINAPI xaml_thickness_iids(IInspectable *iface, ULONG *count, IID **iids)
+{ (void)iface; if (!count || !iids) return E_POINTER; *count = 0; *iids = NULL; return S_OK; }
+static HRESULT WINAPI xaml_thickness_name(IInspectable *iface, HSTRING *name)
+{
+	static const WCHAR runtime_class[] = L"Windows.UI.Xaml.Thickness";
+	(void)iface;
+	if (!name) return E_POINTER;
+	return WindowsCreateString(runtime_class, ARRAYSIZE(runtime_class) - 1, name);
+}
+static HRESULT WINAPI xaml_thickness_trust(IInspectable *iface, TrustLevel *level)
+{ (void)iface; return inspectable_trust(level); }
+static const IInspectableVtbl xaml_thickness_vtbl = {
+	xaml_thickness_query, xaml_thickness_addref, xaml_thickness_release,
+	xaml_thickness_iids, xaml_thickness_name, xaml_thickness_trust
+};
+HRESULT raven_xaml_thickness_value_create(double left, double top, double right, double bottom, IInspectable **out)
+{
+	struct boxed_xaml_thickness *value;
+	if (!out) return E_POINTER;
+	*out = NULL;
+	value = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *value);
+	if (!value) return E_OUTOFMEMORY;
+	value->iface.lpVtbl = &xaml_thickness_vtbl;
+	value->refs = 1;
+	value->value = (struct element_thickness){left, top, right, bottom};
+	*out = &value->iface;
+	return S_OK;
+}
+BOOL raven_xaml_thickness_value_get(IInspectable *value, double *left, double *top, double *right, double *bottom)
+{
+	if (!value || value->lpVtbl != &xaml_thickness_vtbl) return FALSE;
+	const struct element_thickness thickness = ((struct boxed_xaml_thickness *)value)->value;
+	if (left) *left = thickness.left;
+	if (top) *top = thickness.top;
+	if (right) *right = thickness.right;
+	if (bottom) *bottom = thickness.bottom;
+	return TRUE;
+}
+
 struct grid {
 	struct grid1_part first;
 	struct panel_part panel;
@@ -8441,8 +8502,11 @@ HRESULT __declspec(dllexport) raven_xaml_element_apply_value(IInspectable *objec
 	HRESULT result;
 	INT32 enum_value;
 	__x_ABI_CWindows_CUI_CColor color;
+	double left, top, right, bottom;
 	if (!object)
 		return E_POINTER;
+	if (raven_xaml_thickness_value_get(value, &left, &top, &right, &bottom))
+		return raven_xaml_elements_set_thickness(object, name, length, left, top, right, bottom);
 	if (raven_enum_value_of(value, &enum_value)) {
 		result = raven_xaml_element_set_integer(object, name, length, enum_value);
 		if (result != S_FALSE)

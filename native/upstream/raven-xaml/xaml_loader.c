@@ -439,7 +439,8 @@ static HRESULT create_reference(const struct metadata *m, uint16_t reference, II
 			static const WCHAR button_name[] = L"Windows.UI.Xaml.Controls.Button";
 			return create_known(button_name, ARRAYSIZE(button_name) - 1, out);
 		}
-		if (stable == 412) { /* TransitionCollection: its animated entries are inert in the headless renderer. */
+		if (stable == 177 || stable == 190 || stable == 210 || stable == 261) {
+			/* DashboardStyles stores only transition behavior here; preserve the collection shape with inert elements. */
 			static const WCHAR placeholder_name[] = L"Windows.UI.Xaml.Controls.Grid";
 			return create_known(placeholder_name, ARRAYSIZE(placeholder_name) - 1, out);
 		}
@@ -2055,13 +2056,28 @@ static BOOL trace_dashboard_resource(const WCHAR *text)
 	return FALSE;
 }
 
+/* ResourceDictionary's map and resource faces may be different interface pointers for one COM object. */
+static BOOL same_inspectable_identity(IInspectable *left, IInspectable *right)
+{
+	IUnknown *left_identity = NULL, *right_identity = NULL;
+	BOOL same = FALSE;
+	if (left == right) return TRUE;
+	if (!left || !right) return FALSE;
+	if (SUCCEEDED(IInspectable_QueryInterface(left, &IID_IUnknown, (void **)&left_identity)) && left_identity &&
+		SUCCEEDED(IInspectable_QueryInterface(right, &IID_IUnknown, (void **)&right_identity)) && right_identity)
+		same = left_identity == right_identity;
+	if (left_identity) IUnknown_Release(left_identity);
+	if (right_identity) IUnknown_Release(right_identity);
+	return same;
+}
+
 static HRESULT materialize_resource(IInspectable *dictionary, const WCHAR *key, UINT32 length)
 {
 	for (struct deferred_frame *frame = TlsGetValue(deferred_tls); frame; frame = frame->previous) {
 		IInspectable *owner = frame->dictionary;
 		for (size_t i = 0; !owner && i < *frame->depth; ++i)
 			if (frame->stack[i].object && is_map_object(frame->stack[i].object)) owner = frame->stack[i].object;
-		if (owner != dictionary) continue;
+		if (!same_inspectable_identity(owner, dictionary)) continue;
 		for (uint32_t i = 0; i < frame->map->capacity; ++i) {
 			struct resource_map_entry *entry = &frame->map->entries[i];
 			const WCHAR *text;
@@ -2484,6 +2500,7 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 					}
 				}
 				if (scope->object && depth && (stack[depth - 1].kind == 3 ||
+					(scope->kind == 6 && is_map_object(stack[depth - 1].object)) ||
 					(scope->kind == 0 && is_map_object(stack[depth - 1].object)))) {
 					/* A value a collection or map scope receives: the append or the keyed insertion takes it. */
 					if (last_object) IInspectable_Release(last_object);
@@ -2518,6 +2535,15 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 			}
 			break;
 		case 8:
+			/* TransitionCollection is represented by an empty placeholder; its animation entries are deliberately inert. */
+			if (depth && stack[depth - 1].kind == 6) {
+				if (last_object) {
+					IInspectable_Release(last_object);
+					last_object = NULL;
+				}
+				pending_value_valid = FALSE;
+				break;
+			}
 			if (!last_object && depth && stack[depth - 1].kind == 3 && pending_value_valid &&
 				pending_value.kind == value_string) {
 				status = raven_xaml_elements_inline_append_string(stack[depth - 1].object,
@@ -2528,14 +2554,14 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 				if (status != S_FALSE)
 					goto done;
 			}
-			if (!depth || stack[depth - 1].kind != 3 || !last_object) {
+			if (!depth || (stack[depth - 1].kind != 3 && stack[depth - 1].kind != 6) || !last_object) {
 				/* With a target the document must hand the collection its value; without one the skip convention
 				 * applies (an object whose creation was skipped leaves nothing to append, and a scope pushed
 				 * object-less over an unmodeled or unbuilt collection has nothing to receive it). */
 				if (target && !context->tolerant) { RAVEN_XAML_INVALIDARG(); status = E_INVALIDARG; goto done; }
 				break;
 			}
-			if (!stack[depth - 1].object) {
+			if (!stack[depth - 1].object || stack[depth - 1].kind == 6) {
 				IInspectable_Release(last_object); last_object = NULL;
 				break;
 			}
@@ -2567,6 +2593,19 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 			if (r.invalid || depth == LOADER_DEPTH) {
 				RAVEN_XAML_INVALIDARG(); status = E_INVALIDARG;
 				goto done;
+			}
+			if (kind == 20 && reference == (0x8000 | 412)) {
+				/* TransitionCollection owns ITransition elements, not visual children. Keep an empty placeholder
+				 * object for resource dictionaries; discard its animation entries in the renderer. */
+				static const WCHAR placeholder_name[] = L"Windows.UI.Xaml.Controls.Grid";
+				status = create_known(placeholder_name, ARRAYSIZE(placeholder_name) - 1, &object);
+				if (FAILED(status)) goto done;
+				memset(&stack[depth], 0, sizeof stack[depth]);
+				stack[depth].object = object;
+				stack[depth].kind = 6;
+				++depth;
+				pending_name = NULL;
+				break;
 			}
 			if (reference == (0x8000 | 746) && kind == 20) {
 				/* DeferredElement: the placeholder whose content the SetCustomRuntimeData node that follows names.
@@ -2634,6 +2673,9 @@ static HRESULT load_nodes(const struct metadata *m, size_t begin, size_t end, II
 				}
 				if (FAILED(status) && !object && reference == (0x8000 | 52) && value.kind == value_float)
 					status = raven_double_value_create(value.real, &object);
+				if (FAILED(status) && !object && reference == (0x8000 | 124) && value.kind == value_thickness)
+					status = raven_xaml_thickness_value_create(value.thickness[0], value.thickness[1],
+						value.thickness[2], value.thickness[3], &object);
 				if (FAILED(status) && !object && reference == (0x8000 | 601) && value.kind == value_enum) {
 					const WCHAR *enum_name = raven_xaml_class_by_stable(601);
 					if (value.enum_type != 601) { RAVEN_XAML_INVALIDARG(); status = E_INVALIDARG; goto done; }
