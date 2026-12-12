@@ -20,6 +20,25 @@ namespace {
 
 constexpr uint64_t current_process = UINT64_MAX;
 
+bool debug_message_matches_prefix(std::string_view text, const char *configured_prefixes)
+{
+	if (!configured_prefixes)
+		return true;
+	const std::string_view list(configured_prefixes);
+	for (size_t begin = 0; begin < list.size();) {
+		const size_t end = list.find(',', begin);
+		auto prefix = list.substr(begin, end == list.npos ? list.size() - begin : end - begin);
+		while (!prefix.empty() && prefix.front() == ' ') prefix.remove_prefix(1);
+		while (!prefix.empty() && prefix.back() == ' ') prefix.remove_suffix(1);
+		if (!prefix.empty() && text.starts_with(prefix))
+			return true;
+		if (end == list.npos)
+			break;
+		begin = end + 1;
+	}
+	return false;
+}
+
 // Whether the guest range can be read, and optionally written back unchanged.
 bool accessible(ApiCall &call, uint64_t address, size_t size, bool writable)
 {
@@ -390,20 +409,8 @@ void register_process_api(ApiRegistry &registry, KernelContext &context)
 	registry.add("OutputDebugStringA", 1, [](ApiCall &call) {
 		if (debugger && call[0]) {
 			const auto message = call.narrow(call[0]);
-			bool accepted = !debug_prefixes;
-			if (debug_prefixes) {
-				const std::string_view text(message), list(debug_prefixes);
-				for (size_t begin = 0; begin < list.size();) {
-					const size_t end = list.find(',', begin);
-					auto prefix = list.substr(begin, end == list.npos ? list.size() - begin : end - begin);
-					while (!prefix.empty() && prefix.front() == ' ') prefix.remove_prefix(1);
-					while (!prefix.empty() && prefix.back() == ' ') prefix.remove_suffix(1);
-					if (!prefix.empty() && text.starts_with(prefix)) { accepted = true; break; }
-					if (end == list.npos) break;
-					begin = end + 1;
-				}
-			}
-			if (accepted) std::fprintf(stderr, "debug: %s", message.c_str());
+			if (debug_message_matches_prefix(message, debug_prefixes))
+				std::fprintf(stderr, "debug: %s", message.c_str());
 		}
 		// A component can arm a hardware watch on an address with a "raven-watch <hex>" line; the next write names its writer.
 		if (call[0]) {
@@ -416,8 +423,11 @@ void register_process_api(ApiRegistry &registry, KernelContext &context)
 		}
 	});
 	registry.add("OutputDebugStringW", 1, [](ApiCall &call) {
-		if (debugger && call[0])
-			std::fprintf(stderr, "debug: %s", to_utf8(call.wide(call[0])).c_str());
+		if (debugger && call[0]) {
+			const auto message = to_utf8(call.wide(call[0]));
+			if (debug_message_matches_prefix(message, debug_prefixes))
+				std::fprintf(stderr, "debug: %s", message.c_str());
+		}
 	});
 	// Only the inherit flag is kept: HANDLE_FLAG_INHERIT decides which handles a child created with handle inheritance receives.
 	registry.add("SetHandleInformation", 3, [&context](ApiCall &call) {
