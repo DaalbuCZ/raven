@@ -634,15 +634,34 @@ void NativeThreads::serve()
 				(unsigned long long)r.r13, (unsigned long long)r.r14, (unsigned long long)r.r15);
 			try {
 				const char *main_stack = std::getenv("RAVEN_DUMP_MAIN_THREAD_STACK");
-				const size_t stack_words = thread->id == 1 && main_stack && *main_stack && *main_stack != '0' ? 160 : 24;
-				const auto stack = process.read_memory(thread->snapshot.context.registers.rsp, stack_words * sizeof(uint64_t));
-				std::fprintf(stderr, "raven: thread-stack %u", thread->id);
-				for (size_t at = 0; at + sizeof(uint64_t) <= stack.size(); at += sizeof(uint64_t)) {
-					uint64_t value;
-					std::memcpy(&value, stack.data() + at, sizeof(value));
-					std::fprintf(stderr, " %llx", (unsigned long long)value);
+				const char *stack_words_env = std::getenv("RAVEN_DUMP_MAIN_THREAD_STACK_WORDS");
+				size_t stack_words = 24;
+				if (thread->state == GuestThread::State::running && main_stack && *main_stack && *main_stack != '0') {
+					stack_words = 160;
+					if (stack_words_env && *stack_words_env) {
+						char *end = nullptr;
+						const unsigned long long parsed = std::strtoull(stack_words_env, &end, 10);
+						if (end && !*end && parsed >= 160 && parsed <= 65536)
+							stack_words = size_t(parsed);
+					}
 				}
-				std::fprintf(stderr, "\n");
+				const uint64_t stack_base = thread->snapshot.context.registers.rsp;
+				const size_t chunk_words = std::min<size_t>(24, stack_words);
+				for (size_t offset = 0; offset < stack_words; offset += chunk_words) {
+					const size_t words = std::min(chunk_words, stack_words - offset);
+					try {
+						const auto stack = process.read_memory(stack_base + offset * sizeof(uint64_t), words * sizeof(uint64_t));
+						if (stack.empty()) break;
+						std::fprintf(stderr, "raven: thread-stack %u offset=%zu", thread->id, offset);
+						for (size_t at = 0; at + sizeof(uint64_t) <= stack.size(); at += sizeof(uint64_t)) {
+							uint64_t value;
+							std::memcpy(&value, stack.data() + at, sizeof(value));
+							std::fprintf(stderr, " %llx", (unsigned long long)value);
+						}
+						std::fprintf(stderr, "\n");
+						if (stack.size() < words * sizeof(uint64_t)) break;
+					} catch (...) { break; }
+				}
 			} catch (...) {}
 		}
 	}
