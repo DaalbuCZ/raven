@@ -700,9 +700,9 @@ NativeProcess::NativeProcess(std::span<LoadedImage *const> images, const std::st
 		char *end = nullptr;
 		const auto requested = std::strtoull(override_size, &end, 0);
 		if (end != override_size && *end == '\0')
-			stack_reserve = std::max<uint64_t>(stack_reserve, std::min<uint64_t>(requested, 64 * 1024 * 1024));
+			stack_reserve = std::max<uint64_t>(stack_reserve, std::min<uint64_t>(requested, 256 * 1024 * 1024));
 	}
-	const uint64_t stack_size = std::clamp<uint64_t>((stack_reserve + 0xffff) & ~uint64_t(0xffff), 1024 * 1024, 64 * 1024 * 1024);
+	const uint64_t stack_size = std::clamp<uint64_t>((stack_reserve + 0xffff) & ~uint64_t(0xffff), 1024 * 1024, 256 * 1024 * 1024);
 	state->initial_stack_size = stack_size;
 	const uint64_t low_flag = mode == NativeMode::x86 ? MAP_32BIT : 0;
 	const auto stack = child.syscall(SYS_mmap, 0, stack_size + 8192, PROT_NONE,
