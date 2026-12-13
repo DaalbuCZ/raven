@@ -1818,6 +1818,7 @@ static HRESULT WINAPI frame_contentdialog_show_async(contentdialog_i *iface, IIn
 {
 	struct dialog_operation *op;
 	struct frame *self = ((struct frame_contentdialog_part *)iface)->owner;
+	INT32 result = contentdialog_result_none;
 	if (!operation)
 		return E_POINTER;
 	*operation = NULL;
@@ -1855,9 +1856,23 @@ static HRESULT WINAPI frame_contentdialog_show_async(contentdialog_i *iface, IIn
 	}
 	if (!(op = dialog_operation_new()))
 		return E_OUTOFMEMORY;
+	/* A diagnostic override lets an unattended app run exercise a dialog's affirmative continuation.
+	 * The normal path remains None until a real presentation/input path is available. */
+	{
+		char override[16];
+		if (GetEnvironmentVariableA("RAVEN_CONTENTDIALOG_RESULT", override, sizeof(override))) {
+			if (!lstrcmpiA(override, "primary")) result = contentdialog_result_primary;
+			else if (!lstrcmpiA(override, "secondary")) result = contentdialog_result_secondary;
+		}
+	}
+	op->result = result;
 	dialog_operation_finish(op, S_OK, Completed);
 	*operation = (IInspectable *)&op->iface;
-	raven_trace_note("raven-xaml: ContentDialog.ShowAsync -> completed None (no presentation path)\n");
+	raven_trace_note(result == contentdialog_result_primary ?
+		"raven-xaml: ContentDialog.ShowAsync -> completed Primary (diagnostic override)\n" :
+		result == contentdialog_result_secondary ?
+		"raven-xaml: ContentDialog.ShowAsync -> completed Secondary (diagnostic override)\n" :
+		"raven-xaml: ContentDialog.ShowAsync -> completed None (no presentation path)\n");
 	return S_OK;
 }
 
