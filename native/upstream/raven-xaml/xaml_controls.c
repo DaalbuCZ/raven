@@ -1534,6 +1534,7 @@ static const IID dialog_operation_instance_iids[2] = {
 };
 
 static LONG next_dialog_async_id;
+static volatile LONG contentdialog_result_override_used;
 
 /* The hand-declared interfaces have no COBJMACROS wrappers: the completed delegate is the guest's own object, so
  * addref, release and invoke go through its vtable (the display_monitor.c helper shape). */
@@ -1860,7 +1861,8 @@ static HRESULT WINAPI frame_contentdialog_show_async(contentdialog_i *iface, IIn
 	 * The normal path remains None until a real presentation/input path is available. */
 	{
 		char override[16];
-		if (GetEnvironmentVariableA("RAVEN_CONTENTDIALOG_RESULT", override, sizeof(override))) {
+		if (InterlockedCompareExchange(&contentdialog_result_override_used, 1, 0) == 0 &&
+			GetEnvironmentVariableA("RAVEN_CONTENTDIALOG_RESULT", override, sizeof(override))) {
 			if (!lstrcmpiA(override, "primary")) result = contentdialog_result_primary;
 			else if (!lstrcmpiA(override, "secondary")) result = contentdialog_result_secondary;
 		}
